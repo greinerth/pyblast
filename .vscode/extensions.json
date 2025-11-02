@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "charliermarsh.ruff",
+    "njpwerner.autodocstring",
+    "tamasfe.even-better-toml",
+    "mhutchie.git-graph"
+  ]
+}

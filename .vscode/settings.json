@@ -1,0 +1,6 @@
+{
+  "ruff.configurationPreference": "filesystemFirst",
+  "ruff.codeAction.disableRuleComment": {
+    "enable": false
+  }
+}

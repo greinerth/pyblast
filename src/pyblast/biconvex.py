@@ -5,7 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, eye, kron, spmatrix, triu
 
 
 def get_design_vector(
@@ -40,11 +40,13 @@ def get_design_vector(
     return out
 
 
+# external integrator function needed for multiprocessing (pickle issue)
 def _integrate(
     s: float,
     knot_vector: np.ndarray[float],
     degree: int,
     bfunc: Callable[[float], float],
+    /,
 ) -> np.ndarray[float]:
     return get_design_vector(s, knot_vector, degree) * bfunc(s)
 
@@ -53,6 +55,7 @@ def get_xi_matrix(
     knot_vector: np.ndarray[float],
     degree: int,
     b_func: Callable[[float], float],
+    /,
     mproc: int = 8,
 ) -> tuple[csr_matrix, float]:
     r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`, where :math:`b\left(s\right) = \dot{s}^2`
@@ -65,7 +68,7 @@ def get_xi_matrix(
     :type b_func: Callable[[float],float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
-    :return: Integrated matrix :math:`\Xi` and approximation error
+    :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix and approximation error
     :rtype: tuple[csr_matrix, float]
     """
 
@@ -80,3 +83,46 @@ def get_xi_matrix(
         shape=(y_flat.shape[0], y_flat.shape[0]),
         dtype=y_flat.dtype,
     ), err
+
+
+def get_y_matrix(
+    knot_vector: np.ndarray[float],
+    degree: int,
+    ctrl_point_dim: int,
+    b_func: Callable[[float], float],
+    /,
+    mproc: int = 8,
+) -> tuple[spmatrix, float]:
+    r"""Get regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
+        denotes the dimension 'ctrl_point_dim'
+
+    :param knot_vector: Knot vector of B-Splines
+    :type knot_vector: np.ndarray[float]
+    :param degree: Polynomial degree of B-Spline basis functions
+    :type degree: int
+    :param ctrl_point_dim: Control point dimension for the B-Splines
+    :type ctrl_point_dim: int
+    :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
+    :type b_func: Callable[[float], float]
+    :param mproc: Number of processors/workers to use during integration, defaults to 8
+    :type mproc: int, optional
+    :return: Regressor matrix `Y` as upper triangular matrix and integration error
+    :rtype: spmatrix
+    """
+    identity = eye(ctrl_point_dim, ctrl_point_dim, format="csr")
+    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
+    xidense = xi.todense()
+    xitotal = xidense + xidense.T
+    xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
+    return triu(kron(xitotal, identity, "csr"), format="csr"), err
+
+
+def opt_biconvex(
+    knot_vector: np.ndarray[float],
+    degree: int,
+    ctrl_point_dim: int,
+    b_func: Callable[[float], float],
+    cvx_polytopes: tuple[np.ndarray[float, float]],
+    /,
+    mproc: int = 8,
+) -> np.ndarray[float, float]: ...

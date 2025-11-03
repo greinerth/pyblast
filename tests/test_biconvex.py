@@ -8,7 +8,7 @@ from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix
 
-from pyblast.biconvex import get_design_vector, get_xi_matrix
+from pyblast.biconvex import get_design_vector, get_xi_matrix, get_y_matrix
 
 
 @pytest.fixture(scope="module")
@@ -72,7 +72,7 @@ def _integrate(
 
 
 def test_xi_matrix(knotvector) -> None:
-    """Get Xi matrix"""
+    """Test Xi matrix"""
 
     y_flat, err = quad_vec(
         _integrate, 0.0, 1.0, workers=8, args=(knotvector, 3, _bfunc)
@@ -85,3 +85,39 @@ def test_xi_matrix(knotvector) -> None:
     out, err = get_xi_matrix(knotvector, 3, _bfunc)
     assert err < 1e-8
     np.testing.assert_allclose(out.todense(), expected.todense())
+
+    xi = out.todense()
+    xi_final = xi + xi.T
+    xi_final[np.arange(xi.shape[0]), np.arange(xi.shape[1])] -= np.diag(xi)
+    eigs = np.linalg.eigvalsh(xi_final)
+
+    # Confirm PSD-Matrix
+    if (_min := np.min(eigs)) < 0:  # Consider approximation errors
+        assert np.isclose(_min, 0.0), "Minimum eigenvalue should be zero!"
+    else:
+        assert _min >= 0, "Minimum eigenvalue should be zero!"
+    assert np.max(eigs) >= 0.0, "Biggest eigenvalue should be greater than zero!"
+
+
+def test_y_matrix(knotvector) -> None:
+    "Test Y-matrix used for optimization"
+    out, _ = get_xi_matrix(knotvector, 3, _bfunc)
+    numel = out.shape[0]
+
+    y_mat, _ = get_y_matrix(knotvector, 3, 3, _bfunc)
+    assert y_mat.shape[0] == y_mat.shape[1]
+    assert y_mat.shape[0] == numel * 3
+    assert y_mat.shape[1] == numel * 3
+
+    y_mat_dense = y_mat.todense()
+    y_mat_final = y_mat_dense + y_mat_dense.T
+    y_mat_final[np.arange(y_mat_final.shape[0]), np.arange(y_mat_final.shape[1])] -= (
+        np.diag(y_mat_dense)
+    )
+    # Confirm PSD-Matrix
+    eigs = np.linalg.eigvalsh(y_mat_final)
+    if (_min := np.min(eigs)) < 0:  # Consider approximation error
+        assert np.isclose(_min, 0.0), "Minimum eigenvalue should be zero!"
+    else:
+        assert _min >= 0, "Minimum eigenvalue should be zero!"
+    assert np.max(eigs) >= 0.0, "Maximum eigenvalue should be greater than zero!"

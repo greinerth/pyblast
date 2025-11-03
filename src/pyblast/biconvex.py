@@ -23,29 +23,30 @@ def get_design_vector(
     :rtype: np.ndarray[float]
     """
 
-    n = knot_vector.shape[0] - degree - 1  # Number of basis functions
+    m_plus_1 = knot_vector.shape[0]
+    n_plus_1 = m_plus_1 - 1 - degree
+    out = np.zeros((n_plus_1 - 1,))
 
-    # Create an empty matrix to store the results
-    # Shape is (m, n) = (num_points, num_basis_functions)
-    out = np.zeros((n,))
-
-    # Iterate over each basis function
-    for i in range(n):
-        # The i-th basis function B_i is defined by knots t[i] to t[i+k+2]
-        knots_i = knot_vector[i + 1 : i + degree + 2]
-
-        # Create the i-th basis element
-        # We must use k=k, as basis_element infers k from len(knots_i) - 2
-        # But we pass in the full knot vector subset, so we just use the original k
-        B_i = BSpline.basis_element(knots_i)
-
-        # Evaluate the derivative at all points x
-        # We must use extrapolate=False to ensure it's 0 outside its support
-        out[i] = B_i(s, extrapolate=False) / (
-            knot_vector[i + degree + 1] - knot_vector[i + 1]
-        )
+    for i in range(out.shape[0]):
+        denom = knot_vector[i + degree + 1] - knot_vector[i + 1]
+        if denom > 0:
+            coeffs = np.zeros((out.shape[0],))
+            coeffs[i] = 1.0  # Set coeffs to one to extract active Basis function!
+            spline = BSpline.construct_fast(
+                knot_vector[1:-1], coeffs, degree - 1, False
+            )
+            out[i] = spline(s) / denom
 
     return out
+
+
+def _integrate(
+    s: float,
+    knot_vector: np.ndarray[float],
+    degree: int,
+    bfunc: Callable[[float], float],
+) -> np.ndarray[float]:
+    return get_design_vector(s, knot_vector, degree) * bfunc(s)
 
 
 def get_xi_matrix(
@@ -69,12 +70,13 @@ def get_xi_matrix(
     """
 
     y_flat, err = quad_vec(
-        lambda s: get_design_vector(s, knot_vector, degree) * b_func(s),
-        0.0,
-        1.0,
-        workers=mproc,
+        _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
     )
-    outer: np.ndarray[float, float] = y_flat[:, None] * y_flat[None, :]
-    row, col = np.triu_indices_from(outer)
 
-    return csr_matrix(outer[row, col], (row, col), dtype=outer.dtype), err
+    row, col = np.triu_indices(y_flat.shape[0])
+
+    return csr_matrix(
+        (y_flat[row] * y_flat[col], (row, col)),
+        shape=(y_flat.shape[0], y_flat.shape[0]),
+        dtype=y_flat.dtype,
+    ), err

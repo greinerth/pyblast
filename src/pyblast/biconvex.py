@@ -51,6 +51,16 @@ def _integrate(
     return get_design_vector(s, knot_vector, degree) * bfunc(s)
 
 
+def measure_waypoint_distances(
+    waypoints: np.ndarray[float, float],
+    distance_metric: Callable[
+        [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float]
+    ],
+) -> np.ndarray[float]:
+    out = np.zeros((waypoints.shape[0], -1), dtype=float)
+    return distance_metric(out[:-1, :], out[1:,])
+
+
 def get_xi_matrix(
     knot_vector: np.ndarray[float],
     degree: int,
@@ -125,4 +135,5 @@ def opt_biconvex(
     cvx_polytopes: tuple[np.ndarray[float, float]],
     /,
     mproc: int = 8,
-) -> np.ndarray[float, float]: ...
+) -> np.ndarray[float, float]:
+    ...

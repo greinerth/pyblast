@@ -145,7 +145,8 @@ def generate_initial_ctrl_points(
     ],
 ) -> tuple[np.ndarray[float, float], np.ndarray[int]]:
     m = uniform_knotvector_size - 1
-    nctrlpoints = (m - degree - 1) - 2 * (degree + 1)
+    nctrlpoints = (m - degree) - 2 * (degree + 1)
+
     if nctrlpoints <= 0:
         msg = "Knot vector size too small!"
         raise ValueError(msg)
@@ -168,18 +169,20 @@ def generate_initial_ctrl_points(
     out = np.zeros(
         (nctrlpoints + 2 * (degree + 1), waypoints.shape[1]), dtype=waypoints.dtype
     )
-    indices = np.zeros((out.shape[0]), dtype=np.int64)
+    indices = np.zeros((distances.shape[0] + 1,), dtype=np.int64)
 
     i = 0
     for j in range(npoints.shape[0]):
         indices[j] = i
-        coeffs = np.linspace(distances[j], npoints[j])
+        coeffs = np.linspace(0.0, distances[j], npoints[j])
         support = waypoints[j]
         diff = waypoints[j + 1] - support
         ctrl = support[None, :] + diff[None, :] * coeffs[:, None]
+
         right = i + npoints[j]
         out[i:right, :] = ctrl
         i = right
+    indices[-1] = i
     return out, indices
 
 

@@ -9,6 +9,7 @@ from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix
 
 from pyblast.biconvex import (
+    generate_initial_ctrl_points,
     get_design_vector,
     get_xi_matrix,
     get_y_matrix,
@@ -147,3 +148,36 @@ def test_distances() -> None:
     assert new_distances.ndim == 1, "Distance vector should be 1D!"
     assert new_distances.shape[0] == 4, "Distance vector should have 4 elements!"
     assert np.sum(new_distances > distances) == distances.shape[0]
+
+
+def test_ctrl_points() -> None:
+    """Test initial generated control points"""
+    waypoints = np.zeros((4, 2))
+    waypoints[0, :] = np.array([0, 0])
+    waypoints[1, :] = np.array([1, 1])
+    waypoints[2, :] = np.array([2, 1])
+    waypoints[3, :] = np.array([3, 0])
+    degree: int = 3
+    knotvector_size = 2 * (degree + 1) + 8
+
+    def euclidean(
+        xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+    ) -> np.ndarray[float]:
+        diff = yvec - xvec
+        return np.sqrt(np.sum(np.square(diff), axis=1))
+
+    ctrl_points, idx = generate_initial_ctrl_points(
+        waypoints, knotvector_size, degree, euclidean
+    )
+    expected_size = knotvector_size - degree - 1
+    assert ctrl_points.shape[0] == expected_size, (
+        f"Expected {expected_size} control points, got {ctrl_points.shape[0]}!"
+    )
+    assert ctrl_points.shape[1] == 2, (
+        f"Expected dimension of control points is 2, got {ctrl_points.shape[1]}!"
+    )
+    assert idx[0] == 0
+    dist = idx[1:] - idx[:-1]
+    assert (
+        np.sum(dist > 0) == dist.shape[0]
+    )  # assert that indices are in ascending order

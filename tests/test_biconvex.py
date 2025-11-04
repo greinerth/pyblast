@@ -8,7 +8,13 @@ from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix
 
-from pyblast.biconvex import get_design_vector, get_xi_matrix, get_y_matrix
+from pyblast.biconvex import (
+    get_design_vector,
+    get_xi_matrix,
+    get_y_matrix,
+    measure_waypoint_distances,
+)
+from pyblast.metrics import AngularEuclideanDistance, AngularNormalizedEuclideanDistance
 
 
 @pytest.fixture(scope="module")
@@ -121,3 +127,23 @@ def test_y_matrix(knotvector) -> None:
     else:
         assert _min >= 0, "Minimum eigenvalue should be zero!"
     assert np.max(eigs) >= 0.0, "Maximum eigenvalue should be greater than zero!"
+
+
+def test_distances() -> None:
+    """Test distance metric"""
+    lower = np.deg2rad(np.array([-166.0, -101.0, -166.0, -176.0, -166.0, -1.0, -166.0]))
+    upper = np.deg2rad(np.array([166.0, 101.0, 166.0, -4.0, 166.0, 215.0, 166.0]))
+    metric = AngularNormalizedEuclideanDistance(lower, upper)
+    rng = np.random.default_rng()
+    inputs = rng.uniform(lower, upper, size=(5, 7))
+    distances = measure_waypoint_distances(inputs, metric.measure_distance)
+    assert distances.ndim == 1, "Distance vector should be 1D!"
+    assert distances.shape[0] == 4, "Distance vector should have 4 elements!"
+    assert np.sum(distances >= 0) == distances.shape[0], (
+        "Distances should be greater or equal to zero!"
+    )
+    new_metric = AngularEuclideanDistance()
+    new_distances = measure_waypoint_distances(inputs, new_metric.measure_distance)
+    assert new_distances.ndim == 1, "Distance vector should be 1D!"
+    assert new_distances.shape[0] == 4, "Distance vector should have 4 elements!"
+    assert np.sum(new_distances > distances) == distances.shape[0]

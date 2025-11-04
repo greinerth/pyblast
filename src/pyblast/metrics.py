@@ -14,12 +14,12 @@ def _check_shapes(
         or xvec.shape[0] != yvec.shape[0]
         or xvec.shape[1] != yvec.shape[1]
     ):
-        msg = "Invalud shapes encountered!"
+        msg = "Invalid shapes encountered!"
         raise ValueError(msg)
 
 
 class Metric(ABC):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
     @abstractmethod
@@ -42,11 +42,44 @@ class Metric(ABC):
         msg = "Measure distance method needs to be implemented!"
         raise NotImplementedError(msg)
 
-    def __call__(self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]):
+    def __call__(
+        self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+    ) -> np.ndarray[float]:
         return self.measure_distance(xvec, yvec)
 
 
-class NormalizedEuclideanDistance(Metric):
+class AngularEuclideanDistance(Metric):
+    """Calculate the angular Euclidean distance,
+    assuming we measure the distance of a configurations of
+    a manipulator, which consists of rotational joints.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+
+    def measure_distance(
+        self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+    ) -> np.ndarray[float]:
+        """Measure the Euclidean distance, assuming we have a robot manipulator
+           consisting of rotational joints
+
+        :param xvec: Collection of vectors of shape [N, M] where N denotes the number of features
+            and M denotes the dimension of the features.
+        :type xvec: np.ndarray[float, float]
+        :param yvec: Collection of vectors of shape [N, M] where N denotes the number of features
+            and M denotes the dimension of the features.
+        :return: Normalized angular distances
+        :rtype: np.ndarray[float]
+        """
+
+        _check_shapes(xvec, yvec)
+
+        diff = xvec - yvec
+        dist = (diff + np.pi) % (2.0 * np.pi) - np.pi  # shortest angular distance
+        return np.sqrt(np.sum(np.square(dist), axis=1))
+
+
+class AngularNormalizedEuclideanDistance(AngularEuclideanDistance):
     r"""Measure a normalized Euclidean distance.
        Intended for manipulators with (generalized) joint limits.
 
@@ -63,10 +96,10 @@ class NormalizedEuclideanDistance(Metric):
     def __init__(self, lb: np.ndarray[float], ub: np.ndarray[float]):
         super().__init__()
         if lb.ndim != 1 or ub.ndim != 1 or lb.shape[0] != ub.shape[0]:
-            msg = "Invalid dimensions of lower- or upper bound!"
-            raise ValueError(msg)
+            dim_msg = "Invalid dimensions of lower- or upper bound!"
+            raise ValueError(dim_msg)
         if np.any(lb > ub):
-            msg = [
+            bound_msg = [
                 "Elements",
                 "of",
                 "lower",
@@ -84,11 +117,13 @@ class NormalizedEuclideanDistance(Metric):
                 "upper",
                 "bound!",
             ]
-            raise ValueError(" ".join(msg))
+            raise ValueError(" ".join(bound_msg))
         self._lb = lb
         self._ub = ub
 
-    def measure_distance(self, xvec, yvec) -> np.ndarray[float]:
+    def measure_distance(
+        self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+    ) -> np.ndarray[float]:
         """Measure the normalized Euclidean distance
 
         :param xvec: Collection of vectors of shape [N, M] where N denotes the number of features

@@ -11,7 +11,7 @@ from scipy.sparse import csr_matrix, eye, kron, spmatrix, triu
 def get_design_vector(
     s: float, knot_vector: np.ndarray[float], degree: int, /
 ) -> np.ndarray[float]:
-    r"""Get the design vector of a B-Spline at position "s".
+    r"""Get the design vector of a B-Spline at position 's'.
 
     :param x: B-Spline parameter 's'
     :type x: float
@@ -57,8 +57,17 @@ def measure_waypoint_distances(
         [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float]
     ],
 ) -> np.ndarray[float]:
-    out = np.zeros((waypoints.shape[0], -1), dtype=float)
-    return distance_metric(out[:-1, :], out[1:,])
+    """Measure distances between waypoints
+
+    :param waypoints: Waypoints of shape [N, M], where N denotes the number of total waypoints,
+        and M denotes the dimension of the waypoints
+    :type waypoints: np.ndarray[float, float]
+    :param distance_metric: Distance metric
+    :type distance_metric: Callable[ [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float] ]
+    :return: Length of the line segments between the waypoints.
+    :rtype: np.ndarray[float]
+    """
+    return distance_metric(waypoints[:-1, :], waypoints[1:, :])
 
 
 def get_xi_matrix(
@@ -127,6 +136,53 @@ def get_y_matrix(
     return triu(kron(xitotal, identity, "csr"), format="csr"), err
 
 
+def generate_initial_ctrl_points(
+    waypoints: np.ndarray[float, float],
+    uniform_knotvector_size: int,
+    degree: int,
+    metric: Callable[
+        [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float]
+    ],
+) -> tuple[np.ndarray[float, float], np.ndarray[int]]:
+    m = uniform_knotvector_size - 1
+    nctrlpoints = (m - degree - 1) - 2 * (degree + 1)
+    if nctrlpoints <= 0:
+        msg = "Knot vector size too small!"
+        raise ValueError(msg)
+
+    distances = measure_waypoint_distances(waypoints, metric)
+    total_dist = np.sum(distances)
+    fractions = distances / total_dist
+    npoints = np.astype(fractions * nctrlpoints, np.int64)
+    nremaining = nctrlpoints - np.sum(npoints)
+
+    i: int = 0
+    while nremaining > 0:
+        npoints[i] += 1
+        i = (i + 1) % npoints.shape[0]
+        nremaining -= 1
+    # first and last (p + 1) control points are assumed to be
+    # start and goal configuration
+    npoints[0] += degree + 1
+    npoints[-1] += degree + 1
+    out = np.zeros(
+        (nctrlpoints + 2 * (degree + 1), waypoints.shape[1]), dtype=waypoints.dtype
+    )
+    indices = np.zeros((out.shape[0]), dtype=np.int64)
+
+    i = 0
+    for j in range(npoints.shape[0]):
+        indices[j] = i
+        coeffs = np.linspace(distances[j], npoints[j])
+        support = waypoints[j]
+        diff = waypoints[j + 1] - support
+        ctrl = support[None, :] + diff[None, :] * coeffs[:, None]
+        right = i + npoints[j]
+        out[i:right, :] = ctrl
+        i = right
+    return out, indices
+
+
 def opt_biconvex(
     knot_vector: np.ndarray[float],
     degree: int,
@@ -135,5 +191,4 @@ def opt_biconvex(
     cvx_polytopes: tuple[np.ndarray[float, float]],
     /,
     mproc: int = 8,
-) -> np.ndarray[float, float]:
-    ...
+) -> np.ndarray[float, float]: ...

@@ -200,6 +200,8 @@ def test_ctrl_points() -> None:
 def test_constr_block() -> None:
     """Test constraint block"""
     rng = np.random.default_rng()
+
+    # Test block construction
     nctrl = 4
     ctrldim = 3
     ctrltotal = 12
@@ -225,3 +227,51 @@ def test_constr_block() -> None:
         ].todense(),
         amatprime.todense(),
     )
+
+    br = block[:, ctrldim * istart + nctrl * ctrldim :].todense()
+    assert br.shape[0] == nctrl * cvx.shape[0], (
+        f"Expected {nctrl * cvx.shape[0]} rows, got {br.shape[0]}!"
+    )
+    assert br.shape[1] == ctrldim * (ctrltotal - nctrl - istart), (
+        f"Expected {ctrldim * (ctrltotal - nctrl - istart)} columns, got {br.shape[1]}!"
+    )
+    np.testing.assert_equal(br, np.zeros_like(br))
+
+    cvx = np.tile(np.eye(3), (nctrl, 1))
+    cvx = np.concatenate([cvx, np.ones((cvx.shape[0], 1))], axis=1)
+    block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
+    np.testing.assert_array_equal(ineq, np.ones_like(ineq))
+    out = block @ np.ones(ctrltotal * ctrldim)
+    assert np.sum(out <= ineq) == ineq.shape[0], "Inequality constraints not satisfied!"
+
+    # test shift of start position
+    istart = 5
+    block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
+    assert block.shape[0] == nctrl * cvx.shape[0], (
+        f"Expected {nctrl * cvx.shape[0]} rows, got {block.shape[0]}!"
+    )
+    assert block.shape[1] == ctrldim * ctrltotal, (
+        f"Expected {ctrldim * ctrltotal} columns, got {block.shape[1]}!"
+    )
+    assert ineq.ndim == 1, "Expected 1D vector of inequality constraints!"
+    bl = block[:, : istart * ctrldim].todense()
+    np.testing.assert_equal(bl, np.zeros_like(bl))
+
+    amat = cvx[:, :-1]
+    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    np.testing.assert_equal(
+        block[
+            :,
+            ctrldim * istart : ctrldim * istart + nctrl * ctrldim,
+        ].todense(),
+        amatprime.todense(),
+    )
+
+    br = block[:, ctrldim * istart + nctrl * ctrldim :].todense()
+    assert br.shape[0] == nctrl * cvx.shape[0], (
+        f"Expected {nctrl * cvx.shape[0]} rows, got {br.shape[0]}!"
+    )
+    assert br.shape[1] == ctrldim * (ctrltotal - nctrl - istart), (
+        f"Expected {ctrldim * (ctrltotal - nctrl - istart)} columns, got {br.shape[1]}!"
+    )
+    np.testing.assert_equal(br, np.zeros_like(br))

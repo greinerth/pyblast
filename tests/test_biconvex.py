@@ -275,3 +275,7 @@ def test_constr_block() -> None:
         f"Expected {ctrldim * (ctrltotal - nctrl - istart)} columns, got {br.shape[1]}!"
     )
     np.testing.assert_equal(br, np.zeros_like(br))
+
+
+def test_global_constraints() -> None:
+    """Test global constraints"""

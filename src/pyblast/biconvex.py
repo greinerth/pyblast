@@ -5,7 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix, eye, hstack, kron, spmatrix, triu
+from scipy.sparse import csc_matrix, eye, hstack, kron, spmatrix, triu, vstack
 
 
 def get_design_vector(
@@ -197,9 +197,24 @@ def _get_constr_block(
     nctrl: int,
     nctrl_total: int,
 ) -> tuple[spmatrix, np.ndarray[float]]:
+    """Construct block matrix for overall constraint matrix
+
+    :param cvx_set: Safe convex set, where 'cvx_set' consists of inequality matrix A
+        and vector b in one. The last column describes the inequality constraints,
+        such that Ax + b <= 0, hence Ax <= -b
+    :type cvx_set: np.ndarray[float, float]
+    :param istart: Starting index of control points
+    :type istart: int
+    :param nctrl: Number of control points within safe convex set
+    :type nctrl: int
+    :param nctrl_total: Total number of control points
+    :type nctrl_total: int
+    :return: Block matrix fulfilling the inequality constraints and rhs (-b)
+    :rtype: tuple[spmatrix, np.ndarray[float]]
+    """
     amat = cvx_set[:, :-1]
     ctrldim = amat.shape[1]
-    bvec = cvx_set[:, -1]
+    bvec = -cvx_set[:, -1]
     block = kron(amat, eye(nctrl, format="csc"))
     bl = csc_matrix((block.shape[0], istart * ctrldim), dtype=cvx_set.dtype)
     br = csc_matrix(
@@ -209,6 +224,33 @@ def _get_constr_block(
     return hstack([bl, block, br], format="csc"), np.tile(bvec[:, None], (nctrl, 1))[
         :, 0
     ]
+
+
+def _construct_constraints(
+    cvx_sets: tuple[np.ndarray[float, float]], indices: np.ndarray[int]
+) -> tuple[spmatrix, np.ndarray[float]]:
+    """Construct the global inequality constraints
+
+    :param cvx_sets: Ordered safe convex sets
+    :type cvx_sets: tuple[np.ndarray[float, float]]
+    :param indices: Indices where control points start
+    :type indices: np.ndarray[int]
+    :raises ValueError: If number of indices don't match number of safe convex sets
+    :return: Inequality constraints matrix and rhs s.t. Ax <= b
+    :rtype: tuple[spmatrix, np.ndarray[float]]
+    """
+    if (lcvx := len(cvx_sets)) != (li := len(indices) - 1):
+        msg = f"Invalid number of indices! Expected {lcvx}, got {li}!"
+        raise ValueError(msg)
+    blocks: list[spmatrix] = []
+    rhs: list[np.ndarray[float]] = []
+    for i in range(len(cvx_sets)):
+        block, bvec = _get_constr_block(
+            cvx_sets[i], indices[i], indices[i + 1] - indices[i], indices[-1]
+        )
+        blocks.append(block)
+        rhs.append(bvec)
+    return vstack(blocks, format="csc"), np.concatenate(rhs)
 
 
 def opt_biconvex_shortest_path(

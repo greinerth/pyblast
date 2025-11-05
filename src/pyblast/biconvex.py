@@ -5,7 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csr_matrix, eye, kron, spmatrix, triu
+from scipy.sparse import csc_matrix, eye, kron, spmatrix, triu, hstack, vstack
 
 
 def get_design_vector(
@@ -63,7 +63,8 @@ def measure_waypoint_distances(
         and M denotes the dimension of the waypoints
     :type waypoints: np.ndarray[float, float]
     :param distance_metric: Distance metric
-    :type distance_metric: Callable[ [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float] ]
+    :type distance_metric:
+        Callable[ [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float] ]
     :return: Length of the line segments between the waypoints.
     :rtype: np.ndarray[float]
     """
@@ -76,8 +77,9 @@ def get_xi_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
-) -> tuple[csr_matrix, float]:
-    r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`, where :math:`b\left(s\right) = \dot{s}^2`
+) -> tuple[spmatrix, float]:
+    r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`,
+        where :math:`b\left(s\right) = \dot{s}^2`
 
     :param knot_vector: Knot vector of B-Spline
     :type knot_vector: np.ndarray[float]
@@ -87,8 +89,9 @@ def get_xi_matrix(
     :type b_func: Callable[[float],float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
-    :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix and approximation error
-    :rtype: tuple[csr_matrix, float]
+    :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix
+        and approximation error
+    :rtype: tuple[spmatrix, float]
     """
 
     y_flat, err = quad_vec(
@@ -97,7 +100,7 @@ def get_xi_matrix(
 
     row, col = np.triu_indices(y_flat.shape[0])
 
-    return csr_matrix(
+    return csc_matrix(
         (y_flat[row] * y_flat[col], (row, col)),
         shape=(y_flat.shape[0], y_flat.shape[0]),
         dtype=y_flat.dtype,
@@ -128,13 +131,13 @@ def get_y_matrix(
     :return: Regressor matrix `Y` as upper triangular matrix and integration error
     :rtype: spmatrix
     """
-    identity = eye(ctrl_point_dim, ctrl_point_dim, format="csr")
+    identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
     xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
     xidense = xi.todense()
     xitotal = xidense + xidense.T
     xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
     xitotal *= float(degree * degree)
-    return triu(kron(xitotal, identity, "csr"), format="csr"), err
+    return triu(kron(xitotal, identity, "csc"), format="csc"), err
 
 
 def generate_initial_ctrl_points(
@@ -188,12 +191,51 @@ def generate_initial_ctrl_points(
     return out, indices
 
 
-def opt_biconvex(
-    knot_vector: np.ndarray[float],
+def _get_constr_block(
+    cvx_set: np.ndarray[float, float],
+    istart: int,
+    nctrl: int,
+    nctrl_total: int,
+) -> tuple[spmatrix, np.ndarray[float]]:
+    amat = cvx_set[:, :-1]
+    ctrldim = amat.shape[1]
+    bvec = cvx_set[:, -1]
+    block = kron(amat, eye(nctrl, format="csc"))
+    bl = csc_matrix((block.shape[0], istart * ctrldim), dtype=cvx_set.dtype)
+    br = csc_matrix(
+        (block.shape[0], ctrldim * (nctrl_total - nctrl - istart)),
+        dtype=cvx_set.dtype,
+    )
+    return hstack([bl, block, br], format="csc"), np.tile(bvec[:, None], (nctrl, 1))[
+        :, 0
+    ]
+
+
+def opt_biconvex_shortest_path(
     degree: int,
-    ctrl_point_dim: int,
-    b_func: Callable[[float], float],
+    n_ctrl: int,
     cvx_polytopes: tuple[np.ndarray[float, float]],
+    waypoints: np.ndarray[float, float],
+    b_func: Callable[[float], float],
     /,
     mproc: int = 8,
-) -> np.ndarray[float, float]: ...
+    integrator_thresh: float = 1e-8,
+    maxiter: int = 10,
+) -> np.ndarray[float, float]:
+    if waypoints.shape[0] - 1 != len(cvx_polytopes):
+        msg = "Number of line segments expected to match number of safe convex sets!"
+        raise ValueError(msg)
+
+    knot_uniform = np.zeros(2 * (degree + 1) + n_ctrl)
+    pplus1 = degree + 1
+    knot_uniform[:pplus1] = 0.0
+    knot_uniform[-pplus1:] = 1.0
+    knot_uniform[pplus1:-pplus1] = np.linspace(0.0, 1.0, n_ctrl, endpoint=False)[1:]
+
+    ymat, err = get_y_matrix(
+        knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
+    )
+
+    if err > abs(integrator_thresh):
+        msg = "Numerical approximation error too high!"
+        raise ValueError(msg)

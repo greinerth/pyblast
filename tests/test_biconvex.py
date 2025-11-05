@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix
+from scipy.sparse import csc_matrix, kron, eye
 
 from pyblast.biconvex import (
     generate_initial_ctrl_points,
@@ -14,6 +14,7 @@ from pyblast.biconvex import (
     get_xi_matrix,
     get_y_matrix,
     measure_waypoint_distances,
+    _get_constr_block,
 )
 from pyblast.metrics import AngularEuclideanDistance, AngularNormalizedEuclideanDistance
 
@@ -118,9 +119,9 @@ def test_y_matrix(knotvector) -> None:
 
     y_mat_dense = y_mat.todense()
     y_mat_final = y_mat_dense + y_mat_dense.T
-    y_mat_final[np.arange(y_mat_final.shape[0]), np.arange(y_mat_final.shape[1])] -= (
-        np.diag(y_mat_dense)
-    )
+    y_mat_final[
+        np.arange(y_mat_final.shape[0]), np.arange(y_mat_final.shape[1])
+    ] -= np.diag(y_mat_dense)
     # Confirm PSD-Matrix
     eigs = np.linalg.eigvalsh(y_mat_final)
     if (_min := np.min(eigs)) < 0:  # Consider approximation error
@@ -140,9 +141,9 @@ def test_distances() -> None:
     distances = measure_waypoint_distances(inputs, metric.measure_distance)
     assert distances.ndim == 1, "Distance vector should be 1D!"
     assert distances.shape[0] == 4, "Distance vector should have 4 elements!"
-    assert np.sum(distances >= 0) == distances.shape[0], (
-        "Distances should be greater or equal to zero!"
-    )
+    assert (
+        np.sum(distances >= 0) == distances.shape[0]
+    ), "Distances should be greater or equal to zero!"
     new_metric = AngularEuclideanDistance()
     new_distances = measure_waypoint_distances(inputs, new_metric.measure_distance)
     assert new_distances.ndim == 1, "Distance vector should be 1D!"
@@ -171,12 +172,12 @@ def test_ctrl_points() -> None:
     )
 
     expected_size = knotvector_size - degree - 1
-    assert ctrl_points.shape[0] == expected_size, (
-        f"Expected {expected_size} control points, got {ctrl_points.shape[0]}!"
-    )
-    assert ctrl_points.shape[1] == 2, (
-        f"Expected dimension of control points is 2, got {ctrl_points.shape[1]}!"
-    )
+    assert (
+        ctrl_points.shape[0] == expected_size
+    ), f"Expected {expected_size} control points, got {ctrl_points.shape[0]}!"
+    assert (
+        ctrl_points.shape[1] == 2
+    ), f"Expected dimension of control points is 2, got {ctrl_points.shape[1]}!"
     assert idx[0] == 0
     dist = idx[1:] - idx[:-1]
     assert (
@@ -184,13 +185,43 @@ def test_ctrl_points() -> None:
     )  # assert that indices are in ascending order
 
     for i in range(ctrl_points.shape[0] - 1):
-        assert ctrl_points[i + 1, 0] >= ctrl_points[i, 0], (
-            "X-Coordinate should be in ascending order!"
-        )
+        assert (
+            ctrl_points[i + 1, 0] >= ctrl_points[i, 0]
+        ), "X-Coordinate should be in ascending order!"
 
     np.testing.assert_equal(
         ctrl_points[0, :], waypoints[0, :], "Inconsistent start point!"
     )
     np.testing.assert_equal(
         ctrl_points[-1, :], waypoints[-1, :], "Inconsistent end point!"
+    )
+
+
+def test_constr_block() -> None:
+    """Test constraint block"""
+    rng = np.random.default_rng()
+    nctrl = 4
+    ctrldim = 3
+    ctrltotal = 12
+    istart = 3
+    cvx = rng.normal(size=(8, ctrldim + 1))
+    block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
+    assert (
+        block.shape[0] == nctrl * cvx.shape[0]
+    ), f"Expected {nctrl * cvx.shape[0]} rows, got {block.shape[0]}!"
+    assert (
+        block.shape[1] == ctrldim * ctrltotal
+    ), f"Expected {ctrldim * ctrltotal} columns, got {block.shape[1]}!"
+    assert ineq.ndim == 1, "Expected 1D vector of inequality constraints!"
+    bl = block[:, : istart * ctrldim].todense()
+    np.testing.assert_equal(bl, np.zeros_like(bl))
+
+    amat = cvx[:, :-1]
+    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    np.testing.assert_equal(
+        block[
+            :,
+            ctrldim * istart : ctrldim * istart + nctrl * ctrldim,
+        ].todense(),
+        amatprime.todense(),
     )

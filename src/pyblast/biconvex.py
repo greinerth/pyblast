@@ -5,7 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix, eye, kron, spmatrix, triu, hstack, vstack
+from scipy.sparse import csc_matrix, eye, hstack, kron, spmatrix, triu
 
 
 def get_design_vector(
@@ -239,3 +239,7 @@ def opt_biconvex_shortest_path(
     if err > abs(integrator_thresh):
         msg = "Numerical approximation error too high!"
         raise ValueError(msg)
+
+    # TODO: implement optimization
+    del ymat
+    del maxiter

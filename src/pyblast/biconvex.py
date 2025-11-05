@@ -133,6 +133,7 @@ def get_y_matrix(
     xidense = xi.todense()
     xitotal = xidense + xidense.T
     xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
+    xitotal *= float(degree * degree)
     return triu(kron(xitotal, identity, "csr"), format="csr"), err
 
 

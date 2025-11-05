@@ -238,7 +238,7 @@ def test_constr_block() -> None:
     np.testing.assert_equal(br, np.zeros_like(br))
 
     cvx = np.tile(np.eye(3), (nctrl, 1))
-    cvx = np.concatenate([cvx, np.ones((cvx.shape[0], 1))], axis=1)
+    cvx = np.concatenate([cvx, -np.ones((cvx.shape[0], 1))], axis=1)
     block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
     np.testing.assert_array_equal(ineq, np.ones_like(ineq))
     out = block @ np.ones(ctrltotal * ctrldim)

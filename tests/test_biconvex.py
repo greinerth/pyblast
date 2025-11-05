@@ -169,6 +169,7 @@ def test_ctrl_points() -> None:
     ctrl_points, idx = generate_initial_ctrl_points(
         waypoints, knotvector_size, degree, euclidean
     )
+
     expected_size = knotvector_size - degree - 1
     assert ctrl_points.shape[0] == expected_size, (
         f"Expected {expected_size} control points, got {ctrl_points.shape[0]}!"
@@ -181,3 +182,15 @@ def test_ctrl_points() -> None:
     assert (
         np.sum(dist > 0) == dist.shape[0]
     )  # assert that indices are in ascending order
+
+    for i in range(ctrl_points.shape[0] - 1):
+        assert ctrl_points[i + 1, 0] >= ctrl_points[i, 0], (
+            "X-Coordinate should be in ascending order!"
+        )
+
+    np.testing.assert_equal(
+        ctrl_points[0, :], waypoints[0, :], "Inconsistent start point!"
+    )
+    np.testing.assert_equal(
+        ctrl_points[-1, :], waypoints[-1, :], "Inconsistent end point!"
+    )

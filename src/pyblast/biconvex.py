@@ -178,8 +178,9 @@ def generate_initial_ctrl_points(
         coeffs = np.linspace(0.0, distances[j], npoints[j])
         support = waypoints[j]
         diff = waypoints[j + 1] - support
-        ctrl = support[None, :] + diff[None, :] * coeffs[:, None]
-
+        dir = diff / np.linalg.norm(diff)
+        ctrl = support[None, :] + dir[None, :] * coeffs[:, None]
+        # print(npoints[j], ctrl.shape)
         right = i + npoints[j]
         out[i:right, :] = ctrl
         i = right

@@ -9,6 +9,7 @@ from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix, eye, kron
 
 from pyblast.biconvex import (
+    _construct_constraints,
     _get_constr_block,
     generate_initial_ctrl_points,
     get_design_vector,
@@ -276,6 +277,75 @@ def test_constr_block() -> None:
     )
     np.testing.assert_equal(br, np.zeros_like(br))
 
+    # Test the edge cases
+    nctrl = 1
+    istart = 0
+    cvx = np.concatenate([np.eye(3), -np.ones(3)[:, None]], axis=1)
+
+    block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
+    bl = block[:, : istart * ctrldim].todense()
+    np.testing.assert_equal(bl, np.zeros_like(bl))
+
+    assert bl.shape[0] == block.shape[0]
+    assert bl.shape[1] == 0
+
+    amat = cvx[:, :-1]
+    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    np.testing.assert_equal(
+        block[
+            :,
+            ctrldim * istart : ctrldim * istart + nctrl * ctrldim,
+        ].todense(),
+        amatprime.todense(),
+    )
+
+    br = block[:, ctrldim * istart + nctrl * ctrldim :].todense()
+    assert br.shape[0] == nctrl * cvx.shape[0], (
+        f"Expected {nctrl * cvx.shape[0]} rows, got {br.shape[0]}!"
+    )
+    assert br.shape[1] == ctrldim * (ctrltotal - nctrl - istart), (
+        f"Expected {ctrldim * (ctrltotal - nctrl - istart)} columns, got {br.shape[1]}!"
+    )
+    np.testing.assert_equal(br, np.zeros_like(br))
+
+    istart = ctrltotal - 1
+    cvx = np.concatenate([np.eye(3), -np.ones(3)[:, None]], axis=1)
+
+    block, ineq = _get_constr_block(cvx, istart, nctrl, ctrltotal)
+    bl = block[:, : istart * ctrldim].todense()
+    np.testing.assert_equal(bl, np.zeros_like(bl))
+
+    amat = cvx[:, :-1]
+    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    np.testing.assert_equal(
+        block[
+            :,
+            ctrldim * istart : ctrldim * istart + nctrl * ctrldim,
+        ].todense(),
+        amatprime.todense(),
+    )
+
+    br = block[:, ctrldim * istart + nctrl * ctrldim :].todense()
+    assert br.shape[0] == nctrl * cvx.shape[0], (
+        f"Expected {nctrl * cvx.shape[0]} rows, got {br.shape[0]}!"
+    )
+    assert br.shape[1] == ctrldim * (ctrltotal - nctrl - istart), (
+        f"Expected {ctrldim * (ctrltotal - nctrl - istart)} columns, got {br.shape[1]}!"
+    )
+    np.testing.assert_equal(br, np.zeros_like(br))
+
 
 def test_global_constraints() -> None:
     """Test global constraints"""
+    rng = np.random.default_rng()
+    idx = np.array([0, 1, 3, 5, 7, 8])
+    diff = idx[1:] - idx[:-1]
+    nctrl = np.sum(diff)
+    cvxsets = tuple(rng.normal(size=(2, 3)) for _ in range(idx.shape[0] - 1))
+    amat, bineq = _construct_constraints(cvxsets, idx)
+    assert amat.shape[0] == bineq.shape[0], "Inequality shape mismatch!"
+    assert amat.shape[1] == nctrl * 2, "Inequality shape mismatch!"
+    rows = 0
+    for i in range(diff.shape[0]):
+        rows += 2 * diff[i]
+    assert amat.shape[0] == rows, "Inequality shape mismatch!"

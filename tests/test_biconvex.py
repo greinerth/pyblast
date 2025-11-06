@@ -349,3 +349,13 @@ def test_global_constraints() -> None:
     for i in range(diff.shape[0]):
         rows += 2 * diff[i]
     assert amat.shape[0] == rows, "Inequality shape mismatch!"
+
+    top = 0
+    for i in range(idx.shape[0] - 1):
+        bottom = top + 2 * diff[i]
+        _block = amat[top:bottom].todense()
+        _ineq = bineq[top:bottom]
+        block, ineq = _get_constr_block(cvxsets[i], idx[i], diff[i], nctrl)
+        np.testing.assert_equal(_block, block.todense())
+        np.testing.assert_equal(_ineq, ineq)
+        top = bottom

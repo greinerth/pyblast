@@ -6,15 +6,16 @@ import numpy as np
 import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix, eye, kron
+from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 
 from pyblast.biconvex import (
+    _compute_gradient,
     _construct_constraints,
     _get_constr_block,
     generate_initial_ctrl_points,
     get_design_vector,
     get_xi_matrix,
-    get_y_matrix,
+    get_y_matrix_triu,
     measure_waypoint_distances,
 )
 from pyblast.metrics import AngularEuclideanDistance, AngularNormalizedEuclideanDistance
@@ -113,7 +114,7 @@ def test_y_matrix(knotvector) -> None:
     out, _ = get_xi_matrix(knotvector, 3, _bfunc)
     numel = out.shape[0]
 
-    y_mat, _ = get_y_matrix(knotvector, 3, 3, _bfunc)
+    y_mat, _ = get_y_matrix_triu(knotvector, 3, 3, _bfunc)
     assert y_mat.shape[0] == y_mat.shape[1]
     assert y_mat.shape[0] == numel * 3
     assert y_mat.shape[1] == numel * 3
@@ -359,3 +360,43 @@ def test_global_constraints() -> None:
         np.testing.assert_equal(_block, block.todense())
         np.testing.assert_equal(_ineq, ineq)
         top = bottom
+
+
+def test_gradient(knotvector) -> None:
+    """Test the gradient for optimization"""
+    ctrldim = 3
+    y_mat_triu, _ = get_y_matrix_triu(knotvector, 3, ctrldim, _bfunc)
+    ymat = (
+        y_mat_triu
+        + y_mat_triu.T
+        - diags(y_mat_triu.diagonal(), shape=y_mat_triu.shape, dtype=y_mat_triu.dtype)
+    )
+    m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
+    m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
+    m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
+    m1_top = hstack([m1_top_left, m1_top_right], format="csr")
+    m1_bottom = hstack([m1_bottom_left, ymat], format="csr")
+    m1 = vstack([m1_top, m1_bottom], format="csr")
+
+    m2_top_left = m1_top_right
+    m2_top_right = m1_top_left
+    m2_bottom_right = m1_bottom_left
+    m2_top = hstack([m2_top_left, m2_top_right], format="csc")
+    m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
+    m2 = vstack([m2_top, m2_bottom], format="csc")
+
+    m3_top_right = m1_bottom_left
+    m3_bottom_left = m1_top_right
+    m3_bottom_right = m1_top_left
+    m3_top = hstack([ymat, m3_top_right], format="csr")
+    m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
+    m3 = vstack([m3_top, m3_bottom], format="csr")
+
+    m2_plus_m2_t = (m2 + m2.T).tocsr()
+    mat = 2 * (m1 + m3 - m2_plus_m2_t)
+
+    xvar = np.ones((mat.shape[1],))
+    grad_expected = mat @ xvar
+
+    grad_out = _compute_gradient(y_mat_triu, xvar, ctrldim)
+    np.testing.assert_equal(grad_out, grad_expected)

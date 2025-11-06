@@ -5,7 +5,17 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix, eye, hstack, kron, spmatrix, triu, vstack
+from scipy.sparse import (
+    csc_matrix,
+    csr_matrix,
+    diags,
+    eye,
+    hstack,
+    kron,
+    spmatrix,
+    triu,
+    vstack,
+)
 
 
 def get_design_vector(
@@ -107,7 +117,7 @@ def get_xi_matrix(
     ), err
 
 
-def get_y_matrix(
+def get_y_matrix_triu(
     knot_vector: np.ndarray[float],
     degree: int,
     ctrl_point_dim: int,
@@ -115,8 +125,8 @@ def get_y_matrix(
     /,
     mproc: int = 8,
 ) -> tuple[spmatrix, float]:
-    r"""Get regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
-        denotes the dimension 'ctrl_point_dim'
+    r"""Get PSD regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
+        denotes the dimension 'ctrl_point_dim' in upper triangular format
 
     :param knot_vector: Knot vector of B-Splines
     :type knot_vector: np.ndarray[float]
@@ -253,6 +263,51 @@ def _construct_constraints(
     return vstack(blocks, format="csc"), np.concatenate(rhs)
 
 
+def _compute_gradient(
+    ymattriu: spmatrix, xvar: np.ndarray[float], ctrldim: int
+) -> np.ndarray[float]:
+    r"""Get gradient for optimizers
+
+    :param ymattriu: Upper triangular matrix :math:`Y \in \mathbb{R}^{nm \times nm}`
+        for optimization
+    :type ymattriu: spmatrix
+    :param xvar: Variable to be optimized
+    :type xvar: np.ndarray[float]
+    :param ctrldim: Control point dimension 'm'
+    :type ctrldim: int
+    :return: Gradient
+    :rtype: np.ndarray[float]
+    """
+    ymat = ymattriu + ymattriu.T
+    ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
+    ymat = ymat.tocsr()
+
+    m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
+    m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
+    m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
+    m1_top = hstack([m1_top_left, m1_top_right], format="csr")
+    m1_bottom = hstack([m1_bottom_left, ymat], format="csr")
+    m1 = vstack([m1_top, m1_bottom], format="csr")
+
+    m2_top_left = m1_top_right
+    m2_top_right = m1_top_left
+    m2_bottom_right = m1_bottom_left
+    m2_top = hstack([m2_top_left, m2_top_right], format="csc")
+    m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
+    m2 = vstack([m2_top, m2_bottom], format="csc")
+
+    m3_top_right = m1_bottom_left
+    m3_bottom_left = m1_top_right
+    m3_bottom_right = m1_top_left
+    m3_top = hstack([ymat, m3_top_right], format="csr")
+    m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
+    m3 = vstack([m3_top, m3_bottom], format="csr")
+
+    m2_plus_m2_t = (m2 + m2.T).tocsr()
+    mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
+    return mtotal @ xvar
+
+
 def opt_biconvex_shortest_path(
     degree: int,
     n_ctrl: int,
@@ -274,7 +329,7 @@ def opt_biconvex_shortest_path(
     knot_uniform[-pplus1:] = 1.0
     knot_uniform[pplus1:-pplus1] = np.linspace(0.0, 1.0, n_ctrl, endpoint=False)[1:]
 
-    ymat, err = get_y_matrix(
+    ymat, err = get_y_matrix_triu(
         knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
     )
 

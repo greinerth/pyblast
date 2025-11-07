@@ -332,6 +332,8 @@ class CtrlPointOptSLSQP:
     :type mproc: int, optional
     :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
     :type integrator_thresh: float, optional
+    :param x0: Initial control points, defaults to None
+    :type x0: np.ndarray[float] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     """
@@ -432,6 +434,8 @@ class CtrlPointOptSLSQP:
         :type mproc: int, optional
         :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
         :type integrator_thresh: float, optional
+        :param x0: Initial control points, defaults to None
+        :type x0: np.ndarray[float] | None, optional
         :raises ValueError: If number of line segments doesn't match number of safe convex sets
         :raises ValueError: If numerical approximation error is too high
         """

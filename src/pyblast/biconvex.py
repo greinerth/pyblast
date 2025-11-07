@@ -347,6 +347,7 @@ class CtrlPointOptSLSQP:
         /,
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
+        x0: np.ndarray[float] | None = None,
     ):
         self._ymattriu: spmatrix
         self._cvx_polytopes: tuple[np.ndarray[float, float]]
@@ -360,6 +361,7 @@ class CtrlPointOptSLSQP:
         self._m3: spmatrix
         self._degree: int
         self._metric: Metric
+        self._x0: np.ndarray[float] | None
 
         self.update_problem(
             degree,
@@ -370,6 +372,7 @@ class CtrlPointOptSLSQP:
             metric,
             mproc=mproc,
             integrator_thresh=integrator_thresh,
+            x0=x0,
         )
 
     def _setup_knotvector(self, degree: int, nctrl: int) -> np.ndarray[float]:
@@ -407,6 +410,7 @@ class CtrlPointOptSLSQP:
         /,
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
+        x0: np.ndarray[float] | None = None,
     ) -> None:
         r"""Setup the optimization problem
 
@@ -454,12 +458,14 @@ class CtrlPointOptSLSQP:
         self._degree = degree
         self._metric = metric
 
-        self._x0, indices = generate_initial_ctrl_points(
+        _x0, indices = generate_initial_ctrl_points(
             self._waypoints,
             self._knotvector.shape[0],
             self._degree,
             self._metric.measure_distance,
         )
+        self._x0 = _x0 if x0 is None else x0
+
         self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
 
         ymat = ymattriu + ymattriu.T

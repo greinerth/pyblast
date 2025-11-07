@@ -5,6 +5,7 @@ from collections.abc import Callable
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
+from scipy.optimize import LinearConstraint, OptimizeResult, minimize
 from scipy.sparse import (
     csc_matrix,
     csr_matrix,
@@ -16,6 +17,8 @@ from scipy.sparse import (
     triu,
     vstack,
 )
+
+from .metrics import Metric
 
 
 def get_design_vector(
@@ -308,35 +311,195 @@ def _compute_gradient(
     return mtotal @ xvar
 
 
-def opt_biconvex_shortest_path(
-    degree: int,
-    n_ctrl: int,
-    cvx_polytopes: tuple[np.ndarray[float, float]],
-    waypoints: np.ndarray[float, float],
-    b_func: Callable[[float], float],
-    /,
-    mproc: int = 8,
-    integrator_thresh: float = 1e-8,
-    maxiter: int = 10,
-) -> np.ndarray[float, float]:
-    if waypoints.shape[0] - 1 != len(cvx_polytopes):
-        msg = "Number of line segments expected to match number of safe convex sets!"
-        raise ValueError(msg)
+class CtrlPointOptSLSQP:
+    r"""Optimize the control points of the B-Spline using SLSQP
 
-    knot_uniform = np.zeros(2 * (degree + 1) + n_ctrl)
-    pplus1 = degree + 1
-    knot_uniform[:pplus1] = 0.0
-    knot_uniform[-pplus1:] = 1.0
-    knot_uniform[pplus1:-pplus1] = np.linspace(0.0, 1.0, n_ctrl, endpoint=False)[1:]
+    :param degree: Polynomial degree of B-Spline basis functions
+    :type degree: int
+    :param nctrl: Total number of control points
+    :type nctrl: int
+    :param cvx_polytopes: Safe convex sets
+    :type cvx_polytopes: tuple[np.ndarray[float, float]]
+    :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
+        and m denotes the dimension of the waypoints
+    :type waypoints: np.ndarray[float, float]
+    :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
+    :type b_func: Callable[[float], float]
+    :param metric: Metric used to calculate the distance between waypoints, used for initial control points
+        generation
+    :type metric: Metric
+    :param mproc: Number of processors to use for integration and optimization, defaults to 8
+    :type mproc: int, optional
+    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
+    :type integrator_thresh: float, optional
+    :raises ValueError: If number of line segments doesn't match number of safe convex sets
+    :raises ValueError: If numerical approximation error is too high
+    """
 
-    ymat, err = get_y_matrix_triu(
-        knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
-    )
+    def __init__(
+        self,
+        degree: int,
+        nctrl: int,
+        cvx_polytopes: tuple[np.ndarray[float, float]],
+        waypoints: np.ndarray[float, float],
+        b_func: Callable[[float], float],
+        metric: Metric,
+        /,
+        mproc: int = 8,
+        integrator_thresh: float = 1e-8,
+    ):
+        self._ymattriu: spmatrix
+        self._cvx_polytopes: tuple[np.ndarray[float, float]]
+        self._amat: spmatrix
+        self._bvec: np.ndarray[float]
+        self._knotvector: np.ndarray[float]
+        self._mproc: int
+        self._waypoints: np.ndarray[float, float]
+        self._m1: spmatrix
+        self._m2: spmatrix
+        self._m3: spmatrix
+        self._degree: int
+        self._metric: Metric
 
-    if err > abs(integrator_thresh):
-        msg = "Numerical approximation error too high!"
-        raise ValueError(msg)
+        self.update_problem(
+            degree,
+            nctrl,
+            cvx_polytopes,
+            waypoints,
+            b_func,
+            metric,
+            mproc=mproc,
+            integrator_thresh=integrator_thresh,
+        )
 
-    # TODO: implement optimization
-    del ymat
-    del maxiter
+    def _setup_knotvector(self, degree: int, nctrl: int) -> np.ndarray[float]:
+        knot_uniform = np.zeros(2 * (degree + 1) + nctrl)
+        pplus1 = degree + 1
+        knot_uniform[:pplus1] = 0.0
+        knot_uniform[-pplus1:] = 1.0
+        knot_uniform[pplus1:-pplus1] = np.linspace(0.0, 1.0, nctrl, endpoint=False)[1:]
+        return knot_uniform
+
+    def _func(self, xvar: np.ndarray[float]) -> float:
+        return float(
+            np.linalg.multi_dot(
+                [
+                    xvar,
+                    self._m1 + self._m3 - 2.0 * self._m2.tocsr(),
+                    xvar,
+                ]
+            )
+        )
+
+    def _grad(self, xvar: np.ndarray[float]) -> np.ndarray[float]:
+        m2_plus_m2_t = (self._m2 + self._m2.T).tocsr()
+        mtotal = 2.0 * (self._m1 + self._m3 - m2_plus_m2_t)
+        return mtotal @ xvar
+
+    def update_problem(
+        self,
+        degree: int,
+        nctrl: int,
+        cvx_polytopes: tuple[np.ndarray[float, float]],
+        waypoints: np.ndarray[float, float],
+        b_func: Callable[[float], float],
+        metric: Metric,
+        /,
+        mproc: int = 8,
+        integrator_thresh: float = 1e-8,
+    ) -> None:
+        r"""Setup the optimization problem
+
+        :param degree: Polynomial degree of B-Spline basis functions
+        :type degree: int
+        :param nctrl: Total number of control points
+        :type nctrl: int
+        :param cvx_polytopes: Safe convex sets
+        :type cvx_polytopes: tuple[np.ndarray[float, float]]
+        :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
+            and m denotes the dimension of the waypoints
+        :type waypoints: np.ndarray[float, float]
+        :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
+        :type b_func: Callable[[float], float]
+        :param metric: Metric used to calculate the distance between waypoints, used for initial control points
+            generation
+        :type metric: Metric
+        :param mproc: Number of processors to use for integration and optimization, defaults to 8
+        :type mproc: int, optional
+        :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
+        :type integrator_thresh: float, optional
+        :raises ValueError: If number of line segments doesn't match number of safe convex sets
+        :raises ValueError: If numerical approximation error is too high
+        """
+        if waypoints.shape[0] - 1 != len(cvx_polytopes):
+            msg = (
+                "Number of line segments expected to match number of safe convex sets!"
+            )
+            raise ValueError(msg)
+
+        knot_uniform = self._setup_knotvector(degree, nctrl)
+        ymattriu, err = get_y_matrix_triu(
+            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
+        )
+
+        if err > abs(integrator_thresh):
+            msg = "Numerical approximation error too high!"
+            raise ValueError(msg)
+
+        self._knotvector = knot_uniform
+        self._ymattriu = ymattriu
+        self._cvx_polytopes = cvx_polytopes
+        self._mproc = mproc
+        self._waypoints = waypoints
+        self._degree = degree
+        self._metric = metric
+
+        self._x0, indices = generate_initial_ctrl_points(
+            self._waypoints,
+            self._knotvector.shape[0],
+            self._degree,
+            self._metric.measure_distance,
+        )
+        self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
+
+        ymat = ymattriu + ymattriu.T
+        ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
+        ymat = ymat.tocsr()
+        ctrldim = waypoints.shape[1]
+
+        m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
+        m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
+        m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
+        m1_top = hstack([m1_top_left, m1_top_right], format="csr")
+        m1_bottom = hstack([m1_bottom_left, ymat], format="csr")
+        self._m1 = vstack([m1_top, m1_bottom], format="csr")
+
+        m2_top_left = m1_top_right
+        m2_top_right = m1_top_left
+        m2_bottom_right = m1_bottom_left
+        m2_top = hstack([m2_top_left, m2_top_right], format="csc")
+        m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
+        self._m2 = vstack([m2_top, m2_bottom], format="csc")
+
+        m3_top_right = m1_bottom_left
+        m3_bottom_left = m1_top_right
+        m3_bottom_right = m1_top_left
+        m3_top = hstack([ymat, m3_top_right], format="csr")
+        m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
+        self._m3 = vstack([m3_top, m3_bottom], format="csr")
+
+    def solve(self) -> OptimizeResult:
+        """Solve the optimization problem
+
+        :return: Optimization result
+        :rtype: OptimizeResult
+        """
+        return minimize(
+            self._func,
+            self._x0,
+            method="SLSQP",
+            jac=self._grad,
+            constraints=LinearConstraint(
+                self._amat, np.inf * np.ones_like(self._bvec), self._bvec
+            ),
+        )

@@ -29,7 +29,7 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-dependencies = []
+dependencies = ["numpy", "scipy"]
 
 [project.urls]
 Homepage = "https://github.com/greinerth/pyblast"
@@ -54,6 +54,9 @@ docs = [
   "sphinx_copybutton",
   "sphinx_autodoc_typehints",
   "furo>=2023.08.17",
+]
+experiments = [
+  "matplotlib"
 ]
 
 
@@ -86,6 +89,7 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 warn_unreachable = true
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "pyblast.*"

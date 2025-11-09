@@ -368,6 +368,7 @@ class CtrlPointOptSLSQP:
         self._m2: spmatrix
         self._m3: spmatrix
         self._degree: int
+        self._grad_mat: spmatrix
         self._metric: Metric
         self._x0: np.ndarray[float] | None
 
@@ -400,9 +401,7 @@ class CtrlPointOptSLSQP:
         )
 
     def _grad(self, xvar: np.ndarray[float]) -> np.ndarray[float]:
-        m2_plus_m2_t = (self._m2 + self._m2.T).tocsr()
-        mtotal = 2.0 * (self._m1 + self._m3 - m2_plus_m2_t)
-        return mtotal @ xvar
+        return self._grad_mat @ xvar
 
     def update_problem(
         self,
@@ -501,6 +500,9 @@ class CtrlPointOptSLSQP:
         m3_top = hstack([ymat, m3_top_right], format="csr")
         m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
         self._m3 = vstack([m3_top, m3_bottom], format="csr")
+        m2_plus_m2_t = (self._m2 + self._m2.T).tocsr()
+        mtotal = 2.0 * (self._m1 + self._m3 - m2_plus_m2_t)
+        self._grad_mat = mtotal
 
     def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
         """Solve the optimization problem
@@ -514,30 +516,15 @@ class CtrlPointOptSLSQP:
             lb,
             self._bvec,
         )
-        amat_eq_first = eye(self._waypoints.shape[1], format="csr")
-        amat_eq_top = hstack(
+
+        d = self._waypoints.shape[1]
+        n_vars = self._amat.shape[1]
+        amat_eq = vstack(
             [
-                amat_eq_first,
-                csr_matrix(
-                    (
-                        amat_eq_first.shape[0],
-                        self._amat.shape[1] - amat_eq_first.shape[1],
-                    )
-                ),
-            ],
-            format="csr",
-        )
-        amat_eq_last = eye(self._waypoints.shape[1], format="csr")
-        amat_eq_bottom = hstack(
-            [
-                csr_matrix(
-                    (amat_eq_last.shape[0], self._amat.shape[1] - amat_eq_last.shape[1])
-                ),
-                amat_eq_last,
-            ],
-            format="csr",
-        )
-        amat_eq = vstack([amat_eq_top, amat_eq_bottom], "csr", dtype=self._amat.dtype)
+                hstack([eye(d), csc_matrix((d, n_vars - d))]),
+                hstack([csc_matrix((d, n_vars - d)), eye(d)]),
+            ]
+        ).tocsr()
 
         bvec_eq = np.concatenate(
             [

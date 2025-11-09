@@ -414,7 +414,7 @@ def test_sqp_optimizer() -> None:
     """Test the optimization procedure"""
     waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
 
-    rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [0.0, 4.0], [4.0, 2.0], [0.0, 2.0]]))
+    rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
     rectangle_1 = ConvexHull(np.array([[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]]))
 
@@ -426,7 +426,12 @@ def test_sqp_optimizer() -> None:
     )
     res = opt.solve(options={"maxiter": 1000, "disp": True})
     assert isinstance(res, OptimizeResult), "Expected result of type OptimizeResult!"
+    # assert res.success, res.message
     dist_square = np.square(measure_waypoint_distances(waypoints, EuclideanDistance()))
     dist_square_total = np.sum(dist_square)
     msg = f"B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}, Line segments: {dist_square_total:.4f}"
     assert res.fun <= dist_square_total, msg
+    # assert res.success, res.message
+    ctrl = np.reshape(res.x, (2, -1), "F").T
+    np.testing.assert_almost_equal(ctrl[0], waypoints[0])
+    np.testing.assert_almost_equal(ctrl[-1], waypoints[-1])

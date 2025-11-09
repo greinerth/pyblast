@@ -251,13 +251,14 @@ def _construct_constraints(
     :param indices: Indices where control points start
     :type indices: np.ndarray[int]
     :raises ValueError: If number of indices don't match number of safe convex sets
-    :return: Inequality constraints matrix and rhs s.t. Ax <= b
+    :return: Inequality constraints matrix and rhs s.t. Ax <= b, row-size per block
     :rtype: tuple[spmatrix, np.ndarray[float]]
     """
     if (lcvx := len(cvx_sets)) != (li := len(indices) - 1):
         msg = f"Invalid number of indices! Expected {lcvx}, got {li}!"
         raise ValueError(msg)
     blocks: list[spmatrix] = []
+
     rhs: list[np.ndarray[float]] = []
     for i in range(len(cvx_sets)):
         block, bvec = _get_constr_block(
@@ -265,6 +266,7 @@ def _construct_constraints(
         )
         blocks.append(block)
         rhs.append(bvec)
+
     return vstack(blocks, format="csc"), np.concatenate(rhs)
 
 
@@ -507,26 +509,40 @@ class CtrlPointOptSLSQP:
         :rtype: OptimizeResult
         """
         lb = -np.inf * np.ones_like(self._bvec)
-        # lock first- and last control point
-        lb[: self._waypoints.shape[1]] = self._bvec[: self._waypoints.shape[1]]
-        lb[-self._waypoints.shape[1] :] = self._bvec[-self._waypoints.shape[1] :]
         ineq_constr = LinearConstraint(
-            self._amat[self._waypoints.shape[1] : -self._waypoints.shape[1]],
-            lb[self._waypoints.shape[1] : -self._waypoints.shape[1]],
-            self._bvec[self._waypoints.shape[1] : -self._waypoints.shape[1]],
+            self._amat,
+            lb,
+            self._bvec,
         )
-        amat_eq = vstack(
+        amat_eq_first = eye(self._waypoints.shape[1], format="csr")
+        amat_eq_top = hstack(
             [
-                self._amat[: self._waypoints.shape[1]],
-                self._amat[-self._waypoints.shape[1] :],
+                amat_eq_first,
+                csr_matrix(
+                    (
+                        amat_eq_first.shape[0],
+                        self._amat.shape[1] - amat_eq_first.shape[1],
+                    )
+                ),
             ],
-            "csr",
-            dtype=self._amat.dtype,
+            format="csr",
         )
+        amat_eq_last = eye(self._waypoints.shape[1], format="csr")
+        amat_eq_bottom = hstack(
+            [
+                csr_matrix(
+                    (amat_eq_last.shape[0], self._amat.shape[1] - amat_eq_last.shape[1])
+                ),
+                amat_eq_last,
+            ],
+            format="csr",
+        )
+        amat_eq = vstack([amat_eq_top, amat_eq_bottom], "csr", dtype=self._amat.dtype)
+
         bvec_eq = np.concatenate(
             [
-                self._bvec[: self._waypoints.shape[1]],
-                self._bvec[-self._waypoints.shape[1] :],
+                self._waypoints[0],
+                self._waypoints[-1],
             ]
         )
         eq_constr = LinearConstraint(amat_eq, bvec_eq, bvec_eq)

@@ -19,8 +19,7 @@ def _check_shapes(
 
 
 class Metric(ABC):
-    def __init__(self) -> None:
-        super().__init__()
+    """Base class for metrics"""
 
     @abstractmethod
     def measure_distance(
@@ -49,8 +48,7 @@ class Metric(ABC):
 
 
 class EuclideanDistance(Metric):
-    def __init__(self) -> None:
-        super().__init__()
+    """Euclidean Distance Metric"""
 
     def measure_distance(
         self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
@@ -76,9 +74,6 @@ class AngularEuclideanDistance(Metric):
     assuming we measure the distance of a configurations of
     a manipulator, which consists of rotational joints.
     """
-
-    def __init__(self) -> None:
-        super().__init__()
 
     def measure_distance(
         self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]

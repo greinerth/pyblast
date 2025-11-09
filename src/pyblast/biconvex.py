@@ -195,8 +195,8 @@ def generate_initial_ctrl_points(
         coeffs = np.linspace(0.0, distances[j], npoints[j])
         support = waypoints[j]
         diff = waypoints[j + 1] - support
-        dir = diff / np.linalg.norm(diff)
-        ctrl = support[None, :] + dir[None, :] * coeffs[:, None]
+        vdir = diff / np.linalg.norm(diff)
+        ctrl = support[None, :] + vdir[None, :] * coeffs[:, None]
         # print(npoints[j], ctrl.shape)
         right = i + npoints[j]
         out[i:right, :] = ctrl
@@ -260,9 +260,9 @@ def _construct_constraints(
     blocks: list[spmatrix] = []
 
     rhs: list[np.ndarray[float]] = []
-    for i in range(len(cvx_sets)):
+    for i, cvx_set in enumerate(cvx_sets):
         block, bvec = _get_constr_block(
-            cvx_sets[i], indices[i], indices[i + 1] - indices[i], indices[-1]
+            cvx_set, indices[i], indices[i + 1] - indices[i], indices[-1]
         )
         blocks.append(block)
         rhs.append(bvec)

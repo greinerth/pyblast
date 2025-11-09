@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 from scipy.integrate import quad_vec
@@ -240,12 +241,13 @@ def _get_constr_block(
 
 
 def _construct_constraints(
-    cvx_sets: tuple[np.ndarray[float, float]], indices: np.ndarray[int]
+    cvx_sets: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
+    indices: np.ndarray[int],
 ) -> tuple[spmatrix, np.ndarray[float]]:
     """Construct the global inequality constraints
 
     :param cvx_sets: Ordered safe convex sets
-    :type cvx_sets: tuple[np.ndarray[float, float]]
+    :type cvx_sets: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
     :param indices: Indices where control points start
     :type indices: np.ndarray[int]
     :raises ValueError: If number of indices don't match number of safe convex sets
@@ -319,7 +321,7 @@ class CtrlPointOptSLSQP:
     :param nctrl: Total number of control points
     :type nctrl: int
     :param cvx_polytopes: Safe convex sets
-    :type cvx_polytopes: tuple[np.ndarray[float, float]]
+    :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
         and m denotes the dimension of the waypoints
     :type waypoints: np.ndarray[float, float]
@@ -342,7 +344,7 @@ class CtrlPointOptSLSQP:
         self,
         degree: int,
         nctrl: int,
-        cvx_polytopes: tuple[np.ndarray[float, float]],
+        cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
         metric: Metric,
@@ -352,7 +354,9 @@ class CtrlPointOptSLSQP:
         x0: np.ndarray[float] | None = None,
     ):
         self._ymattriu: spmatrix
-        self._cvx_polytopes: tuple[np.ndarray[float, float]]
+        self._cvx_polytopes: (
+            tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
+        )
         self._amat: spmatrix
         self._bvec: np.ndarray[float]
         self._knotvector: np.ndarray[float]
@@ -382,18 +386,15 @@ class CtrlPointOptSLSQP:
         pplus1 = degree + 1
         knot_uniform[:pplus1] = 0.0
         knot_uniform[-pplus1:] = 1.0
-        knot_uniform[pplus1:-pplus1] = np.linspace(0.0, 1.0, nctrl, endpoint=False)[1:]
+        delta = 1.0 / (nctrl - 1)
+        knot_uniform[pplus1:-pplus1] = np.linspace(
+            delta, 1.0 - delta, nctrl, endpoint=True
+        )
         return knot_uniform
 
     def _func(self, xvar: np.ndarray[float]) -> float:
         return float(
-            np.linalg.multi_dot(
-                [
-                    xvar,
-                    self._m1 + self._m3 - 2.0 * self._m2.tocsr(),
-                    xvar,
-                ]
-            )
+            np.dot(xvar, (self._m1 + self._m3 - 2.0 * self._m2.tocsr()) @ xvar)
         )
 
     def _grad(self, xvar: np.ndarray[float]) -> np.ndarray[float]:
@@ -405,7 +406,7 @@ class CtrlPointOptSLSQP:
         self,
         degree: int,
         nctrl: int,
-        cvx_polytopes: tuple[np.ndarray[float, float]],
+        cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
         metric: Metric,
@@ -468,7 +469,8 @@ class CtrlPointOptSLSQP:
             self._degree,
             self._metric.measure_distance,
         )
-        self._x0 = _x0 if x0 is None else x0
+
+        self._x0 = np.ravel(_x0.T, "F") if x0 is None else x0
 
         self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
 
@@ -498,18 +500,42 @@ class CtrlPointOptSLSQP:
         m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
         self._m3 = vstack([m3_top, m3_bottom], format="csr")
 
-    def solve(self) -> OptimizeResult:
+    def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
         """Solve the optimization problem
 
         :return: Optimization result
         :rtype: OptimizeResult
         """
+        lb = -np.inf * np.ones_like(self._bvec)
+        # lock first- and last control point
+        lb[: self._waypoints.shape[1]] = self._bvec[: self._waypoints.shape[1]]
+        lb[-self._waypoints.shape[1] :] = self._bvec[-self._waypoints.shape[1] :]
+        ineq_constr = LinearConstraint(
+            self._amat[self._waypoints.shape[1] : -self._waypoints.shape[1]],
+            lb[self._waypoints.shape[1] : -self._waypoints.shape[1]],
+            self._bvec[self._waypoints.shape[1] : -self._waypoints.shape[1]],
+        )
+        amat_eq = vstack(
+            [
+                self._amat[: self._waypoints.shape[1]],
+                self._amat[-self._waypoints.shape[1] :],
+            ],
+            "csr",
+            dtype=self._amat.dtype,
+        )
+        bvec_eq = np.concatenate(
+            [
+                self._bvec[: self._waypoints.shape[1]],
+                self._bvec[-self._waypoints.shape[1] :],
+            ]
+        )
+        eq_constr = LinearConstraint(amat_eq, bvec_eq, bvec_eq)
+        constraints = [ineq_constr, eq_constr]
         return minimize(
             self._func,
             self._x0,
             method="SLSQP",
             jac=self._grad,
-            constraints=LinearConstraint(
-                self._amat, np.inf * np.ones_like(self._bvec), self._bvec
-            ),
+            constraints=constraints,
+            options=options,
         )

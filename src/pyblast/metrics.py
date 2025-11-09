@@ -48,6 +48,29 @@ class Metric(ABC):
         return self.measure_distance(xvec, yvec)
 
 
+class EuclideanDistance(Metric):
+    def __init__(self) -> None:
+        super().__init__()
+
+    def measure_distance(
+        self, xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+    ) -> np.ndarray[float]:
+        """Measure the Euclidean distance
+
+        :param xvec: Collection of vectors of shape [N, M] where N denotes the number of features
+            and M denotes the dimension of the features.
+        :type xvec: np.ndarray[float, float]
+        :param yvec: Collection of vectors of shape [N, M] where N denotes the number of features
+            and M denotes the dimension of the features.
+        :return: Normalized angular distances
+        :rtype: np.ndarray[float]
+        """
+
+        _check_shapes(xvec, yvec)
+        dist = xvec - yvec
+        return np.sqrt(np.sum(np.square(dist), axis=1))
+
+
 class AngularEuclideanDistance(Metric):
     """Calculate the angular Euclidean distance,
     assuming we measure the distance of a configurations of

@@ -6,9 +6,12 @@ import numpy as np
 import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
+from scipy.optimize import OptimizeResult
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
+from scipy.spatial import ConvexHull
 
 from pyblast.biconvex import (
+    CtrlPointOptSLSQP,
     _compute_gradient,
     _construct_constraints,
     _get_constr_block,
@@ -18,7 +21,11 @@ from pyblast.biconvex import (
     get_y_matrix_triu,
     measure_waypoint_distances,
 )
-from pyblast.metrics import AngularEuclideanDistance, AngularNormalizedEuclideanDistance
+from pyblast.metrics import (
+    AngularEuclideanDistance,
+    AngularNormalizedEuclideanDistance,
+    EuclideanDistance,
+)
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +53,13 @@ def knotvector() -> np.ndarray:
     )
 
 
+def euclidean(
+    xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
+) -> np.ndarray[float]:
+    diff = yvec - xvec
+    return np.sqrt(np.sum(np.square(diff), axis=1))
+
+
 def test_design_vector(knotvector) -> None:
     """Test design vector"""
 
@@ -69,7 +83,7 @@ def test_design_vector(knotvector) -> None:
 
 def _bfunc(s: float) -> float:
     del s
-    return 1.0
+    return 0.1
 
 
 def _integrate(
@@ -162,12 +176,6 @@ def test_ctrl_points() -> None:
     waypoints[3, :] = np.array([3, 0])
     degree: int = 3
     knotvector_size = 2 * (degree + 1) + 8
-
-    def euclidean(
-        xvec: np.ndarray[float, float], yvec: np.ndarray[float, float]
-    ) -> np.ndarray[float]:
-        diff = yvec - xvec
-        return np.sqrt(np.sum(np.square(diff), axis=1))
 
     ctrl_points, idx = generate_initial_ctrl_points(
         waypoints, knotvector_size, degree, euclidean
@@ -400,3 +408,25 @@ def test_gradient(knotvector) -> None:
 
     grad_out = _compute_gradient(y_mat_triu, xvar, ctrldim)
     np.testing.assert_equal(grad_out, grad_expected)
+
+
+def test_sqp_optimizer() -> None:
+    """Test the optimization procedure"""
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+
+    rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [0.0, 4.0], [4.0, 2.0], [0.0, 2.0]]))
+
+    rectangle_1 = ConvexHull(np.array([[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]]))
+
+    rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
+
+    cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
+    opt = CtrlPointOptSLSQP(
+        3, 32, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8
+    )
+    res = opt.solve(options={"maxiter": 1000, "disp": True})
+    assert isinstance(res, OptimizeResult), "Expected result of type OptimizeResult!"
+    dist_square = np.square(measure_waypoint_distances(waypoints, EuclideanDistance()))
+    dist_square_total = np.sum(dist_square)
+    msg = f"B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}, Line segments: {dist_square_total:.4f}"
+    assert res.fun <= dist_square_total, msg

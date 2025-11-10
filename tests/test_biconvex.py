@@ -18,7 +18,7 @@ from pyblast.biconvex import (
     generate_initial_ctrl_points,
     get_design_vector,
     get_xi_matrix,
-    get_y_matrix_triu,
+    get_y_matrix,
     measure_waypoint_distances,
 )
 from pyblast.metrics import (
@@ -134,7 +134,7 @@ def test_y_matrix(knotvector) -> None:
     out, _ = get_xi_matrix(knotvector, 3, _bfunc)
     numel = out.shape[0]
 
-    y_mat, _ = get_y_matrix_triu(knotvector, 3, 3, _bfunc)
+    y_mat, _ = get_y_matrix(knotvector, 3, 3, _bfunc)
     assert y_mat.shape[0] == y_mat.shape[1]
     assert y_mat.shape[0] == numel * 3
     assert y_mat.shape[1] == numel * 3
@@ -379,7 +379,7 @@ def test_global_constraints() -> None:
 def test_gradient(knotvector) -> None:
     """Test the gradient for optimization"""
     ctrldim = 3
-    y_mat_triu, _ = get_y_matrix_triu(knotvector, 3, ctrldim, _bfunc)
+    y_mat_triu, _ = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
     ymat = (
         y_mat_triu
         + y_mat_triu.T

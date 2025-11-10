@@ -126,7 +126,7 @@ def get_xi_matrix(
     ), err
 
 
-def get_y_matrix_triu(
+def get_y_matrix(
     knot_vector: np.ndarray[float],
     degree: int,
     ctrl_point_dim: int,
@@ -277,7 +277,7 @@ def _construct_constraints(
 
 
 def _compute_gradient(
-    ymattriu: spmatrix, xvar: np.ndarray[float], ctrldim: int
+    ymat: spmatrix, xvar: np.ndarray[float], ctrldim: int
 ) -> np.ndarray[float]:
     r"""Get gradient for optimizers
 
@@ -291,8 +291,8 @@ def _compute_gradient(
     :return: Gradient
     :rtype: np.ndarray[float]
     """
-    ymat = ymattriu + ymattriu.T
-    ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
+    # ymat = ymattriu + ymattriu.T
+    # ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
     ymat = ymat.tocsr()
 
     m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
@@ -450,7 +450,7 @@ class CtrlPointOptSLSQP:
             raise ValueError(msg)
 
         knot_uniform = self._setup_knotvector(degree, nctrl)
-        ymat, err = get_y_matrix_triu(
+        ymat, err = get_y_matrix(
             knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
         )
 

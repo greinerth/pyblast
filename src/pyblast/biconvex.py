@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.optimize import LinearConstraint, OptimizeResult, minimize
+from scipy.optimize import LinearConstraint, OptimizeResult, check_grad, minimize
 from scipy.sparse import (
     csc_matrix,
     csr_matrix,
@@ -405,6 +405,10 @@ class CtrlPointOptSLSQP:
     def _grad(self, xvar: np.ndarray[float]) -> np.ndarray[float]:
         return self._grad_mat @ xvar
 
+    def _hessian(self, xvar: np.ndarray[float]) -> spmatrix:
+        del xvar
+        return self._grad_mat
+
     def update_problem(
         self,
         degree: int,
@@ -431,8 +435,8 @@ class CtrlPointOptSLSQP:
         :type waypoints: np.ndarray[float, float]
         :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
         :type b_func: Callable[[float], float]
-        :param metric: Metric used to calculate the distance between waypoints, used for initial control points
-            generation
+        :param metric: Metric used to calculate the distance between waypoints, used for initial
+            control points generation
         :type metric: Metric
         :param mproc: Number of processors to use for integration and optimization, defaults to 8
         :type mproc: int, optional
@@ -534,6 +538,7 @@ class CtrlPointOptSLSQP:
         )
         eq_constr = LinearConstraint(amat_eq, bvec_eq, bvec_eq)
         constraints = [ineq_constr, eq_constr]
+
         return minimize(
             self._func,
             self._x0,
@@ -541,7 +546,16 @@ class CtrlPointOptSLSQP:
             jac=self._grad,
             constraints=constraints,
             options=options,
+            # hessp=self._grad,
         )
+
+    def check_gradient(self) -> float:
+        """Check the gradient against a numerical approximation.
+
+        :return: The difference between the analytical and numerical gradients.
+        :rtype: float
+        """
+        return float(check_grad(self._func, self._grad, self._x0))
 
 
 class CtrlPointBSpline(CtrlPointOptSLSQP):

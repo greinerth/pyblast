@@ -25,8 +25,8 @@ def main() -> None:
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     opt = CtrlPointBSpline(
-        3,
-        32,
+        2,
+        64,
         cvx_sets,
         waypoints,
         _bfunc,
@@ -34,7 +34,7 @@ def main() -> None:
         mproc=8,
         integrator_thresh=1e-6,
     )
-    opt.solve(options={"maxiter": 100, "disp": True})
+    opt.solve(options={"maxiter": 150, "disp": True, "ftol": 1e-6})
     # ctrl_points = res.x.reshape((2, -1), order="F").T
 
     _, ax = plt.subplots()

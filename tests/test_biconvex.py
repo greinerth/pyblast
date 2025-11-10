@@ -435,7 +435,8 @@ def test_sqp_optimizer() -> None:
     # assert res.success, res.message
     dist_square = np.square(measure_waypoint_distances(waypoints, EuclideanDistance()))
     dist_square_total = np.sum(dist_square)
-    msg = f"B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}, Line segments: {dist_square_total:.4f}"
+    msg = "B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}"
+    msg += f", Line segments: {dist_square_total:.4f}"
     assert res.fun <= dist_square_total, msg
     # assert res.success, res.message
     ctrl = np.reshape(res.x, (2, -1), "F").T

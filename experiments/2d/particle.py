@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 
-from pyblast.biconvex import CtrlPointOptSLSQP
+from pyblast.biconvex import CtrlPointBSpline
 from pyblast.metrics import EuclideanDistance
 
 
@@ -25,10 +24,10 @@ def main() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOptSLSQP(
+    opt = CtrlPointBSpline(
         3, 15, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8
     )
-    res = opt.solve(options={"maxiter": 100, "disp": True})
+    opt.solve(options={"maxiter": 100, "disp": True})
     # ctrl_points = res.x.reshape((2, -1), order="F").T
 
     _, ax = plt.subplots()
@@ -43,11 +42,7 @@ def main() -> None:
     ax.plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
 
     # Plot optimized trajectory
-    ctrl_points = res.x.reshape((2, -1), order="F").T
-
-    knot_vector = opt._knotvector
-    degree = opt._degree
-    bspline = BSpline(knot_vector, ctrl_points, degree)
+    bspline = opt.get_b_spline()
     s_vals = np.linspace(0, 1, 256)
     trajectory = bspline(s_vals)
     ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")

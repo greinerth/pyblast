@@ -542,3 +542,53 @@ class CtrlPointOptSLSQP:
             constraints=constraints,
             options=options,
         )
+
+
+class CtrlPointBSpline(CtrlPointOptSLSQP):
+    r"""Optimize the control points of the B-Spline using SLSQP
+
+    :param degree: Polynomial degree of B-Spline basis functions
+    :type degree: int
+    :param nctrl: Total number of control points
+    :type nctrl: int
+    :param cvx_polytopes: Safe convex sets
+    :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
+    :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
+        and m denotes the dimension of the waypoints
+    :type waypoints: np.ndarray[float, float]
+    :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
+    :type b_func: Callable[[float], float]
+    :param metric: Metric used to calculate the distance between waypoints, used for initial control points
+        generation
+    :type metric: Metric
+    :param mproc: Number of processors to use for integration and optimization, defaults to 8
+    :type mproc: int, optional
+    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
+    :type integrator_thresh: float, optional
+    :param x0: Initial control points, defaults to None
+    :type x0: np.ndarray[float] | None, optional
+    :raises ValueError: If number of line segments doesn't match number of safe convex sets
+    :raises ValueError: If numerical approximation error is too high
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._res: OptimizeResult
+
+    def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
+        """Solve the optimization problem
+
+        :return: Optimization result
+        :rtype: OptimizeResult
+        """
+        self._res = super().solve(options)
+        return self._res
+
+    def get_b_spline(self) -> BSpline:
+        """Get the B-spline after optimization
+
+        :return: B-Spline
+        :rtype: BSpline
+        """
+        ctrlpoints = np.reshape(self._res.x, (self._waypoints.shape[1], -1), "F").T
+        return BSpline(self._knotvector, ctrlpoints, self._degree)

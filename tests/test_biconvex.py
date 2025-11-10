@@ -7,7 +7,7 @@ import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.optimize import OptimizeResult
-from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
+from scipy.sparse import csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
 from pyblast.biconvex import (
@@ -92,7 +92,7 @@ def _integrate(
     degree: int,
     bfunc: Callable[[float], float],
 ) -> np.ndarray:
-    return get_design_vector(s, knot_vector, degree) * bfunc(s)
+    return np.square(get_design_vector(s, knot_vector, degree)) * bfunc(s)
 
 
 def test_xi_matrix(knotvector) -> None:
@@ -103,17 +103,23 @@ def test_xi_matrix(knotvector) -> None:
     )
     assert err < 1e-8
 
-    outer = y_flat[:, None] * y_flat[None, :]
-    row, col = np.triu_indices_from(outer)
-    expected = csc_matrix((outer[row, col], (row, col)), outer.shape, dtype=outer.dtype)
+    # outer = y_flat[:, None] * y_flat[None, :]
+    # row, col = np.triu_indices_from(outer)
+    # expected = csc_matrix((outer[row, col], (row, col)), outer.shape, dtype=outer.dtype)
+    expected = diags(
+        y_flat,
+        shape=(y_flat.shape[0], y_flat.shape[0]),
+        dtype=y_flat.dtype,
+        format="csc",
+    )
     out, err = get_xi_matrix(knotvector, 3, _bfunc)
     assert err < 1e-8
     np.testing.assert_allclose(out.todense(), expected.todense())
 
     xi = out.todense()
-    xi_final = xi + xi.T
-    xi_final[np.arange(xi.shape[0]), np.arange(xi.shape[1])] -= np.diag(xi)
-    eigs = np.linalg.eigvalsh(xi_final)
+    # xi_final = xi + xi.T
+    # xi_final[np.arange(xi.shape[0]), np.arange(xi.shape[1])] -= np.diag(xi)
+    eigs = np.linalg.eigvalsh(xi)
 
     # Confirm PSD-Matrix
     if (_min := np.min(eigs)) < 0:  # Consider approximation errors

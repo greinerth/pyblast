@@ -15,7 +15,6 @@ from scipy.sparse import (
     hstack,
     kron,
     spmatrix,
-    triu,
     vstack,
 )
 
@@ -62,7 +61,7 @@ def _integrate(
     bfunc: Callable[[float], float],
     /,
 ) -> np.ndarray[float]:
-    return get_design_vector(s, knot_vector, degree) * bfunc(s)
+    return np.square(get_design_vector(s, knot_vector, degree)) * bfunc(s)
 
 
 def measure_waypoint_distances(
@@ -112,12 +111,18 @@ def get_xi_matrix(
         _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
     )
 
-    row, col = np.triu_indices(y_flat.shape[0])
+    # row, col = np.triu_indices(y_flat.shape[0])
 
-    return csc_matrix(
-        (y_flat[row] * y_flat[col], (row, col)),
+    # return csc_matrix(
+    #     (y_flat[row] * y_flat[col], (row, col)),
+    #     shape=(y_flat.shape[0], y_flat.shape[0]),
+    #     dtype=y_flat.dtype,
+    # ), err
+    return diags(
+        y_flat,
         shape=(y_flat.shape[0], y_flat.shape[0]),
         dtype=y_flat.dtype,
+        format="csc",
     ), err
 
 
@@ -147,11 +152,12 @@ def get_y_matrix_triu(
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
     xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
-    xidense = xi.todense()
-    xitotal = xidense + xidense.T
-    xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
-    xitotal *= float(degree * degree)
-    return triu(kron(xitotal, identity, "csc"), format="csc"), err
+    # xidense = xi.todense()
+    # xitotal = xidense + xidense.T
+    # xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
+    # xitotal *= float(degree * degree)
+    # return triu(kron(xi * degree * degree, identity, "csc"), format="csc"), err
+    return kron(xi * degree * degree, identity, "csc"), err
 
 
 def generate_initial_ctrl_points(
@@ -355,7 +361,7 @@ class CtrlPointOptSLSQP:
         integrator_thresh: float = 1e-8,
         x0: np.ndarray[float] | None = None,
     ):
-        self._ymattriu: spmatrix
+        self._ymat: spmatrix
         self._cvx_polytopes: (
             tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
         )
@@ -364,11 +370,9 @@ class CtrlPointOptSLSQP:
         self._knotvector: np.ndarray[float]
         self._mproc: int
         self._waypoints: np.ndarray[float, float]
-        self._m1: spmatrix
-        self._m2: spmatrix
-        self._m3: spmatrix
         self._degree: int
         self._grad_mat: spmatrix
+        self._func_mat: spmatrix
         self._metric: Metric
         self._x0: np.ndarray[float] | None
 
@@ -396,9 +400,7 @@ class CtrlPointOptSLSQP:
         return knot_uniform
 
     def _func(self, xvar: np.ndarray[float]) -> float:
-        return float(
-            np.dot(xvar, (self._m1 + self._m3 - 2.0 * self._m2.tocsr()) @ xvar)
-        )
+        return float(np.dot(xvar, self._func_mat @ xvar))
 
     def _grad(self, xvar: np.ndarray[float]) -> np.ndarray[float]:
         return self._grad_mat @ xvar
@@ -448,7 +450,7 @@ class CtrlPointOptSLSQP:
             raise ValueError(msg)
 
         knot_uniform = self._setup_knotvector(degree, nctrl)
-        ymattriu, err = get_y_matrix_triu(
+        ymat, err = get_y_matrix_triu(
             knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
         )
 
@@ -457,7 +459,7 @@ class CtrlPointOptSLSQP:
             raise ValueError(msg)
 
         self._knotvector = knot_uniform
-        self._ymattriu = ymattriu
+        self._ymat = ymat
         self._cvx_polytopes = cvx_polytopes
         self._mproc = mproc
         self._waypoints = waypoints
@@ -474,10 +476,7 @@ class CtrlPointOptSLSQP:
         self._x0 = np.ravel(_x0.T, "F") if x0 is None else x0
 
         self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
-
-        ymat = ymattriu + ymattriu.T
-        ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
-        ymat = ymat.tocsr()
+        ymat = self._ymat.tocsr()
         ctrldim = waypoints.shape[1]
 
         m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
@@ -485,24 +484,25 @@ class CtrlPointOptSLSQP:
         m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
         m1_top = hstack([m1_top_left, m1_top_right], format="csr")
         m1_bottom = hstack([m1_bottom_left, ymat], format="csr")
-        self._m1 = vstack([m1_top, m1_bottom], format="csr")
+        m1 = vstack([m1_top, m1_bottom], format="csr")
 
         m2_top_left = m1_top_right
         m2_top_right = m1_top_left
         m2_bottom_right = m1_bottom_left
         m2_top = hstack([m2_top_left, m2_top_right], format="csc")
         m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
-        self._m2 = vstack([m2_top, m2_bottom], format="csc")
+        m2 = vstack([m2_top, m2_bottom], format="csc")
 
         m3_top_right = m1_bottom_left
         m3_bottom_left = m1_top_right
         m3_bottom_right = m1_top_left
         m3_top = hstack([ymat, m3_top_right], format="csr")
         m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
-        self._m3 = vstack([m3_top, m3_bottom], format="csr")
-        m2_plus_m2_t = (self._m2 + self._m2.T).tocsr()
-        mtotal = 2.0 * (self._m1 + self._m3 - m2_plus_m2_t)
+        m3 = vstack([m3_top, m3_bottom], format="csr")
+        m2_plus_m2_t = (m2 + m2.T).tocsr()
+        mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
         self._grad_mat = mtotal
+        self._func_mat = m1 + m3 - 2.0 * m2.tocsr()
 
     def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
         """Solve the optimization problem

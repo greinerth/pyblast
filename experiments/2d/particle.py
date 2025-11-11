@@ -26,7 +26,7 @@ def main() -> None:
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     opt = CtrlPointBSpline(
         2,
-        64,
+        48,
         cvx_sets,
         waypoints,
         _bfunc,
@@ -34,7 +34,7 @@ def main() -> None:
         mproc=8,
         integrator_thresh=1e-6,
     )
-    opt.solve(options={"maxiter": 150, "disp": True, "ftol": 1e-6})
+    opt.solve()
     # ctrl_points = res.x.reshape((2, -1), order="F").T
 
     _, ax = plt.subplots()
@@ -50,6 +50,25 @@ def main() -> None:
 
     # Plot optimized trajectory
     bspline = opt.get_b_spline()
+    ctrl = opt._res.x.reshape((-1, waypoints.shape[1]), order="C")
+    ax.scatter(
+        ctrl[:, 0],
+        ctrl[:, 1],
+        marker="x",
+        label="Control Points",
+        color="black",
+        alpha=0.5,
+    )
+    init = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
+    ax.scatter(
+        init[:, 0],
+        init[:, 1],
+        marker="x",
+        label="Initial Control Points",
+        color="red",
+        alpha=0.5,
+    )
+
     s_vals = np.linspace(0, 1, 256)
     trajectory = bspline(s_vals)
     ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")

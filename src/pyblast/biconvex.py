@@ -117,13 +117,6 @@ def get_xi_matrix(
         _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
     )
 
-    # row, col = np.triu_indices(y_flat.shape[0])
-
-    # return csc_matrix(
-    #     (y_flat[row] * y_flat[col], (row, col)),
-    #     shape=(y_flat.shape[0], y_flat.shape[0]),
-    #     dtype=y_flat.dtype,
-    # ), err
     return diags(
         y_flat,
         shape=(y_flat.shape[0], y_flat.shape[0]),
@@ -153,17 +146,12 @@ def get_y_matrix(
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
-    :return: Regressor matrix `Y` as upper triangular matrix and integration error
+    :return: Optimization matrix `Y` and integration error
     :rtype: spmatrix
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
     xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
-    # xidense = xi.todense()
-    # xitotal = xidense + xidense.T
-    # xitotal[np.arange(xitotal.shape[0], xitotal.shape[1])] -= np.diag(xidense)
-    # xitotal *= float(degree * degree)
-    # return triu(kron(xi * degree * degree, identity, "csc"), format="csc"), err
-    return kron(identity, xi * degree * degree, "csc"), err
+    return kron(xi * degree * degree, identity, "csc"), err
 
 
 def generate_initial_ctrl_points(

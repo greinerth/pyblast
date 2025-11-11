@@ -7,7 +7,7 @@ import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.optimize import OptimizeResult
-from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
+from scipy.sparse import csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
 from pyblast.biconvex import (
@@ -18,7 +18,7 @@ from pyblast.biconvex import (
     generate_initial_ctrl_points,
     get_design_vector,
     get_xi_matrix,
-    get_y_matrix_triu,
+    get_y_matrix,
     measure_waypoint_distances,
 )
 from pyblast.metrics import (
@@ -92,7 +92,7 @@ def _integrate(
     degree: int,
     bfunc: Callable[[float], float],
 ) -> np.ndarray:
-    return get_design_vector(s, knot_vector, degree) * bfunc(s)
+    return np.square(get_design_vector(s, knot_vector, degree)) * bfunc(s)
 
 
 def test_xi_matrix(knotvector) -> None:
@@ -103,17 +103,23 @@ def test_xi_matrix(knotvector) -> None:
     )
     assert err < 1e-8
 
-    outer = y_flat[:, None] * y_flat[None, :]
-    row, col = np.triu_indices_from(outer)
-    expected = csc_matrix((outer[row, col], (row, col)), outer.shape, dtype=outer.dtype)
+    # outer = y_flat[:, None] * y_flat[None, :]
+    # row, col = np.triu_indices_from(outer)
+    # expected = csc_matrix((outer[row, col], (row, col)), outer.shape, dtype=outer.dtype)
+    expected = diags(
+        y_flat,
+        shape=(y_flat.shape[0], y_flat.shape[0]),
+        dtype=y_flat.dtype,
+        format="csc",
+    )
     out, err = get_xi_matrix(knotvector, 3, _bfunc)
     assert err < 1e-8
     np.testing.assert_allclose(out.todense(), expected.todense())
 
     xi = out.todense()
-    xi_final = xi + xi.T
-    xi_final[np.arange(xi.shape[0]), np.arange(xi.shape[1])] -= np.diag(xi)
-    eigs = np.linalg.eigvalsh(xi_final)
+    # xi_final = xi + xi.T
+    # xi_final[np.arange(xi.shape[0]), np.arange(xi.shape[1])] -= np.diag(xi)
+    eigs = np.linalg.eigvalsh(xi)
 
     # Confirm PSD-Matrix
     if (_min := np.min(eigs)) < 0:  # Consider approximation errors
@@ -128,7 +134,7 @@ def test_y_matrix(knotvector) -> None:
     out, _ = get_xi_matrix(knotvector, 3, _bfunc)
     numel = out.shape[0]
 
-    y_mat, _ = get_y_matrix_triu(knotvector, 3, 3, _bfunc)
+    y_mat, _ = get_y_matrix(knotvector, 3, 3, _bfunc)
     assert y_mat.shape[0] == y_mat.shape[1]
     assert y_mat.shape[0] == numel * 3
     assert y_mat.shape[1] == numel * 3
@@ -229,7 +235,7 @@ def test_constr_block() -> None:
     np.testing.assert_equal(bl, np.zeros_like(bl))
 
     amat = cvx[:, :-1]
-    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    amatprime = kron(eye(nctrl, format="csc"), amat, format="csc")
     np.testing.assert_equal(
         block[
             :,
@@ -268,7 +274,7 @@ def test_constr_block() -> None:
     np.testing.assert_equal(bl, np.zeros_like(bl))
 
     amat = cvx[:, :-1]
-    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    amatprime = kron(eye(nctrl, format="csc"), amat, format="csc")
     np.testing.assert_equal(
         block[
             :,
@@ -299,7 +305,7 @@ def test_constr_block() -> None:
     assert bl.shape[1] == 0
 
     amat = cvx[:, :-1]
-    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    amatprime = kron(eye(nctrl, format="csc"), amat, format="csc")
     np.testing.assert_equal(
         block[
             :,
@@ -325,7 +331,7 @@ def test_constr_block() -> None:
     np.testing.assert_equal(bl, np.zeros_like(bl))
 
     amat = cvx[:, :-1]
-    amatprime = kron(amat, eye(nctrl, format="csc"), format="csc")
+    amatprime = kron(eye(nctrl, format="csc"), amat, format="csc")
     np.testing.assert_equal(
         block[
             :,
@@ -347,33 +353,61 @@ def test_constr_block() -> None:
 def test_global_constraints() -> None:
     """Test global constraints"""
     rng = np.random.default_rng()
-    idx = np.array([0, 1, 3, 5, 7, 8])
+    idx = np.array([0, 2, 5, 7, 9, 11])
     diff = idx[1:] - idx[:-1]
-    nctrl = np.sum(diff)
-    cvxsets = tuple(rng.normal(size=(2, 3)) for _ in range(idx.shape[0] - 1))
+    nctrl = idx[-1]
+    ctrldim = 2
+    cvxsets = tuple(rng.normal(size=(2, ctrldim + 1)) for _ in range(idx.shape[0] - 1))
     amat, bineq = _construct_constraints(cvxsets, idx)
-    assert amat.shape[0] == bineq.shape[0], "Inequality shape mismatch!"
-    assert amat.shape[1] == nctrl * 2, "Inequality shape mismatch!"
-    rows = 0
-    for i in range(diff.shape[0]):
-        rows += 2 * diff[i]
-    assert amat.shape[0] == rows, "Inequality shape mismatch!"
 
+    # Check shapes
+    assert amat.shape[0] == bineq.shape[0], "Inequality shape mismatch!"
+    assert amat.shape[1] == nctrl * ctrldim, "Inequality shape mismatch!"
+
+    expected_rows = (diff[0] - 1) * cvxsets[0].shape[0]
+    for i in range(1, len(diff) - 1):
+        expected_rows += diff[i] * cvxsets[i].shape[0]
+    expected_rows += (diff[-1] - 1) * cvxsets[-1].shape[0]
+    assert amat.shape[0] == expected_rows, "Total inequality rows mismatch!"
+
+    # Check first block
     top = 0
-    for i in range(idx.shape[0] - 1):
-        bottom = top + 2 * diff[i]
+    i = 0
+    n_ctrl_pts = diff[i]
+    block, ineq = _get_constr_block(cvxsets[i], idx[i] + 1, n_ctrl_pts - 1, nctrl)
+    bottom = top + block.shape[0]
+    _block = amat[top:bottom].todense()
+    _ineq = bineq[top:bottom]
+    np.testing.assert_equal(_block, block.todense())
+    np.testing.assert_equal(_ineq, ineq)
+    top = bottom
+
+    # Check middle blocks
+    for i in range(1, len(cvxsets) - 1):
+        n_ctrl_pts = diff[i]
+        block, ineq = _get_constr_block(cvxsets[i], idx[i], n_ctrl_pts, nctrl)
+        bottom = top + block.shape[0]
         _block = amat[top:bottom].todense()
         _ineq = bineq[top:bottom]
-        block, ineq = _get_constr_block(cvxsets[i], idx[i], diff[i], nctrl)
         np.testing.assert_equal(_block, block.todense())
         np.testing.assert_equal(_ineq, ineq)
         top = bottom
+
+    # Check last block
+    i = len(cvxsets) - 1
+    n_ctrl_pts = diff[i]
+    block, ineq = _get_constr_block(cvxsets[i], idx[i], n_ctrl_pts - 1, nctrl)
+    bottom = top + block.shape[0]
+    _block = amat[top:bottom].todense()
+    _ineq = bineq[top:bottom]
+    np.testing.assert_equal(_block, block.todense())
+    np.testing.assert_equal(_ineq, ineq)
 
 
 def test_gradient(knotvector) -> None:
     """Test the gradient for optimization"""
     ctrldim = 3
-    y_mat_triu, _ = get_y_matrix_triu(knotvector, 3, ctrldim, _bfunc)
+    y_mat_triu, _ = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
     ymat = (
         y_mat_triu
         + y_mat_triu.T
@@ -429,7 +463,8 @@ def test_sqp_optimizer() -> None:
     # assert res.success, res.message
     dist_square = np.square(measure_waypoint_distances(waypoints, EuclideanDistance()))
     dist_square_total = np.sum(dist_square)
-    msg = f"B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}, Line segments: {dist_square_total:.4f}"
+    msg = "B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}"
+    msg += f", Line segments: {dist_square_total:.4f}"
     assert res.fun <= dist_square_total, msg
     # assert res.success, res.message
     ctrl = np.reshape(res.x, (2, -1), "F").T

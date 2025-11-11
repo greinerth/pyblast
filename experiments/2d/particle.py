@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 
-from pyblast.biconvex import CtrlPointOptSLSQP
+from pyblast.biconvex import CtrlPointBSpline
 from pyblast.metrics import EuclideanDistance
 
 
@@ -25,10 +24,17 @@ def main() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOptSLSQP(
-        3, 15, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8
+    opt = CtrlPointBSpline(
+        2,
+        48,
+        cvx_sets,
+        waypoints,
+        _bfunc,
+        EuclideanDistance(),
+        mproc=8,
+        integrator_thresh=1e-6,
     )
-    res = opt.solve(options={"maxiter": 100, "disp": True})
+    opt.solve()
     # ctrl_points = res.x.reshape((2, -1), order="F").T
 
     _, ax = plt.subplots()
@@ -43,11 +49,26 @@ def main() -> None:
     ax.plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
 
     # Plot optimized trajectory
-    ctrl_points = res.x.reshape((2, -1), order="F").T
+    bspline = opt.get_b_spline()
+    ctrl = opt._res.x.reshape((-1, waypoints.shape[1]), order="C")
+    ax.scatter(
+        ctrl[:, 0],
+        ctrl[:, 1],
+        marker="x",
+        label="Control Points",
+        color="black",
+        alpha=0.5,
+    )
+    init = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
+    ax.scatter(
+        init[:, 0],
+        init[:, 1],
+        marker="x",
+        label="Initial Control Points",
+        color="red",
+        alpha=0.5,
+    )
 
-    knot_vector = opt._knotvector
-    degree = opt._degree
-    bspline = BSpline(knot_vector, ctrl_points, degree)
     s_vals = np.linspace(0, 1, 256)
     trajectory = bspline(s_vals)
     ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")

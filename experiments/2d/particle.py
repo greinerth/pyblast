@@ -26,7 +26,7 @@ def main() -> None:
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     opt = CtrlPointBSpline(
         2,
-        48,
+        8,
         cvx_sets,
         waypoints,
         _bfunc,

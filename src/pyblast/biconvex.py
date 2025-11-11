@@ -340,8 +340,8 @@ def _compute_gradient(
     return mtotal @ xvar
 
 
-class CtrlPointOptSLSQP:
-    r"""Optimize the control points of the B-Spline using SLSQP
+class CtrlPointOpt:
+    r"""Optimize the control points of the B-Spline
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
@@ -575,7 +575,7 @@ class CtrlPointOptSLSQP:
         return float(check_grad(self._func, self._grad, self._x0))
 
 
-class CtrlPointBSpline(CtrlPointOptSLSQP):
+class CtrlPointBSpline(CtrlPointOpt):
     r"""Optimize the control points of the B-Spline using SLSQP
 
     :param degree: Polynomial degree of B-Spline basis functions

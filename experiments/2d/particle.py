@@ -23,7 +23,14 @@ def main() -> None:
     logger = logging.getLogger(__name__)
 
     waypoints = np.array(
-        [[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.5, 4.5], [0.5, 6.5], [2.9, 6.1]]
+        [
+            [0.01, 1.99],
+            [2.1, 1.9],
+            [2.1, 3.9],
+            [0.9, 4.9],
+            [0.9, 6.1],
+            [3.99, 6.01],
+        ]
     )
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
@@ -34,7 +41,7 @@ def main() -> None:
 
     rectangle_3 = ConvexHull(np.array([[0.0, 4.0], [1.0, 4.0], [0.0, 7.0], [1.0, 7.0]]))
 
-    rectangle_4 = ConvexHull(np.array([[0.0, 6.0], [3.0, 6.0], [0.0, 7.0], [3.0, 7.0]]))
+    rectangle_4 = ConvexHull(np.array([[0.0, 6.0], [4.0, 6.0], [0.0, 7.0], [4.0, 7.0]]))
 
     hulls = [rectangle_0, rectangle_1, rectangle_2, rectangle_3, rectangle_4]
 
@@ -42,7 +49,7 @@ def main() -> None:
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        2,
+        3,
         cvx_sets,
         waypoints,
         _bfunc,
@@ -93,7 +100,7 @@ def main() -> None:
         alpha=0.5,
     )
 
-    s_vals = np.linspace(0, 1, 256)
+    s_vals = np.linspace(0, 1, 512)
     trajectory = bspline(s_vals)
     ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")
 

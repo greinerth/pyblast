@@ -15,7 +15,6 @@ from pyblast.biconvex import (
     _compute_gradient,
     _construct_constraints,
     _get_constr_block,
-    generate_initial_ctrl_points,
     get_design_vector,
     get_xi_matrix,
     get_y_matrix,
@@ -171,46 +170,6 @@ def test_distances() -> None:
     assert new_distances.ndim == 1, "Distance vector should be 1D!"
     assert new_distances.shape[0] == 4, "Distance vector should have 4 elements!"
     assert np.sum(new_distances > distances) == distances.shape[0]
-
-
-def test_ctrl_points() -> None:
-    """Test initial generated control points"""
-    waypoints = np.zeros((4, 2))
-    waypoints[0, :] = np.array([0, 0])
-    waypoints[1, :] = np.array([1, 1])
-    waypoints[2, :] = np.array([2, 1])
-    waypoints[3, :] = np.array([3, 0])
-    degree: int = 3
-    knotvector_size = 2 * (degree + 1) + 8
-
-    ctrl_points, idx = generate_initial_ctrl_points(
-        waypoints, knotvector_size, degree, euclidean
-    )
-
-    expected_size = knotvector_size - degree - 1
-    assert ctrl_points.shape[0] == expected_size, (
-        f"Expected {expected_size} control points, got {ctrl_points.shape[0]}!"
-    )
-    assert ctrl_points.shape[1] == 2, (
-        f"Expected dimension of control points is 2, got {ctrl_points.shape[1]}!"
-    )
-    assert idx[0] == 0
-    dist = idx[1:] - idx[:-1]
-    assert (
-        np.sum(dist > 0) == dist.shape[0]
-    )  # assert that indices are in ascending order
-
-    for i in range(ctrl_points.shape[0] - 1):
-        assert ctrl_points[i + 1, 0] >= ctrl_points[i, 0], (
-            "X-Coordinate should be in ascending order!"
-        )
-
-    np.testing.assert_equal(
-        ctrl_points[0, :], waypoints[0, :], "Inconsistent start point!"
-    )
-    np.testing.assert_equal(
-        ctrl_points[-1, :], waypoints[-1, :], "Inconsistent end point!"
-    )
 
 
 def test_constr_block() -> None:
@@ -444,7 +403,7 @@ def test_gradient(knotvector) -> None:
     np.testing.assert_equal(grad_out, grad_expected)
 
 
-def test_sqp_optimizer() -> None:
+def test_optimizer() -> None:
     """Test the optimization procedure"""
     waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
 
@@ -455,7 +414,7 @@ def test_sqp_optimizer() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOpt(3, 32, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8)
+    opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8)
     res = opt.solve(options={"maxiter": 1000, "disp": True})
     assert isinstance(res, OptimizeResult), "Expected result of type OptimizeResult!"
     # assert res.success, res.message

@@ -509,7 +509,7 @@ class CtrlPointOpt:
                 rhs.append(_rhs)
 
         self._x0 = np.ravel(ctrlpoints, "C")
-        self._amat = vstack(blocks, format="csc")
+        self._amat = vstack(blocks, format="csr")
         self._bvec = np.concatenate(rhs)
         left = self._amat @ self._x0
         msk = left <= self._bvec

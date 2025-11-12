@@ -33,8 +33,8 @@ def main() -> None:
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        3,
-        16,
+        2,
+        6,
         cvx_sets,
         waypoints,
         _bfunc,

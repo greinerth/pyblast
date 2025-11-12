@@ -22,7 +22,9 @@ def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
 
-    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    waypoints = np.array(
+        [[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.5, 4.5], [0.5, 6.5], [2.9, 6.1]]
+    )
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
@@ -30,11 +32,17 @@ def main() -> None:
 
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
-    cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
+    rectangle_3 = ConvexHull(np.array([[0.0, 4.0], [1.0, 4.0], [0.0, 7.0], [1.0, 7.0]]))
+
+    rectangle_4 = ConvexHull(np.array([[0.0, 6.0], [3.0, 6.0], [0.0, 7.0], [3.0, 7.0]]))
+
+    hulls = [rectangle_0, rectangle_1, rectangle_2, rectangle_3, rectangle_4]
+
+    cvx_sets = [hull.equations for hull in hulls]
+
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
         2,
-        6,
         cvx_sets,
         waypoints,
         _bfunc,
@@ -54,7 +62,7 @@ def main() -> None:
     # ctrl_points = res.x.reshape((2, -1), order="F").T
 
     _, ax = plt.subplots()
-    for rect in [rectangle_0, rectangle_1, rectangle_2]:
+    for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
         vertices = rect.points[rect.vertices]

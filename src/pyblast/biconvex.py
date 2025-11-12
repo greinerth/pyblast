@@ -358,7 +358,7 @@ class CtrlPointOpt:
     def __init__(
         self,
         degree: int,
-        nctrl: int,
+        # nctrl: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
@@ -385,7 +385,7 @@ class CtrlPointOpt:
 
         self.update_problem(
             degree,
-            nctrl,
+            # nctrl,
             cvx_polytopes,
             waypoints,
             b_func,
@@ -396,8 +396,8 @@ class CtrlPointOpt:
         )
 
     def _setup_knotvector(self, degree: int, nctrl: int) -> np.ndarray[float]:
-        knot_uniform = np.zeros(2 * (degree + 1) + nctrl)
         pplus1 = degree + 1
+        knot_uniform = np.zeros(2 * pplus1 + nctrl)
         knot_uniform[:pplus1] = 0.0
         knot_uniform[-pplus1:] = 1.0
         delta = 1.0 / (nctrl - 1)
@@ -405,6 +405,51 @@ class CtrlPointOpt:
             delta, 1.0 - delta, nctrl, endpoint=True
         )
         return knot_uniform
+
+    def _generate_initial_ctrl_points(
+        self,
+        waypoints: np.ndarray[float, float],
+        nctrlpoints: int,
+        metric: Callable[
+            [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float]
+        ],
+    ) -> np.ndarray[float, float]:
+        if nctrlpoints <= 0:
+            msg = "Knot vector size too small!"
+            raise ValueError(msg)
+
+        distances = measure_waypoint_distances(waypoints, metric)
+        total_dist = np.sum(distances)
+        fractions = distances / total_dist
+        npoints = np.astype(fractions * nctrlpoints, np.int64)
+        nremaining = nctrlpoints - np.sum(npoints)
+
+        i: int = 0
+        while nremaining > 0:
+            npoints[i] += 1
+            i = (i + 1) % npoints.shape[0]
+            nremaining -= 1
+        # first and last (p + 1) control points are assumed to be
+        # start and goal configuration
+        # npoints[0] += degree + 1
+        # npoints[-1] += degree + 1
+        out = np.zeros((nctrlpoints, waypoints.shape[1]), dtype=waypoints.dtype)
+        # indices = np.zeros((npoints.shape[0] + 1,), dtype=np.int64)
+
+        i = 0
+        for j in range(npoints.shape[0]):
+            # indices[j] = i
+            coeffs = np.linspace(0.0, distances[j], npoints[j])
+            support = waypoints[j]
+            diff = waypoints[j + 1] - support
+            vdir = diff / np.linalg.norm(diff)
+            ctrl = support[None, :] + vdir[None, :] * coeffs[:, None]
+            # print(npoints[j], ctrl.shape)
+            right = i + npoints[j]
+            out[i:right, :] = ctrl
+            i = right
+
+        return out
 
     def _func(self, xvar: np.ndarray[float]) -> float:
         return float(np.dot(xvar, self._func_mat @ xvar))
@@ -420,7 +465,7 @@ class CtrlPointOpt:
     def update_problem(
         self,
         degree: int,
-        nctrl: int,
+        # nctrl: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
@@ -460,12 +505,12 @@ class CtrlPointOpt:
                 "Number of line segments expected to match number of safe convex sets!"
             )
             raise ValueError(msg)
-
+        nctrl = len(cvx_polytopes) * (degree + 1)
         knot_uniform = self._setup_knotvector(degree, nctrl)
         ymat, err = get_y_matrix(
             knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
         )
-
+        # print(ymat.shape)
         if err > abs(integrator_thresh):
             msg = "Numerical approximation error too high!"
             raise ValueError(msg)
@@ -479,12 +524,20 @@ class CtrlPointOpt:
         self._metric = metric
 
         if x0 is None:
-            ctrlpoints, _ = generate_initial_ctrl_points(
+            _ctrlpoints = self._generate_initial_ctrl_points(
                 self._waypoints,
-                self._knotvector.shape[0],
-                self._degree,
+                nctrl,
                 self._metric.measure_distance,
             )
+            # print(ctrlpoints.shape)
+            ctrlpoints = np.concatenate(
+                [
+                    np.tile(_ctrlpoints[None, 0], (degree + 1, 1)),
+                    _ctrlpoints,
+                    # np.tile(ctrlpoints[None, -1], (degree - 1, 1)),
+                ]
+            )
+            # print(ctrlpoints.shape)
         else:
             ctrlpoints = x0
 
@@ -511,8 +564,8 @@ class CtrlPointOpt:
         self._x0 = np.ravel(ctrlpoints, "C")
         self._amat = vstack(blocks, format="csr")
         self._bvec = np.concatenate(rhs)
-        left = self._amat @ self._x0
-        msk = left <= self._bvec
+        # left = self._amat @ self._x0
+        # msk = left <= self._bvec
         # self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
 
         ymat = self._ymat.tocsr()
@@ -542,6 +595,7 @@ class CtrlPointOpt:
         mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
         self._grad_mat = mtotal
         self._func_mat = m1 + m3 - 2.0 * m2.tocsr()
+        # print(self._func_mat.shape, self._x0.shape)
 
     def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
         """Solve the optimization problem

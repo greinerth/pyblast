@@ -478,16 +478,43 @@ class CtrlPointOpt:
         self._degree = degree
         self._metric = metric
 
-        _x0, indices = generate_initial_ctrl_points(
-            self._waypoints,
-            self._knotvector.shape[0],
-            self._degree,
-            self._metric.measure_distance,
-        )
+        if x0 is None:
+            ctrlpoints, _ = generate_initial_ctrl_points(
+                self._waypoints,
+                self._knotvector.shape[0],
+                self._degree,
+                self._metric.measure_distance,
+            )
+        else:
+            ctrlpoints = x0
 
-        self._x0 = np.ravel(_x0, "C") if x0 is None else x0
+        blocks: list[spmatrix] = []
+        rhs: list[np.ndarray[float]] = []
 
-        self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
+        # assign the constraints
+        for cvx_set in cvx_polytopes:
+            amat = cvx_set[:, :-1]
+            bvec = -cvx_set[:, -1]
+            lhs = np.sum(amat[:, None, :] * ctrlpoints[None, :, :], axis=-1)
+            msk = np.logical_and.reduce(lhs <= bvec[:, None], axis=0)
+            idx = np.where(msk)[0]
+            for j in range(idx.shape[0]):
+                block, _rhs = _get_constr_block(
+                    cvx_set,
+                    idx[j],
+                    1,
+                    ctrlpoints.shape[0],
+                )
+                blocks.append(block)
+                rhs.append(_rhs)
+
+        self._x0 = np.ravel(ctrlpoints, "C")
+        self._amat = vstack(blocks, format="csc")
+        self._bvec = np.concatenate(rhs)
+        left = self._amat @ self._x0
+        msk = left <= self._bvec
+        # self._amat, self._bvec = _construct_constraints(cvx_polytopes, indices)
+
         ymat = self._ymat.tocsr()
         ctrldim = waypoints.shape[1]
 

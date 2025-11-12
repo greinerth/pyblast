@@ -22,7 +22,7 @@ def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
 
-    waypoints = np.array([[0.1, 1.9], [3.0, 1.5], [3.0, 3.5], [0.1, 3.1]])
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
@@ -33,8 +33,8 @@ def main() -> None:
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        2,
-        32,
+        3,
+        16,
         cvx_sets,
         waypoints,
         _bfunc,

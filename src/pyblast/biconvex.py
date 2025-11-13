@@ -370,9 +370,11 @@ class CtrlPointOpt:
         npoints = np.astype(fractions * nctrlpoints, np.int64)
         nremaining = nctrlpoints - np.sum(npoints)
 
+        # prioritize regions with less amount of points
+        idx = np.argsort(fractions)
         i: int = 0
         while nremaining > 0:
-            npoints[i] += 1
+            npoints[idx[i]] += 1
             i = (i + 1) % npoints.shape[0]
             nremaining -= 1
 
@@ -447,7 +449,8 @@ class CtrlPointOpt:
                 "Number of line segments expected to match number of safe convex sets!"
             )
             raise ValueError(msg)
-        nctrl = len(cvx_polytopes) * (degree + 1)
+        nctrl = (len(cvx_polytopes) + 1) * degree
+        # nctrl = (len(cvx_polytopes) + 1) * (degree)
         knot_uniform = self._setup_knotvector(degree, nctrl)
         ymat, err = get_y_matrix(
             knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
@@ -466,11 +469,10 @@ class CtrlPointOpt:
         self._metric = metric
 
         if x0 is None:
-            ctrlpoints = self._generate_initial_ctrl_points(
-                self._waypoints,
-                nctrl,
-                self._metric.measure_distance,
-            )
+            points = []
+            for i in range(waypoints.shape[0]):
+                points.append(np.tile(waypoints[None, i], (degree, 1)))
+            ctrlpoints = np.concatenate(points, axis=0)
         else:
             ctrlpoints = x0
 
@@ -583,8 +585,6 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
-    :param nctrl: Total number of control points
-    :type nctrl: int
     :param cvx_polytopes: Safe convex sets
     :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,

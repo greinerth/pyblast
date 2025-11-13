@@ -352,49 +352,6 @@ class CtrlPointOpt:
         )
         return knot_uniform
 
-    def _generate_initial_ctrl_points(
-        self,
-        waypoints: np.ndarray[float, float],
-        nctrlpoints: int,
-        metric: Callable[
-            [np.ndarray[float, float], np.ndarray[float, float]], np.ndarray[float]
-        ],
-    ) -> np.ndarray[float, float]:
-        if nctrlpoints <= 0:
-            msg = "Knot vector size too small!"
-            raise ValueError(msg)
-
-        distances = measure_waypoint_distances(waypoints, metric)
-        total_dist = np.sum(distances)
-        fractions = distances / total_dist
-        npoints = np.astype(fractions * nctrlpoints, np.int64)
-        nremaining = nctrlpoints - np.sum(npoints)
-
-        # prioritize regions with less amount of points
-        idx = np.argsort(fractions)
-        i: int = 0
-        while nremaining > 0:
-            npoints[idx[i]] += 1
-            i = (i + 1) % npoints.shape[0]
-            nremaining -= 1
-
-        out = np.zeros((nctrlpoints, waypoints.shape[1]), dtype=waypoints.dtype)
-
-        i = 0
-        for j in range(npoints.shape[0]):
-            # indices[j] = i
-            coeffs = np.linspace(0.0, distances[j], npoints[j])
-            support = waypoints[j]
-            diff = waypoints[j + 1] - support
-            vdir = diff / np.linalg.norm(diff)
-            ctrl = support[None, :] + vdir[None, :] * coeffs[:, None]
-            # print(npoints[j], ctrl.shape)
-            right = i + npoints[j]
-            out[i:right, :] = ctrl
-            i = right
-
-        return out
-
     def _func(self, xvar: np.ndarray[float]) -> float:
         return float(np.dot(xvar, self._func_mat @ xvar))
 
@@ -449,8 +406,11 @@ class CtrlPointOpt:
                 "Number of line segments expected to match number of safe convex sets!"
             )
             raise ValueError(msg)
+        # For m safe convex sets, we have m - 1 intersections and 1 initial and 1 goal set.
+        # We place "degree" control points within them in order to exploit the strong convex hull property
+        # of the B-Splines!
+
         nctrl = (len(cvx_polytopes) + 1) * degree
-        # nctrl = (len(cvx_polytopes) + 1) * (degree)
         knot_uniform = self._setup_knotvector(degree, nctrl)
         ymat, err = get_y_matrix(
             knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc

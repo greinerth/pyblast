@@ -49,7 +49,7 @@ def main() -> None:
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        2,
+        4,
         cvx_sets,
         waypoints,
         _bfunc,

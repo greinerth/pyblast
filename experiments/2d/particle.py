@@ -49,7 +49,7 @@ def main() -> None:
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        4,
+        3,
         cvx_sets,
         waypoints,
         _bfunc,
@@ -62,12 +62,14 @@ def main() -> None:
     opt.solve()
     dt1 = timeit.default_timer() - t1
 
-    msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
+    t2 = timeit.default_timer()
+    bspline = opt.get_b_spline()
+    dt2 = timeit.default_timer() - t2
+
+    msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
 
-    #
-    # ctrl_points = res.x.reshape((2, -1), order="F").T
-
+    # Plot safe sets
     _, ax = plt.subplots()
     for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
@@ -79,8 +81,7 @@ def main() -> None:
     # Plot waypoints
     ax.plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
 
-    # Plot optimized trajectory
-    bspline = opt.get_b_spline()
+    # Plot control points
     ctrl = opt._res.x.reshape((-1, waypoints.shape[1]), order="C")
     ax.scatter(
         ctrl[:, 0],
@@ -100,6 +101,7 @@ def main() -> None:
         alpha=0.5,
     )
 
+    # Plot optimized trajectory
     s_vals = np.linspace(0, 1, 512)
     trajectory = bspline(s_vals)
     ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")

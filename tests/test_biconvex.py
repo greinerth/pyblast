@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import numpy as np
 import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.optimize import OptimizeResult
-from scipy.sparse import csr_matrix, diags, eye, hstack, kron, vstack
+from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
 from pyblast.biconvex import (
@@ -15,6 +13,7 @@ from pyblast.biconvex import (
     _compute_gradient,
     _construct_constraints,
     _get_constr_block,
+    _integrate,
     get_design_vector,
     get_xi_matrix,
     get_y_matrix,
@@ -61,13 +60,13 @@ def euclidean(
 
 def test_design_vector(knotvector) -> None:
     """Test design vector"""
+    degree = 3
+    vector = get_design_vector(0.5, knotvector, degree)
+    m = knotvector.shape[0] - 1
+    n = m - degree - 1
+    assert vector.shape[0] == n
 
-    vector = get_design_vector(0.5, knotvector, 3)
-    m_plus_1 = knotvector.shape[0]
-    n_plus_1 = m_plus_1 - 1 - 3
-    assert vector.shape[0] == n_plus_1 - 1
-
-    expected = np.zeros(n_plus_1 - 1)
+    expected = np.zeros(n)
 
     for i in range(expected.shape[0]):
         denom = knotvector[i + 3 + 1] - knotvector[i + 1]
@@ -85,33 +84,28 @@ def _bfunc(s: float) -> float:
     return 0.1
 
 
-def _integrate(
-    s: float,
-    knot_vector: np.ndarray[float],
-    degree: int,
-    bfunc: Callable[[float], float],
-) -> np.ndarray:
-    return np.square(get_design_vector(s, knot_vector, degree)) * bfunc(s)
-
-
 def test_xi_matrix(knotvector) -> None:
     """Test Xi matrix"""
-
+    degree = 3
     y_flat, err = quad_vec(
-        _integrate, 0.0, 1.0, workers=8, args=(knotvector, 3, _bfunc)
+        _integrate, 0.0, 1.0, workers=8, args=(knotvector, degree, _bfunc)
     )
     assert err < 1e-8
 
     # outer = y_flat[:, None] * y_flat[None, :]
     # row, col = np.triu_indices_from(outer)
     # expected = csc_matrix((outer[row, col], (row, col)), outer.shape, dtype=outer.dtype)
-    expected = diags(
-        y_flat,
-        shape=(y_flat.shape[0], y_flat.shape[0]),
-        dtype=y_flat.dtype,
-        format="csc",
+    m = knotvector.shape[0] - 1
+    n = m - degree - 1
+    row, col = np.triu_indices(n)
+    _expected = csc_matrix((y_flat, (row, col)), (n, n), dtype=y_flat.dtype)
+    expected = (
+        _expected
+        + _expected.T
+        - diags(_expected.diagonal(), shape=_expected.shape, dtype=_expected.dtype)
     )
-    out, err = get_xi_matrix(knotvector, 3, _bfunc)
+
+    out, err = get_xi_matrix(knotvector, degree, _bfunc)
     assert err < 1e-8
     np.testing.assert_allclose(out.todense(), expected.todense())
 
@@ -130,21 +124,20 @@ def test_xi_matrix(knotvector) -> None:
 
 def test_y_matrix(knotvector) -> None:
     "Test Y-matrix used for optimization"
-    out, _ = get_xi_matrix(knotvector, 3, _bfunc)
+    degree = 3
+    out, _ = get_xi_matrix(knotvector, degree, _bfunc)
     numel = out.shape[0]
 
-    y_mat, _ = get_y_matrix(knotvector, 3, 3, _bfunc)
+    y_mat, _ = get_y_matrix(knotvector, degree, 3, _bfunc)
     assert y_mat.shape[0] == y_mat.shape[1]
     assert y_mat.shape[0] == numel * 3
     assert y_mat.shape[1] == numel * 3
 
     y_mat_dense = y_mat.todense()
-    y_mat_final = y_mat_dense + y_mat_dense.T
-    y_mat_final[np.arange(y_mat_final.shape[0]), np.arange(y_mat_final.shape[1])] -= (
-        np.diag(y_mat_dense)
-    )
+
     # Confirm PSD-Matrix
-    eigs = np.linalg.eigvalsh(y_mat_final)
+    eigs = np.linalg.eigvalsh(y_mat_dense)
+
     if (_min := np.min(eigs)) < 0:  # Consider approximation error
         assert np.isclose(_min, 0.0), "Minimum eigenvalue should be zero!"
     else:
@@ -366,12 +359,8 @@ def test_global_constraints() -> None:
 def test_gradient(knotvector) -> None:
     """Test the gradient for optimization"""
     ctrldim = 3
-    y_mat_triu, _ = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
-    ymat = (
-        y_mat_triu
-        + y_mat_triu.T
-        - diags(y_mat_triu.diagonal(), shape=y_mat_triu.shape, dtype=y_mat_triu.dtype)
-    )
+    ymat, _ = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
+
     m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
     m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
     m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
@@ -399,7 +388,7 @@ def test_gradient(knotvector) -> None:
     xvar = np.ones((mat.shape[1],))
     grad_expected = mat @ xvar
 
-    grad_out = _compute_gradient(y_mat_triu, xvar, ctrldim)
+    grad_out = _compute_gradient(ymat, xvar, ctrldim)
     np.testing.assert_equal(grad_out, grad_expected)
 
 

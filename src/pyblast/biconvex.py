@@ -67,7 +67,9 @@ def _integrate(
     bfunc: Callable[[float], float],
     /,
 ) -> np.ndarray[float]:
-    return np.square(get_design_vector(s, knot_vector, degree)) * bfunc(s)
+    out = get_design_vector(s, knot_vector, degree)
+    row, col = np.triu_indices(out.shape[0])
+    return out[row] * out[col] * bfunc(s)
 
 
 def measure_waypoint_distances(
@@ -116,13 +118,17 @@ def get_xi_matrix(
     y_flat, err = quad_vec(
         _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
     )
+    m = knot_vector.shape[0] - 1
+    n = m - degree - 1
+    row, col = np.triu_indices(n)
 
-    return diags(
-        y_flat,
-        shape=(y_flat.shape[0], y_flat.shape[0]),
-        dtype=y_flat.dtype,
-        format="csc",
-    ), err
+    _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
+    out = (
+        _out
+        + _out.T
+        - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
+    )
+    return out, err
 
 
 def get_y_matrix(
@@ -274,6 +280,7 @@ def _compute_gradient(
 
     m2_plus_m2_t = (m2 + m2.T).tocsr()
     mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
+
     return mtotal @ xvar
 
 

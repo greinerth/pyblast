@@ -8,7 +8,7 @@ from scipy.optimize import OptimizeResult
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
-from pyblast.biconvex import (
+from pyblast.ctrlpointopt import (
     CtrlPointOpt,
     _compute_gradient,
     _construct_constraints,

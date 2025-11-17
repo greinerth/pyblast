@@ -6,7 +6,7 @@ pyblast: BLAST: Biconvex Limit-Aware System Traversal
 
 from __future__ import annotations
 
-from .biconvex import CtrlPointBSpline, CtrlPointOpt
+from .ctrlpointopt import CtrlPointBSpline, CtrlPointOpt
 from .metrics import (
     AngularEuclideanDistance,
     AngularNormalizedEuclideanDistance,

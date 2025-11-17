@@ -403,7 +403,7 @@ def test_optimizer() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, EuclideanDistance(), mproc=8)
+    opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, mproc=8)
     res = opt.solve(options={"maxiter": 1000, "disp": True})
     assert isinstance(res, OptimizeResult), "Expected result of type OptimizeResult!"
     # assert res.success, res.message

@@ -12,11 +12,11 @@ class BaseTrajectory(ABC):
         super().__init__()
 
     @abstractmethod
-    def evaluate(self, s: float) -> np.ndarray[float]:
+    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Evaluate the trajectpry at certain instance "s"
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :raises NotImplementedError: If method 'evaluate' is not implemented
         :return: Trajectory at control instance 's'
         :rtype: np.ndarray[float]
@@ -26,11 +26,11 @@ class BaseTrajectory(ABC):
         raise NotImplementedError(msg)
 
     @abstractmethod
-    def ds(self, s: float) -> np.ndarray[float]:
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get derivative (velocity) at 's'
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :raises NotImplementedError: If method 'ds' is not implemented'
         :return: Derivate of the trajectory at control instance 's'
         :rtype: np.ndarray[float]
@@ -40,11 +40,11 @@ class BaseTrajectory(ABC):
         raise NotImplementedError(msg)
 
     @abstractmethod
-    def dds(self, s: float) -> np.ndarray[float]:
+    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get the double derivative (acceleration) at 's'
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :raises NotImplementedError: If method 'dds' is not implemented
         :return: Acceleration of the trajectory at control instance 's'
         :rtype: np.ndarray[float]
@@ -54,6 +54,6 @@ class BaseTrajectory(ABC):
         raise NotImplementedError(msg)
 
     def __call__(
-        self, s: float
+        self, s: float | np.ndarray[float]
     ) -> tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float]]:
         return self.evaluate(s), self.ds(s), self.dds(s)

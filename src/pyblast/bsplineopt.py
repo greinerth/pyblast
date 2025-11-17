@@ -25,7 +25,6 @@ from scipy.sparse import (
 )
 
 from .basetrajectory import BaseTrajectory
-from .metrics import Metric
 
 
 def get_design_vector(
@@ -297,9 +296,6 @@ class CtrlPointOpt:
     :type waypoints: np.ndarray[float, float]
     :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
     :type b_func: Callable[[float], float]
-    :param metric: Metric used to calculate the distance between waypoints,
-        used for initial control points generation
-    :type metric: Metric
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
     :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
@@ -316,7 +312,6 @@ class CtrlPointOpt:
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
-        metric: Metric,
         /,
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
@@ -334,7 +329,6 @@ class CtrlPointOpt:
         self._degree: int
         self._grad_mat: spmatrix
         self._func_mat: spmatrix
-        self._metric: Metric
         self._x0: np.ndarray[float] | None
 
         self.update_problem(
@@ -342,7 +336,6 @@ class CtrlPointOpt:
             cvx_polytopes,
             waypoints,
             b_func,
-            metric,
             mproc=mproc,
             integrator_thresh=integrator_thresh,
             x0=x0,
@@ -378,7 +371,6 @@ class CtrlPointOpt:
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
-        metric: Metric,
         /,
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
@@ -397,9 +389,6 @@ class CtrlPointOpt:
         :type waypoints: np.ndarray[float, float]
         :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
         :type b_func: Callable[[float], float]
-        :param metric: Metric used to calculate the distance between waypoints, used for initial
-            control points generation
-        :type metric: Metric
         :param mproc: Number of processors to use for integration and optimization, defaults to 8
         :type mproc: int, optional
         :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
@@ -434,7 +423,6 @@ class CtrlPointOpt:
         self._mproc = mproc
         self._waypoints = waypoints
         self._degree = degree
-        self._metric = metric
 
         if x0 is None:
             points = []
@@ -549,7 +537,7 @@ class CtrlPointOpt:
 
 
 class CtrlPointBSpline(CtrlPointOpt):
-    r"""Optimize the control points of the B-Spline using SLSQP
+    r"""Optimize the control points of the B-Spline
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
@@ -560,9 +548,6 @@ class CtrlPointBSpline(CtrlPointOpt):
     :type waypoints: np.ndarray[float, float]
     :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
     :type b_func: Callable[[float], float]
-    :param metric: Metric used to calculate the distance between waypoints, used for initial control points
-        generation
-    :type metric: Metric
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
     :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
@@ -610,27 +595,27 @@ class BSplineTrajectory(BaseTrajectory):
         """Evaluate the trajectpry at certain instance "s"
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :return: Trajectory at control instance 's'
         :rtype: np.ndarray[float]
         """
         return self._bspline(s, nu=0, extrapolate=False)
 
-    def ds(self, s: float) -> np.ndarray[float]:
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get derivative (velocity) at 's'
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :return: Derivate of the trajectory at control instance 's'
         :rtype: np.ndarray[float]
         """
         return self._bspline(s, nu=1, extrapolate=False)
 
-    def dds(self, s: float) -> np.ndarray[float]:
+    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get the double derivative (acceleration) at 's'
 
         :param s: Control parameter of the trajectory
-        :type s: float
+        :type s: float | np.ndarray[float]
         :return: Acceleration of the trajectory at control instance 's'
         :rtype: np.ndarray[float]
         """

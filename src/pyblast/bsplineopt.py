@@ -24,6 +24,7 @@ from scipy.sparse import (
     vstack,
 )
 
+from .basetrajectory import BaseTrajectory
 from .metrics import Metric
 
 
@@ -296,8 +297,8 @@ class CtrlPointOpt:
     :type waypoints: np.ndarray[float, float]
     :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
     :type b_func: Callable[[float], float]
-    :param metric: Metric used to calculate the distance between waypoints, used for initial control points
-        generation
+    :param metric: Metric used to calculate the distance between waypoints,
+        used for initial control points generation
     :type metric: Metric
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
@@ -593,3 +594,44 @@ class CtrlPointBSpline(CtrlPointOpt):
         """
         ctrlpoints = np.reshape(self._res.x, (-1, self._waypoints.shape[1]), "C")
         return BSpline(self._knotvector, ctrlpoints, self._degree)
+
+
+class BSplineTrajectory(BaseTrajectory):
+    r"""Trajectory parametrized as B-Spline within interval: :math:`s \in [0, 1]`
+    :param bspline: BSpline, which describes the trajectory
+    :type bspline: BSpline
+    """
+
+    def __init__(self, bspline: BSpline) -> None:
+        super().__init__()
+        self._bspline = bspline
+
+    def evaluate(self, s: float) -> np.ndarray[float]:
+        """Evaluate the trajectpry at certain instance "s"
+
+        :param s: Control parameter of the trajectory
+        :type s: float
+        :return: Trajectory at control instance 's'
+        :rtype: np.ndarray[float]
+        """
+        return self._bspline(s, nu=0, extrapolate=False)
+
+    def ds(self, s: float) -> np.ndarray[float]:
+        """Get derivative (velocity) at 's'
+
+        :param s: Control parameter of the trajectory
+        :type s: float
+        :return: Derivate of the trajectory at control instance 's'
+        :rtype: np.ndarray[float]
+        """
+        return self._bspline(s, nu=1, extrapolate=False)
+
+    def dds(self, s: float) -> np.ndarray[float]:
+        """Get the double derivative (acceleration) at 's'
+
+        :param s: Control parameter of the trajectory
+        :type s: float
+        :return: Acceleration of the trajectory at control instance 's'
+        :rtype: np.ndarray[float]
+        """
+        return self._bspline(s, nu=2, extrapolate=False)

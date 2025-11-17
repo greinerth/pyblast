@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from pyblast.ctrlpointopt import CtrlPointBSpline
+from pyblast.bsplineopt import CtrlPointBSpline
 from pyblast.metrics import EuclideanDistance
 
 logging.basicConfig(level=logging.INFO)

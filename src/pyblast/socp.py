@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import cvxpy as cp
 import numpy as np
 
@@ -19,8 +21,12 @@ class TimeSOCP:
         tau_u: np.ndarray,
         dynamics: BaseDynamics,
         trajectory: BaseTrajectory,
+        /,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
+        gamma_1: float = 1.0,
+        gamma_2: float = 1e-6,
+        sdot_max: float = 1.0,
     ) -> None:
         if qd_l.ndim != 1:
             msg = "qd_l must be a 1D array!"
@@ -49,7 +55,7 @@ class TimeSOCP:
         if tau_l.shape[0] != tau_u.shape[0]:
             msg = "tau_l and tau_u must have the same shape!"
             raise ValueError(msg)
-        if qd_l.shape[0] != qdd_l.shape[0] or qd_l.shape[0] != tau_l.shape:
+        if qd_l.shape[0] != qdd_l.shape[0] or qd_l.shape[0] != tau_l.shape[0]:
             msg = "qd_l, qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
             raise ValueError(msg)
 
@@ -64,12 +70,23 @@ class TimeSOCP:
         self._trajectory = trajectory
         self._sdot_start = sdot_start
         self._sdot_final = sdot_final
-        self._delta_s = np.linspace(0.0, 1.0, self._k)
+        self._s = np.linspace(0.0, 1.0, self._k + 1)
+        self._gamma_1 = abs(gamma_1)
+        self._gamma_2 = abs(gamma_2)
+        self._sdot_max_square = sdot_max * sdot_max
 
         self._a = cp.Variable(self._k, "a")
         self._b = cp.Variable(self._k + 1, "b")
         self._c = cp.Variable(self._k + 1, "c")
+        self._d = cp.Variable(self._k, "d")
+        self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
+
+        constr = self._get_constr_0() + self._get_constr_1() + self._get_constr_2()
+        objective_0 = 2.0 * (self._s[1:] - self._s[:-1]) @ self._d
+        e_flat = cp.reshape(self._e, (-1,), order="C")
+        objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
+        self._problem = cp.Problem(cp.Minimize(objective_0 + objective_1), constr)
 
     def _get_mcg(
         self, s: float
@@ -89,36 +106,122 @@ class TimeSOCP:
         gravity = self._dynamics.gravity(self._trajectory.evaluate(s))
         return inertia @ ds, coriliolis, gravity
 
-    def _get_tau_equality(
+    def _get_constr_0(
         self,
-    ) -> tuple[list[cp.Variable], list[cp.Expression], list[cp.Expression]]:
-        equality: list[cp.Expression] = []
-        le: list[cp.Expression] = []
-        ge: list[cp.Expression] = []
+    ) -> list[cp.Variable]:
+        constr: list[cp.Expression] = []
 
-        for i in range(self._k):
-            s_k_plus_1_div_2 = (self._delta_s[i] + self._delta_s[i + 1]) / 2
+        for i in range(self._k - 1):
+            # Torque equality constraints
+            s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
             b_k_plus_1_div_2 = (self._b[i] + self._b[i + 1]) / 2
             tau_k = self._taus[i]
             inertia, coriolis, gravity = self._get_mcg(s_k_plus_1_div_2)
-            equality.append(
+            constr.append(
                 tau_k == inertia * self._a[i] + coriolis * b_k_plus_1_div_2 + gravity
             )
-            le.append(tau_k >= self._tau_l)
-            ge.append(tau_k <= self._tau_u)
-
-        return equality, le, ge
-
-    def _get_a_b_equality(self) -> list[cp.Expression]:
-        equality: list[cp.Expression] = []
-        equality.append(self._b[0] == self._sdot_start)
-        equality.append(self._b[-1] == self._sdot_final)
-        for i in range(self._k):
-            equality.append(
-                self._b[i + 1] - self._b[i] == 2 * self._a[i] * self._delta_s[i]
+            constr.append(tau_k >= self._tau_l)
+            constr.append(tau_k <= self._tau_u)
+            # a, b equality constraints
+            constr.append(
+                self._b[i + 1] - self._b[i]
+                == 2.0 * self._a[i] * (self._s[i + 1] - self._s[i])
             )
-        return equality
+            # Second Order Cone constraints
+            lhs = cp.hstack(
+                [
+                    2.0,
+                    np.sqrt(2.0) * tau_k,
+                    self._c[i + 1] + self._c[i] - self._d[i],
+                ]
+            )
+            rhs = self._c[i + 1] + self._c[i] + self._d[i]
+            constr.append(cp.SOC(rhs, lhs))
+            # velocity constraints
+            q_prime_dot_q_prime = np.sum(np.square(self._trajectory.ds(self._s[i])))
+            constr.append(
+                q_prime_dot_q_prime * self._b[i] <= np.sum(np.square(self._qd_u))
+            )
+            # constr.append(
+            #     q_prime_dot_q_prime * self._b[i] >= np.sum(np.square(self._qd_l))
+            # )
+            # acceleration constraints
+            q_prime = self._trajectory.ds(s_k_plus_1_div_2)
+            q_double_prime = self._trajectory.dds(s_k_plus_1_div_2)
+            equation = (
+                0.5 * q_double_prime * (self._b[i + 1] + self._b[i])
+                + q_prime * self._a[i]
+            )
+            constr.append(equation <= self._qdd_u)
+            constr.append(equation >= self._qdd_l)
+        return constr
 
-    # def _get_soc_constr(self) -> list[cp.Expression]: ...
+    def _get_constr_1(
+        self,
+    ) -> list[cp.Variable]:
+        constr: list[cp.Expression] = []
 
-    def _setup(self) -> None: ...
+        for i in range(self._k + 1):
+            # additional cone constraints
+            lhs = cp.hstack([2.0 * self._c[i], self._b[i] - 1.0])
+            rhs = self._b[i] + 1.0
+            constr.append(cp.SOC(rhs, lhs))
+            constr.append(self._b[i] >= 0.0)
+            constr.append(self._b[i] <= self._sdot_max_square)
+        return constr
+
+    def _get_constr_2(
+        self,
+    ) -> list[cp.Variable]:
+        constr: list[cp.Expression] = []
+
+        for i in range(1, self._k):
+            e_k = self._e[i - 1]
+            delta_tau = (self._taus[i] - self._taus[i - 1]) / np.abs(self._tau_u)
+            constr.append(delta_tau <= e_k)
+            constr.append(delta_tau >= -e_k)
+        return constr
+
+    def solve(self, *args: Any, **kwargs: Any) -> TimeSOCP:
+        self._problem.solve(*args, **kwargs)
+        return self
+
+    @property
+    def a(self) -> np.ndarray[float]:
+        return self._a.value
+
+    @property
+    def b(self) -> np.ndarray[float]:
+        return self._b.value
+
+    @property
+    def c(self) -> np.ndarray[float]:
+        return self._c.value
+
+    @property
+    def d(self) -> np.ndarray[float]:
+        return self._d.value
+
+    @property
+    def e(self) -> np.ndarray[float]:
+        return self._e.value
+
+    @property
+    def taus(self) -> np.ndarray[float]:
+        return self._taus.value
+
+    @property
+    def s(self) -> np.ndarray[float]:
+        return self._s
+
+    @property
+    def problem(self) -> cp.Problem:
+        return self._problem
+
+    @property
+    def gamma_1(self) -> float:
+        return self._gamma_1
+
+    @property
+    def gamma_2(self) -> float:
+        return self._gamma_2

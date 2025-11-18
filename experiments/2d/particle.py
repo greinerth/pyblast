@@ -8,7 +8,6 @@ import numpy as np
 from scipy.spatial import ConvexHull
 
 from pyblast.bsplineopt import CtrlPointBSpline
-from pyblast.metrics import EuclideanDistance
 
 logging.basicConfig(level=logging.INFO)
 
@@ -53,7 +52,6 @@ def main() -> None:
         cvx_sets,
         waypoints,
         _bfunc,
-        EuclideanDistance(),
         mproc=8,
         integrator_thresh=1e-6,
     )

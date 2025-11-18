@@ -101,7 +101,7 @@ def main() -> None:
             np.ones((2,)) * 1.0,
             dynamics,
             BSplineTrajectory(bspline),
-            gamma_2=1e-3,
+            gamma_2=1e-6,
             sdot_max=5.0,
             # verbose=True,
         )

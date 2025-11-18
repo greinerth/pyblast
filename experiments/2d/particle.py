@@ -119,7 +119,7 @@ def main() -> None:
             mproc=8,
             integrator_thresh=1e-6,
         )
-        opt.solve()
+        opt.solve(options={"verbose": False, "max_iter": 1000, "polish": True})
         bspline = opt.get_b_spline()
         # Plot optimized trajectory
         s_vals = np.linspace(0, 1, 512)

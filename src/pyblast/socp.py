@@ -4,6 +4,7 @@ from typing import Any
 
 import cvxpy as cp
 import numpy as np
+from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
@@ -25,8 +26,49 @@ class TimeSOCP:
         sdot_final: float = 0.0,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        sdot_max: float = 1.0,
+        sdot_max: float = 10.0,
     ) -> None:
+        r"""Calculate time optimal trajectory traversal using SOCP.
+           Python implementation of original work described in
+           https://ieeexplore.ieee.org/abstract/document/5256286
+
+        :param k: Number of control/collocation points
+        :type k: int
+        :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
+        :type qd_u: np.ndarray
+        :param qdd_l: Lower acceleration bound
+        :type qdd_l: np.ndarray
+        :param qdd_u: Upper acceleration bound
+        :type qdd_u: np.ndarray
+        :param tau_l: Lower force/torque bound
+        :type tau_l: np.ndarray
+        :param tau_u: Upper force/torque bound
+        :type tau_u: np.ndarray
+        :param dynamics: Dynamical model of the system
+        :type dynamics: BaseDynamics
+        :param trajectory: Trajectory to be followed for a time optimal path
+        :type trajectory: BaseTrajectory
+        :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
+        :type sdot_start: float, optional
+        :param sdot_final: Final velocity of time optimal path, defaults to 0.0
+        :type sdot_final: float, optional
+        :param gamma_1: Tuning parameter :math:`\gamma_1`.
+            Used for controlling impact of thermal energy, defaults to 1.0
+        :type gamma_1: float, optional
+        :param gamma_2: Tuning parameter :math:`\gamma_2`.
+            Used for controlling smoothness of the torque, defaults to 1e-6
+        :type gamma_2: float, optional
+        :param sdot_max: Maximum velocity of time optimal path, defaults to 10.0
+        :type sdot_max: float, optional
+        :raises ValueError: If 'qd_u' is not a 1D array
+        :raises ValueError: If 'qdd_l' is not a 1D array
+        :raises ValueError: If 'qdd_u' is not a 1D array
+        :raises ValueError: If 'tau_l' is not a 1D array
+        :raises ValueError: If 'tau_u' is not a 1D array
+        :raises ValueError: If 'qdd_l' and 'qdd_u' are not the same shape
+        :raises ValueError: If 'tau_l' and 'tau_u' are not the same shape
+        :raises ValueError: If 'qd_u', 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
+        """
         if qd_u.ndim != 1:
             msg = "qd_u must be a 1D array!"
             raise ValueError(msg)
@@ -280,3 +322,32 @@ class TimeSOCP:
         :rtype: float
         """
         return self._gamma_2
+
+
+class TimeSOCPBSpline(TimeSOCP):
+    def get_b_spline(self) -> BSpline:
+        """The optimization result represented as Spline of degree 1,
+           mimicking linear behaviour of the time trajectory
+
+        :return: B-Spline of polynomial degree 1
+        :rtype: BSpline
+        """
+        return BSpline(self._s, self._b, 1, extrapolate=False)
+
+    @property
+    def time(self) -> float:
+        """Get the total time required for traversing the original trajectory
+
+        :return: Total time required for traversing the original trajectory
+        :rtype: float
+        """
+        b = self.b
+        delta_s = self._s[1:] - self._s[:-1]
+        delta_b = np.abs(self.b[1:]) - np.abs(self.b[:-1])
+        # enforcing numerical stability
+        b[0] = self._sdot_start_square
+        b[-1] = self._sdot_final_square
+        delta_b = np.abs(b[1:]) - np.abs(b[:-1])
+        return float(
+            np.sum(2.0 * delta_s / delta_b * (np.sqrt(b[1:]) - np.sqrt(np.abs(b[:-1]))))
+        )

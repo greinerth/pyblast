@@ -7,28 +7,49 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from pyblast.bsplineopt import CtrlPointBSpline
+from pyblast.basedynamics import BaseDynamics
+from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
+from pyblast.socp import TimeSOCPBSpline
 
 logging.basicConfig(level=logging.INFO)
 
 
 def _bfunc(s: float) -> float:
     del s
-    return 10.0
+    return 1.0
+
+
+class Particle2D(BaseDynamics):
+    def __init__(self, mass: float = 1.0) -> None:
+        super().__init__()
+        self._mass = mass
+
+    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
+        del q
+        return np.eye(2) * self._mass
+
+    def coriolis(self, q, dq) -> np.ndarray[float]:
+        del q
+        del dq
+        return np.zeros((2,))
+
+    def gravity(self, q) -> np.ndarray[float]:
+        del q
+        return np.zeros((2,))
 
 
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-
+    maxiter = 9
     waypoints = np.array(
         [
-            [0.01, 1.99],
-            [2.1, 1.9],
-            [2.1, 3.9],
-            [0.9, 4.9],
-            [0.9, 6.1],
-            [3.99, 6.01],
+            [0.1, 1.0],
+            [3.0, 1.5],
+            [3.0, 3.5],
+            [0.5, 4.5],
+            [0.5, 6.5],
+            [3.9, 6.5],
         ]
     )
 
@@ -45,6 +66,8 @@ def main() -> None:
     hulls = [rectangle_0, rectangle_1, rectangle_2, rectangle_3, rectangle_4]
 
     cvx_sets = [hull.equations for hull in hulls]
+
+    dynamics = Particle2D(mass=10.0)
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
@@ -63,12 +86,69 @@ def main() -> None:
     t2 = timeit.default_timer()
     bspline = opt.get_b_spline()
     dt2 = timeit.default_timer() - t2
-
     msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
 
-    # Plot safe sets
     _, ax = plt.subplots()
+
+    for i in range(maxiter):
+        timeopt = TimeSOCPBSpline(
+            32,
+            np.ones((2,)) * 9.0,
+            -np.ones((2,)) * 1.0,
+            np.ones((2,)) * 1.0,
+            -np.ones((2,)) * 1.0,
+            np.ones((2,)) * 1.0,
+            dynamics,
+            BSplineTrajectory(bspline),
+            gamma_2=1e-3,
+            sdot_max=5.0,
+            # verbose=True,
+        )
+        timeopt.solve()
+        timefunc = timeopt.get_b_spline()
+
+        msg = f"iteration {i} - optimal time: {timeopt.time} [s]"
+        logger.info(msg)
+        # opt.update_problem(4, cvx_sets, waypoints, timefunc, x0=None)
+        opt = CtrlPointBSpline(
+            3,
+            cvx_sets,
+            waypoints,
+            timefunc,
+            mproc=8,
+            integrator_thresh=1e-6,
+        )
+        opt.solve()
+        bspline = opt.get_b_spline()
+        # Plot optimized trajectory
+        s_vals = np.linspace(0, 1, 512)
+        trajectory = bspline(s_vals)
+        ax.plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.25)
+
+    timeopt = TimeSOCPBSpline(
+        32,
+        np.ones((2,)) * 9.0,
+        -np.ones((2,)) * 1.0,
+        np.ones((2,)) * 1.0,
+        -np.ones((2,)) * 1.0,
+        np.ones((2,)) * 1.0,
+        dynamics,
+        BSplineTrajectory(bspline),
+        gamma_2=1e-6,
+        sdot_max=5.0,
+        # verbose=True,
+    )
+    timeopt.solve()
+    msg = f"iteration {maxiter} - optimal time: {timeopt.time} [s]"
+    logger.info(msg)
+    bspline = opt.get_b_spline()
+    trajectory = bspline(s_vals)
+    ax.plot(
+        trajectory[:, 0], trajectory[:, 1], color="red", label="Optimized Trajectory"
+    )
+    # Plot safe sets
+
     for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
@@ -89,11 +169,6 @@ def main() -> None:
         color="black",
         alpha=0.5,
     )
-
-    # Plot optimized trajectory
-    s_vals = np.linspace(0, 1, 512)
-    trajectory = bspline(s_vals)
-    ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")
 
     ax.set_aspect("equal", adjustable="box")
     ax.legend()

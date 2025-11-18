@@ -332,7 +332,16 @@ class TimeSOCPBSpline(TimeSOCP):
         :return: B-Spline of polynomial degree 1
         :rtype: BSpline
         """
-        return BSpline(self._s, self._b, 1, extrapolate=False)
+        b = self.b
+        s = self.s
+        _s = np.zeros(s.shape[0] + 2)
+        _s[1:-1] = s
+        _s[0] = s[0]
+        _s[-1] = s[-1]
+
+        b[0] = self._sdot_start_square
+        b[-1] = self._sdot_final_square
+        return BSpline(_s, b, 1, extrapolate=False)
 
     @property
     def time(self) -> float:

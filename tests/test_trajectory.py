@@ -22,7 +22,7 @@ def test_trajcetory() -> None:
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     opt = CtrlPointBSpline(3, cvx_sets, waypoints, _bfunc, mproc=8)
-    opt.solve(options={"maxiter": 100, "disp": True})
+    opt.solve()
     bspline = opt.get_b_spline()
 
     traj = BSplineTrajectory(bspline)

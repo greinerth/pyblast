@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.optimize import OptimizeResult
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
@@ -404,15 +405,16 @@ def test_optimizer() -> None:
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
     opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, mproc=8)
-    res = opt.solve(options={"maxiter": 1000, "disp": True})
-    assert isinstance(res, OptimizeResult), "Expected result of type OptimizeResult!"
+    res = opt.solve()
+    assert isinstance(res, SimpleNamespace), "Expected result of type SimpleNamespace!"
     # assert res.success, res.message
     dist_square = np.square(measure_waypoint_distances(waypoints, EuclideanDistance()))
     dist_square_total = np.sum(dist_square)
-    msg = "B-Spline trajectory assumed to have smaller squared length! B-Spline: {res.fun:4f}"
+    dist = res.info.obj_val
+    msg = f"B-Spline trajectory assumed to have smaller squared length! B-Spline: {dist:.4f}"
     msg += f", Line segments: {dist_square_total:.4f}"
-    assert res.fun <= dist_square_total, msg
+    assert res.info.obj_val <= dist_square_total, msg
     # assert res.success, res.message
     ctrl = np.reshape(res.x, (2, -1), "F").T
-    np.testing.assert_almost_equal(ctrl[0], waypoints[0])
-    np.testing.assert_almost_equal(ctrl[-1], waypoints[-1])
+    np.testing.assert_almost_equal(ctrl[0], waypoints[0], decimal=6)
+    np.testing.assert_almost_equal(ctrl[-1], waypoints[-1], decimal=6)

@@ -29,7 +29,7 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-dependencies = ["numpy", "scipy", "cvxpy"]
+dependencies = ["numpy", "scipy", "cvxpy", "osqp"]
 
 [project.urls]
 Homepage = "https://github.com/greinerth/pyblast"

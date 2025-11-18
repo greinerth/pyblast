@@ -13,7 +13,6 @@ class TimeSOCP:
     def __init__(
         self,
         k: int,
-        qd_l: np.ndarray,
         qd_u: np.ndarray,
         qdd_l: np.ndarray,
         qdd_u: np.ndarray,
@@ -28,9 +27,6 @@ class TimeSOCP:
         gamma_2: float = 1e-6,
         sdot_max: float = 1.0,
     ) -> None:
-        if qd_l.ndim != 1:
-            msg = "qd_l must be a 1D array!"
-            raise ValueError(msg)
         if qd_u.ndim != 1:
             msg = "qd_u must be a 1D array!"
             raise ValueError(msg)
@@ -46,21 +42,17 @@ class TimeSOCP:
         if tau_u.ndim != 1:
             msg = "tau_u must be a 1D array!"
             raise ValueError(msg)
-        if qd_l.shape[0] != qd_u.shape[0]:
-            msg = "qd_l and qd_u must have the same shape!"
-            raise ValueError(msg)
         if qdd_l.shape[0] != qdd_u.shape[0]:
             msg = "qdd_l and qdd_u must have the same shape!"
             raise ValueError(msg)
         if tau_l.shape[0] != tau_u.shape[0]:
             msg = "tau_l and tau_u must have the same shape!"
             raise ValueError(msg)
-        if qd_l.shape[0] != qdd_l.shape[0] or qd_l.shape[0] != tau_l.shape[0]:
-            msg = "qd_l, qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
+        if qd_u.shape[0] != qdd_l.shape[0] or qd_u.shape[0] != tau_l.shape[0]:
+            msg = "qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
             raise ValueError(msg)
 
         self._k = k
-        self._qd_l = qd_l
         self._qd_u = qd_u
         self._qdd_l = qdd_l
         self._qdd_u = qdd_u
@@ -68,8 +60,8 @@ class TimeSOCP:
         self._tau_u = tau_u
         self._dynamics = dynamics
         self._trajectory = trajectory
-        self._sdot_start = sdot_start
-        self._sdot_final = sdot_final
+        self._sdot_start_square = sdot_start * sdot_start
+        self._sdot_final_square = sdot_final * sdot_final
         self._s = np.linspace(0.0, 1.0, self._k + 1)
         self._gamma_1 = abs(gamma_1)
         self._gamma_2 = abs(gamma_2)
@@ -81,9 +73,14 @@ class TimeSOCP:
         self._d = cp.Variable(self._k, "d")
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
-
-        constr = self._get_constr_0() + self._get_constr_1() + self._get_constr_2()
-        objective_0 = 2.0 * (self._s[1:] - self._s[:-1]) @ self._d
+        ds = self._s[1:] - self._s[:-1]
+        constr = (
+            self._get_constr_0()
+            + self._get_constr_1()
+            + self._get_constr_2()
+            + [self._d >= 0, self._b >= 0.0, self._b <= self._sdot_max_square]
+        )
+        objective_0 = 2.0 * ds @ self._d
         e_flat = cp.reshape(self._e, (-1,), order="C")
         objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
         self._problem = cp.Problem(cp.Minimize(objective_0 + objective_1), constr)
@@ -110,7 +107,8 @@ class TimeSOCP:
         self,
     ) -> list[cp.Variable]:
         constr: list[cp.Expression] = []
-
+        constr.append(self._b[0] == self._sdot_start_square)
+        constr.append(self._b[-1] == self._sdot_final_square)
         for i in range(self._k - 1):
             # Torque equality constraints
             s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
@@ -131,7 +129,7 @@ class TimeSOCP:
             lhs = cp.hstack(
                 [
                     2.0,
-                    np.sqrt(2.0) * tau_k,
+                    (2.0 * np.sqrt(self._gamma_1) * tau_k) / self._tau_u,
                     self._c[i + 1] + self._c[i] - self._d[i],
                 ]
             )
@@ -166,8 +164,6 @@ class TimeSOCP:
             lhs = cp.hstack([2.0 * self._c[i], self._b[i] - 1.0])
             rhs = self._b[i] + 1.0
             constr.append(cp.SOC(rhs, lhs))
-            constr.append(self._b[i] >= 0.0)
-            constr.append(self._b[i] <= self._sdot_max_square)
         return constr
 
     def _get_constr_2(
@@ -183,45 +179,104 @@ class TimeSOCP:
         return constr
 
     def solve(self, *args: Any, **kwargs: Any) -> TimeSOCP:
+        """Solve the SOCP
+
+        :return: Reference to the TimeSOCP object
+        :rtype: TimeSOCP
+        """
         self._problem.solve(*args, **kwargs)
         return self
 
     @property
     def a(self) -> np.ndarray[float]:
+        """Get the 1D acceleration parameters
+
+        :return: Result of the optimization
+        :rtype: np.ndarray[float]
+        """
         return self._a.value
 
     @property
     def b(self) -> np.ndarray[float]:
+        r"""Get the 1D control points :math:`b_k = \dot{s}_k^2`
+
+        :return: 1D control points, which control the traversal of
+            the trajectroy
+        :rtype: np.ndarray[float]
+        """
         return self._b.value
 
     @property
     def c(self) -> np.ndarray[float]:
+        """Get additional Second Order Cone Variable
+
+        :return: Required additional variable for transforming the problem into an SOCP
+        :rtype: np.ndarray[float]
+        """
         return self._c.value
 
     @property
     def d(self) -> np.ndarray[float]:
+        """Get additional Second Order Cone Variable
+
+        :return: Required additional variable for transforming the problem into an SOCP
+        :rtype: np.ndarray[float]
+        """
         return self._d.value
 
     @property
     def e(self) -> np.ndarray[float]:
+        """Get additional Variable
+
+        :return: Required additional variable for transforming the problem into an SOCP
+        :rtype: np.ndarray[float]
+        """
         return self._e.value
 
     @property
     def taus(self) -> np.ndarray[float]:
+        """Get optimized torques/forces
+
+        :return: Generalized forces (torques/forces)
+        :rtype: np.ndarray[float]
+        """
         return self._taus.value
 
     @property
     def s(self) -> np.ndarray[float]:
+        r"""Control vector :math:`0 \le s \le 1`
+
+
+        :return: Control vector for traversing the trajectory
+        :rtype: np.ndarray[float]
+        """
         return self._s
 
     @property
     def problem(self) -> cp.Problem:
+        """Get the convex problem
+
+        :return: Problem
+        :rtype: cp.Problem
+        """
         return self._problem
 
     @property
     def gamma_1(self) -> float:
+        r"""Tuning parameter :math:`\gamma_1`.
+            Used for controlling impact of thermal energy
+
+        :return: :math:`\gamma_1`
+        :rtype: float
+        """
         return self._gamma_1
 
     @property
     def gamma_2(self) -> float:
+        r"""Tuning parameter :math:`\gamma_2`.
+            Used for controlling smoothness of the torque
+
+        :return: :math:`\gamma_2`
+        :rtype: float
+        """
         return self._gamma_2

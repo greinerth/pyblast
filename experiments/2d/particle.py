@@ -89,15 +89,6 @@ def main() -> None:
         color="black",
         alpha=0.5,
     )
-    init = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
-    ax.scatter(
-        init[:, 0],
-        init[:, 1],
-        marker="x",
-        label="Initial Control Points",
-        color="red",
-        alpha=0.5,
-    )
 
     # Plot optimized trajectory
     s_vals = np.linspace(0, 1, 512)

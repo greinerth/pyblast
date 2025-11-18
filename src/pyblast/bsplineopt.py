@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import osqp
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.optimize import (
-    LinearConstraint,
     OptimizeResult,
-    check_grad,
-    minimize,
 )
 from scipy.sparse import (
     block_diag,
@@ -330,6 +329,7 @@ class CtrlPointOpt:
         self._grad_mat: spmatrix
         self._func_mat: spmatrix
         self._x0: np.ndarray[float] | None
+        self._problem: osqp.OSQP = osqp.OSQP()
 
         self.update_problem(
             degree,
@@ -452,8 +452,7 @@ class CtrlPointOpt:
                 blocks.append(block)
                 rhs.append(_rhs)
 
-        self._x0 = np.ravel(ctrlpoints, "C")
-        self._amat = vstack(blocks, format="csr")
+        self._amat = vstack(blocks, format="csc")
         self._bvec = np.concatenate(rhs)
 
         ymat = self._ymat.tocsr()
@@ -462,9 +461,9 @@ class CtrlPointOpt:
         m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
         m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
         m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
-        m1_top = hstack([m1_top_left, m1_top_right], format="csr")
-        m1_bottom = hstack([m1_bottom_left, ymat], format="csr")
-        m1 = vstack([m1_top, m1_bottom], format="csr")
+        m1_top = hstack([m1_top_left, m1_top_right], format="csc")
+        m1_bottom = hstack([m1_bottom_left, ymat], format="csc")
+        m1 = vstack([m1_top, m1_bottom], format="csc")
 
         m2_top_left = m1_top_right
         m2_top_right = m1_top_left
@@ -476,64 +475,58 @@ class CtrlPointOpt:
         m3_top_right = m1_bottom_left
         m3_bottom_left = m1_top_right
         m3_bottom_right = m1_top_left
-        m3_top = hstack([ymat, m3_top_right], format="csr")
-        m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csr")
-        m3 = vstack([m3_top, m3_bottom], format="csr")
+        m3_top = hstack([ymat, m3_top_right], format="csc")
+        m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csc")
+        m3 = vstack([m3_top, m3_bottom], format="csc")
         m2_plus_m2_t = (m2 + m2.T).tocsr()
         mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
         self._grad_mat = mtotal
-        self._func_mat = m1 + m3 - 2.0 * m2.tocsr()
+        self._func_mat = (m1 + m3 - (m2 + m2.T)).tocsc()
 
-    def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
+    def solve(self, options: dict[str, Any] | None = None) -> Any:
         """Solve the optimization problem
 
         :return: Optimization result
         :rtype: OptimizeResult
         """
-        lb = -np.inf * np.ones_like(self._bvec)
-        ineq_constr = LinearConstraint(self._amat, lb, self._bvec, keep_feasible=True)
-        msk = self._amat @ self._x0 <= self._bvec
-
-        if np.any(~msk):
-            msg = "Initial estimate x0 violates inequality constraints!"
-            raise ValueError(msg)
 
         d = self._waypoints.shape[1]
         n_vars = self._amat.shape[1]
-        amat_eq = vstack(
+        amat = vstack(
             [
                 hstack([eye(d), csc_matrix((d, n_vars - d))]),
+                self._amat,
                 hstack([csc_matrix((d, n_vars - d)), eye(d)]),
             ]
-        ).tocsr()
+        ).tocsc()
 
-        bvec_eq = np.concatenate(
+        ub = np.concatenate(
             [
                 self._waypoints[0],
+                self._bvec,
                 self._waypoints[-1],
             ]
         )
-        eq_constr = LinearConstraint(amat_eq, bvec_eq, bvec_eq, keep_feasible=True)
-        constraints = [ineq_constr, eq_constr]
-
-        return minimize(
-            self._func,
-            self._x0,
-            method="trust-constr",
-            hessp=self._hessp,
-            constraints=constraints,
-            options=options,
-            jac=self._grad,
-            # bounds=eq_constr,
+        lb = np.concatenate(
+            [
+                self._waypoints[0],
+                -np.inf * np.ones_like(self._bvec),
+                self._waypoints[-1],
+            ]
         )
 
-    def check_gradient(self) -> float:
-        """Check the gradient against a numerical approximation.
+        if options is None:
+            options = {"verbose": False}
 
-        :return: The difference between the analytical and numerical gradients.
-        :rtype: float
-        """
-        return float(check_grad(self._func, self._grad, self._x0))
+        self._problem.setup(
+            P=self._func_mat,
+            q=np.zeros(self._func_mat.shape[1]),
+            A=amat,
+            l=lb,
+            u=ub,
+            **options,
+        )
+        return self._problem.solve(raise_error=True)
 
 
 class CtrlPointBSpline(CtrlPointOpt):
@@ -560,7 +553,7 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._res: OptimizeResult
+        self._res: SimpleNamespace
 
     def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
         """Solve the optimization problem

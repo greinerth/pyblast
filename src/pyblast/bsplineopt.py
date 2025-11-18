@@ -432,6 +432,8 @@ class CtrlPointOpt:
         else:
             ctrlpoints = x0
 
+        self._x0 = np.ravel(ctrlpoints, "C")
+
         blocks: list[spmatrix] = []
         rhs: list[np.ndarray[float]] = []
 
@@ -487,7 +489,7 @@ class CtrlPointOpt:
         """Solve the optimization problem
 
         :return: Optimization result
-        :rtype: OptimizeResult
+        :rtype: Any
         """
 
         d = self._waypoints.shape[1]
@@ -526,6 +528,7 @@ class CtrlPointOpt:
             u=ub,
             **options,
         )
+        self._problem.warm_start(x=self._x0)
         return self._problem.solve(raise_error=True)
 
 

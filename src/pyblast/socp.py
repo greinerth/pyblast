@@ -358,5 +358,5 @@ class TimeSOCPBSpline(TimeSOCP):
         b[-1] = self._sdot_final_square
         delta_b = np.abs(b[1:]) - np.abs(b[:-1])
         return float(
-            np.sum(2.0 * delta_s / delta_b * (np.sqrt(b[1:]) - np.sqrt(np.abs(b[:-1]))))
+            np.sum(2.0 * delta_s / delta_b * (np.sqrt(b[1:]) - np.sqrt(b[:-1])))
         )

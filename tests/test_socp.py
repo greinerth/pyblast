@@ -77,6 +77,10 @@ def test_socp() -> None:
     assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2
     assert np.sum(b <= 10.0) == b.shape[0]
 
+    tau = socp.taus
+    msk = np.logical_and.reduce((tau >= tau_l[None]) & (tau <= tau_u[None]), axis=0)
+    assert np.sum(msk) == tau.shape[1]
+
 
 def test_socpbspline() -> None:
     waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
@@ -128,3 +132,7 @@ def test_socpbspline() -> None:
     assert np.sum(b <= 10.0) == b.shape[0]
 
     assert socp.time > 0.0
+
+    tau = socp.taus
+    msk = np.logical_and.reduce((tau >= tau_l[None]) & (tau <= tau_u[None]), axis=0)
+    assert np.sum(msk) == tau.shape[1]

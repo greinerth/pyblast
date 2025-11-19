@@ -41,7 +41,7 @@ class Particle2D(BaseDynamics):
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 20
+    maxiter = 15
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -90,37 +90,6 @@ def main() -> None:
     msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
 
-    _, ax = plt.subplots(1, 2)
-
-    for i in range(maxiter):
-        timeopt = TimeSOCPBSpline(
-            128,
-            np.ones((2,)) * 17.0,
-            -np.ones((2,)) * 10.0,
-            np.ones((2,)) * 10.0,
-            -np.ones((2,)) * 5.0,
-            np.ones((2,)) * 5.0,
-            dynamics,
-            BSplineTrajectory(bspline),
-            gamma_1=1.0,
-            gamma_2=1e-6,
-            sdot_max=0.25,
-            # verbose=True,
-        )
-        timeopt.solve()
-        timefunc = timeopt.get_b_spline()
-
-        msg = f"iteration {i} - optimal time: {timeopt.time} [s]"
-        logger.info(msg)
-        # opt.update_problem(4, cvx_sets, waypoints, timefunc, x0=None)
-        opt.update_bfunc(timefunc, gamma=1e-2)
-        opt.solve()
-        bspline = opt.get_b_spline()
-        # Plot optimized trajectory
-        s_vals = np.linspace(0, 1, 512)
-        trajectory = bspline(s_vals)
-        ax[0].plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.125)
-
     timeopt = TimeSOCPBSpline(
         128,
         np.ones((2,)) * 17.0,
@@ -130,13 +99,31 @@ def main() -> None:
         np.ones((2,)) * 5.0,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=1.0,
+        gamma_1=0.0,
         gamma_2=1e-6,
         sdot_max=0.25,
         # verbose=True,
     )
+    _, ax = plt.subplots(1, 2)
+
+    for i in range(maxiter):
+        timeopt.solve()
+        timefunc = timeopt.get_b_spline()
+
+        msg = f"iteration {i} - optimal time: {timeopt.time:.4f} [s]"
+        logger.info(msg)
+        # opt.update_problem(4, cvx_sets, waypoints, timefunc, x0=None)
+        opt.update_bfunc(timefunc, gamma=1e-2)
+        opt.solve()
+        bspline = opt.get_b_spline()
+        timeopt.update_trajectory(BSplineTrajectory(bspline))
+        # Plot optimized trajectory
+        s_vals = np.linspace(0, 1, 512)
+        trajectory = bspline(s_vals)
+        ax[0].plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.125)
+
     timeopt.solve()
-    msg = f"iteration {maxiter} - optimal time: {timeopt.time} [s]"
+    msg = f"iteration {maxiter} - optimal time: {timeopt.time:.4f} [s]"
     logger.info(msg)
     bspline = opt.get_b_spline()
     trajectory = bspline(s_vals)

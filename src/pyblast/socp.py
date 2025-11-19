@@ -116,16 +116,31 @@ class TimeSOCP:
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
         ds = self._s[1:] - self._s[:-1]
+        objective_0 = 2.0 * ds @ self._d
+        e_flat = cp.reshape(self._e, (-1,), order="C")
+        objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
+        self._objective = objective_0 + objective_1
+        self.update_trajectory(trajectory)
+
+    def update_trajectory(self, trajectory: BaseTrajectory) -> TimeSOCP:
+        """Update the trajectory
+
+        :param trajectory: New trajectory
+        :type trajectory: BaseTrajectory
+        :return: Reference to the TimeSOCP object
+        :rtype: TimeSOCP
+        """
+        self._trajectory = trajectory
+
         constr = (
             self._get_constr_0()
             + self._get_constr_1()
             + self._get_constr_2()
             + [self._d >= 0, self._b >= 0.0, self._b <= self._sdot_max_square]
         )
-        objective_0 = 2.0 * ds @ self._d
-        e_flat = cp.reshape(self._e, (-1,), order="C")
-        objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
-        self._problem = cp.Problem(cp.Minimize(objective_0 + objective_1), constr)
+
+        self._problem = cp.Problem(cp.Minimize(self._objective), constr)
+        return self
 
     def _get_mcg(
         self, s: float

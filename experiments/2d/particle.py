@@ -41,7 +41,7 @@ class Particle2D(BaseDynamics):
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 10
+    maxiter = 20
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -71,12 +71,13 @@ def main() -> None:
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        3,
+        4,
         cvx_sets,
         waypoints,
         _bfunc,
         mproc=8,
         integrator_thresh=1e-6,
+        osqp_settings={"verbose": False, "max_iter": 1000, "warm_starting": False},
     )
     dt0 = timeit.default_timer() - t0
     t1 = timeit.default_timer()
@@ -93,15 +94,15 @@ def main() -> None:
 
     for i in range(maxiter):
         timeopt = TimeSOCPBSpline(
-            256,
-            np.ones((2,)) * 9.0,
+            128,
+            np.ones((2,)) * 17.0,
             -np.ones((2,)) * 10.0,
             np.ones((2,)) * 10.0,
             -np.ones((2,)) * 5.0,
             np.ones((2,)) * 5.0,
             dynamics,
             BSplineTrajectory(bspline),
-            gamma_1=0.0,
+            gamma_1=1.0,
             gamma_2=1e-6,
             sdot_max=0.25,
             # verbose=True,
@@ -112,15 +113,8 @@ def main() -> None:
         msg = f"iteration {i} - optimal time: {timeopt.time} [s]"
         logger.info(msg)
         # opt.update_problem(4, cvx_sets, waypoints, timefunc, x0=None)
-        opt = CtrlPointBSpline(
-            3,
-            cvx_sets,
-            waypoints,
-            timefunc,
-            mproc=8,
-            integrator_thresh=1e-6,
-        )
-        opt.solve(options={"verbose": False, "max_iter": 1000, "polish": True})
+        opt.update_bfunc(timefunc, gamma=1e-2)
+        opt.solve()
         bspline = opt.get_b_spline()
         # Plot optimized trajectory
         s_vals = np.linspace(0, 1, 512)
@@ -128,15 +122,15 @@ def main() -> None:
         ax[0].plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.125)
 
     timeopt = TimeSOCPBSpline(
-        256,
-        np.ones((2,)) * 9.0,
+        128,
+        np.ones((2,)) * 17.0,
         -np.ones((2,)) * 10.0,
         np.ones((2,)) * 10.0,
         -np.ones((2,)) * 5.0,
         np.ones((2,)) * 5.0,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=0.0,
+        gamma_1=1.0,
         gamma_2=1e-6,
         sdot_max=0.25,
         # verbose=True,
@@ -166,7 +160,7 @@ def main() -> None:
     ax[0].plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
 
     # Plot control points
-    ctrl = opt._res.x.reshape((-1, waypoints.shape[1]), order="C")
+    ctrl = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
     ax[0].scatter(
         ctrl[:, 0],
         ctrl[:, 1],

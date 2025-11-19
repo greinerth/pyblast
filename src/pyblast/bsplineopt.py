@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import osqp
 from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
-from scipy.optimize import (
-    OptimizeResult,
-)
 from scipy.sparse import (
     block_diag,
     csc_matrix,
@@ -315,21 +311,17 @@ class CtrlPointOpt:
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
         x0: np.ndarray[float] | None = None,
+        osqp_settings: dict[str, Any] | None = None,
     ):
-        self._ymat: spmatrix
-        self._cvx_polytopes: (
-            tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
-        )
         self._amat: spmatrix
         self._bvec: np.ndarray[float]
         self._knotvector: np.ndarray[float]
         self._mproc: int
         self._waypoints: np.ndarray[float, float]
         self._degree: int
-        self._grad_mat: spmatrix
-        self._func_mat: spmatrix
-        self._x0: np.ndarray[float] | None
         self._problem: osqp.OSQP = osqp.OSQP()
+        self._x0: np.ndarray[float]
+        self._osqp_settings: dict[str, Any]
 
         self.update_problem(
             degree,
@@ -339,6 +331,7 @@ class CtrlPointOpt:
             mproc=mproc,
             integrator_thresh=integrator_thresh,
             x0=x0,
+            osqp_settings=osqp_settings,
         )
 
     def _setup_knotvector(self, degree: int, nctrl: int) -> np.ndarray[float]:
@@ -353,16 +346,29 @@ class CtrlPointOpt:
         )
         return knot_uniform
 
-    def _func(self, xvar: np.ndarray[float]) -> float:
-        return float(np.dot(xvar, self._func_mat @ xvar))
+    def _get_p_matrix(self, ymat: spmatrix, ctrldim: int) -> spmatrix:
+        m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
+        m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
+        m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
+        m1_top = hstack([m1_top_left, m1_top_right], format="csc")
+        m1_bottom = hstack([m1_bottom_left, ymat], format="csc")
+        m1 = vstack([m1_top, m1_bottom], format="csc")
 
-    def _grad(self, xvar: np.ndarray[float], *args: Any) -> np.ndarray[float]:
-        del args
-        return self._grad_mat @ xvar
+        m2_top_left = m1_top_right
+        m2_top_right = m1_top_left
+        m2_bottom_right = m1_bottom_left
+        m2_top = hstack([m2_top_left, m2_top_right], format="csc")
+        m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
+        m2 = vstack([m2_top, m2_bottom], format="csc")
 
-    def _hessp(self, xvar: np.ndarray[float], *args: Any) -> spmatrix:
-        del args
-        return self._grad_mat @ xvar
+        m3_top_right = m1_bottom_left
+        m3_bottom_left = m1_top_right
+        m3_bottom_right = m1_top_left
+        m3_top = hstack([ymat, m3_top_right], format="csc")
+        m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csc")
+        m3 = vstack([m3_top, m3_bottom], format="csc")
+
+        return (m1 + m3 - (m2 + m2.T)).tocsc()
 
     def update_problem(
         self,
@@ -375,7 +381,8 @@ class CtrlPointOpt:
         mproc: int = 8,
         integrator_thresh: float = 1e-8,
         x0: np.ndarray[float] | None = None,
-    ) -> None:
+        osqp_settings: dict[str, Any] | None = None,
+    ) -> CtrlPointOpt:
         r"""Setup the optimization problem
 
         :param degree: Polynomial degree of B-Spline basis functions
@@ -395,6 +402,8 @@ class CtrlPointOpt:
         :type integrator_thresh: float, optional
         :param x0: Initial control points, defaults to None
         :type x0: np.ndarray[float] | None, optional
+        :param osqp_settings: Additional settings for OSQP, defaults to None
+        :type osqp_settings: dict[str, Any] | None, optional
         :raises ValueError: If number of line segments doesn't match number of safe convex sets
         :raises ValueError: If numerical approximation error is too high
         """
@@ -418,8 +427,6 @@ class CtrlPointOpt:
             raise ValueError(msg)
 
         self._knotvector = knot_uniform
-        self._ymat = ymat
-        self._cvx_polytopes = cvx_polytopes
         self._mproc = mproc
         self._waypoints = waypoints
         self._degree = degree
@@ -439,10 +446,10 @@ class CtrlPointOpt:
 
         # assign the constraints
         for cvx_set in cvx_polytopes:
-            amat = cvx_set[:, :-1]
-            bvec = -cvx_set[:, -1]
-            lhs = np.sum(amat[:, None, :] * ctrlpoints[None, :, :], axis=-1)
-            msk = np.logical_and.reduce(lhs <= bvec[:, None], axis=0)
+            _amat = cvx_set[:, :-1]
+            _bvec = -cvx_set[:, -1]
+            lhs = np.sum(_amat[:, None, :] * ctrlpoints[None, :, :], axis=-1)
+            msk = np.logical_and.reduce(lhs <= _bvec[:, None], axis=0)
             idx = np.where(msk)[0]
             for j in range(idx.shape[0]):
                 block, _rhs = _get_constr_block(
@@ -454,82 +461,102 @@ class CtrlPointOpt:
                 blocks.append(block)
                 rhs.append(_rhs)
 
-        self._amat = vstack(blocks, format="csc")
-        self._bvec = np.concatenate(rhs)
+        amat_ineq = vstack(blocks, format="csc")
+        bvec = np.concatenate(rhs)
 
-        ymat = self._ymat.tocsr()
         ctrldim = waypoints.shape[1]
 
-        m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
-        m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
-        m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
-        m1_top = hstack([m1_top_left, m1_top_right], format="csc")
-        m1_bottom = hstack([m1_bottom_left, ymat], format="csc")
-        m1 = vstack([m1_top, m1_bottom], format="csc")
-
-        m2_top_left = m1_top_right
-        m2_top_right = m1_top_left
-        m2_bottom_right = m1_bottom_left
-        m2_top = hstack([m2_top_left, m2_top_right], format="csc")
-        m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
-        m2 = vstack([m2_top, m2_bottom], format="csc")
-
-        m3_top_right = m1_bottom_left
-        m3_bottom_left = m1_top_right
-        m3_bottom_right = m1_top_left
-        m3_top = hstack([ymat, m3_top_right], format="csc")
-        m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csc")
-        m3 = vstack([m3_top, m3_bottom], format="csc")
-        m2_plus_m2_t = (m2 + m2.T).tocsr()
-        mtotal = 2.0 * (m1 + m3 - m2_plus_m2_t)
-        self._grad_mat = mtotal
-        self._func_mat = (m1 + m3 - (m2 + m2.T)).tocsc()
-
-    def solve(self, options: dict[str, Any] | None = None) -> Any:
-        """Solve the optimization problem
-
-        :return: Optimization result
-        :rtype: Any
-        """
+        Pmat = self._get_p_matrix(ymat, ctrldim)
 
         d = self._waypoints.shape[1]
-        n_vars = self._amat.shape[1]
-        amat = vstack(
+        n_vars = amat_ineq.shape[1]
+        self._amat = vstack(
             [
                 hstack([eye(d), csc_matrix((d, n_vars - d))]),
-                self._amat,
+                amat_ineq,
                 hstack([csc_matrix((d, n_vars - d)), eye(d)]),
             ]
         ).tocsc()
 
-        ub = np.concatenate(
+        self._ub = np.concatenate(
             [
                 self._waypoints[0],
-                self._bvec,
+                bvec,
                 self._waypoints[-1],
             ]
         )
-        lb = np.concatenate(
+        self._lb = np.concatenate(
             [
                 self._waypoints[0],
-                -np.inf * np.ones_like(self._bvec),
+                -np.inf * np.ones_like(bvec),
                 self._waypoints[-1],
             ]
         )
 
-        if options is None:
-            options = {"verbose": False}
+        if osqp_settings is None:
+            osqp_settings = {"verbose": False}
+
+        self._osqp_settings = osqp_settings
 
         self._problem.setup(
-            P=self._func_mat,
-            q=np.zeros(self._func_mat.shape[1]),
-            A=amat,
-            l=lb,
-            u=ub,
-            **options,
+            P=Pmat,
+            q=np.zeros(Pmat.shape[1]),
+            A=self._amat,
+            l=self._lb,
+            u=self._ub,
+            **osqp_settings,
         )
-        self._problem.warm_start(x=self._x0)
-        return self._problem.solve(raise_error=True)
+        # self._problem.warm_start(x=self._x0)
+        # self._problem.update
+
+        return self
+
+    def solve(self) -> Any:
+        """Solve the optimization problem
+        :rtype: Any
+        """
+
+        res = self._problem.solve(raise_error=True)
+        self._x0 = res.x
+        return res
+
+    def update_bfunc(
+        self, b_func: Callable[[float], float], eps: float = 1e-8, gamma: float = 1e-6
+    ) -> CtrlPointOpt:
+        """Update bfunc which controls the time traversal of the trajectory
+
+        :param b_func: Function, which controls the time traversal of the trajectory
+        :type b_func: Callable[[float], float]
+        :param eps: Integration error threshold, defaults to 1e-8
+        :type eps: float, optional
+        :param gamma: Proximal operator parameter, which controls how far the optimization
+            is allowed to deviate from a previous solution; defaults to 1e-6
+        :type gamma: float, optional
+        :raises ValueError: If the numerical approximation error during the integration is too high
+        :return: Reference to the CtrlPointOpt object
+        :rtype: CtrlPointOpt
+        """
+        ctrldim = self._waypoints.shape[1]
+        ymat, err = get_y_matrix(
+            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc
+        )
+
+        if err > abs(eps):
+            msg = "Numerical approximation error of integration too high!"
+            raise ValueError(msg)
+
+        gamma = abs(gamma)
+        Pmat = self._get_p_matrix(ymat, ctrldim)
+        dvec = -gamma * self._x0
+        self._problem.setup(
+            P=Pmat + gamma * eye(Pmat.shape[1], format="csc"),
+            q=dvec,
+            A=self._amat,
+            l=self._lb,
+            u=self._ub,
+            **self._osqp_settings,
+        )
+        return self
 
 
 class CtrlPointBSpline(CtrlPointOpt):
@@ -537,8 +564,10 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
+    :param nctrl: Total number of control points
+    :type nctrl: int
     :param cvx_polytopes: Safe convex sets
-    :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
+    :type cvx_polytopes: tuple[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
         and m denotes the dimension of the waypoints
     :type waypoints: np.ndarray[float, float]
@@ -550,22 +579,15 @@ class CtrlPointBSpline(CtrlPointOpt):
     :type integrator_thresh: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
+    :param osqp_settings: Additional settings for OSQP, defaults to None
+    :type osqp_settings: dict[str, Any] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._res: SimpleNamespace
-
-    def solve(self, options: dict[str, Any] | None = None) -> OptimizeResult:
-        """Solve the optimization problem
-
-        :return: Optimization result
-        :rtype: OptimizeResult
-        """
-        self._res = super().solve(options)
-        return self._res
+        # self._res: SimpleNamespace
 
     def get_b_spline(self) -> BSpline:
         """Get the B-spline after optimization
@@ -573,7 +595,7 @@ class CtrlPointBSpline(CtrlPointOpt):
         :return: B-Spline
         :rtype: BSpline
         """
-        ctrlpoints = np.reshape(self._res.x, (-1, self._waypoints.shape[1]), "C")
+        ctrlpoints = np.reshape(self._x0, (-1, self._waypoints.shape[1]), "C")
         return BSpline(self._knotvector, ctrlpoints, self._degree)
 
 

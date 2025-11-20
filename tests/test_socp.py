@@ -46,7 +46,7 @@ def test_socpbspline() -> None:
     qdd_u = np.ones((2,)) * 10.0
     qdd_l = -qdd_u
     qd_u = np.ones((2,)) * 17.0
-    tau_u = np.ones((2,)) * 10.0
+    tau_u = np.ones((2,)) * 5.0
     tau_l = -tau_u
 
     socp = TimeSOCPBSpline(

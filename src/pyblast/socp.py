@@ -137,7 +137,7 @@ class TimeSOCP:
             self._get_constr_0()
             + self._get_constr_1()
             + self._get_constr_2()
-            + [self._d >= 0, self._b >= 0.0, self._b <= self._sdot_max_square]
+            + [self._b >= 0.0, self._b <= self._sdot_max_square]
         )
 
         self._problem = cp.Problem(cp.Minimize(self._objective), constr)

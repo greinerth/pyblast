@@ -117,17 +117,15 @@ class TimeSOCP:
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
         n_joints = self._tau_l.shape[0]
-        self._inertia_ds_params = cp.Parameter(
-            (self._k - 1, n_joints), name="inertia_ds"
-        )
-        self._coriolis_params = cp.Parameter((self._k - 1, n_joints), name="coriolis")
-        self._gravity_params = cp.Parameter((self._k - 1, n_joints), name="gravity")
+        self._inertia_ds_params = cp.Parameter((self._k, n_joints), name="inertia_ds")
+        self._coriolis_params = cp.Parameter((self._k, n_joints), name="coriolis")
+        self._gravity_params = cp.Parameter((self._k, n_joints), name="gravity")
         self._q_prime_dot_q_prime_params = cp.Parameter(
-            self._k - 1, name="q_prime_dot_q_prime"
+            self._k, name="q_prime_dot_q_prime"
         )
-        self._q_prime_params = cp.Parameter((self._k - 1, n_joints), name="q_prime")
+        self._q_prime_params = cp.Parameter((self._k, n_joints), name="q_prime")
         self._q_double_prime_params = cp.Parameter(
-            (self._k - 1, n_joints), name="q_double_prime"
+            (self._k, n_joints), name="q_double_prime"
         )
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
@@ -148,14 +146,14 @@ class TimeSOCP:
         """Update all trajectory dependent parameters"""
         self._trajectory = trajectory
         n_joints = self._tau_l.shape[0]
-        inertia_ds_vals = np.zeros((self._k - 1, n_joints))
-        coriolis_vals = np.zeros((self._k - 1, n_joints))
-        gravity_vals = np.zeros((self._k - 1, n_joints))
-        q_prime_dot_q_prime_vals = np.zeros(self._k - 1)
-        q_prime_vals = np.zeros((self._k - 1, n_joints))
-        q_double_prime_vals = np.zeros((self._k - 1, n_joints))
+        inertia_ds_vals = np.zeros((self._k, n_joints))
+        coriolis_vals = np.zeros((self._k, n_joints))
+        gravity_vals = np.zeros((self._k, n_joints))
+        q_prime_dot_q_prime_vals = np.zeros(self._k)
+        q_prime_vals = np.zeros((self._k, n_joints))
+        q_double_prime_vals = np.zeros((self._k, n_joints))
 
-        for i in range(self._k - 1):
+        for i in range(self._k):
             s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
             inertia_ds, coriolis, gravity = self._get_mcg(s_k_plus_1_div_2)
             inertia_ds_vals[i, :] = inertia_ds
@@ -206,78 +204,68 @@ class TimeSOCP:
 
     def _get_constr_0(
         self,
-    ) -> list[cp.Variable]:
-        constr: list[cp.Expression] = []
+    ) -> list[cp.Constraint]:
+        constr: list[cp.Constraint] = []
         constr.append(self._b[0] == self._sdot_start_square)
         constr.append(self._b[-1] == self._sdot_final_square)
-        for i in range(self._k - 1):
-            # Torque equality constraints
-            b_k_plus_1_div_2 = (self._b[i] + self._b[i + 1]) / 2
-            tau_k = self._taus[i]
-            inertia_ds = self._inertia_ds_params[i]
-            coriolis = self._coriolis_params[i]
-            gravity = self._gravity_params[i]
-            constr.append(
-                tau_k == inertia_ds * self._a[i] + coriolis * b_k_plus_1_div_2 + gravity
+
+        # enforce force/torque equality constraints
+        db = self._b[1:] - self._b[:-1]
+        ds = self._s[1:] - self._s[:-1]
+        constr.append(db == 2.0 * cp.multiply(self._a, ds))
+        b_k_plus_1_div_2 = (self._b[:-1] + self._b[1:]) / 2
+        rhs = (
+            cp.multiply(self._inertia_ds_params, cp.reshape(self._a, (-1, 1), "C"))
+            + cp.multiply(
+                self._coriolis_params, cp.reshape(b_k_plus_1_div_2, (-1, 1), "C")
             )
-            constr.append(tau_k >= self._tau_l)
-            constr.append(tau_k <= self._tau_u)
-            # a, b equality constraints
-            constr.append(
-                self._b[i + 1] - self._b[i]
-                == 2.0 * self._a[i] * (self._s[i + 1] - self._s[i])
-            )
-            # Second Order Cone constraints
-            lhs = cp.hstack(
-                [
-                    2.0,
-                    (2.0 * np.sqrt(self._gamma_1) * tau_k) / self._tau_u,
-                    self._c[i + 1] + self._c[i] - self._d[i],
-                ]
-            )
-            rhs = self._c[i + 1] + self._c[i] + self._d[i]
-            constr.append(cp.SOC(rhs, lhs))
-            # velocity constraints
-            q_prime_dot_q_prime = self._q_prime_dot_q_prime_params[i]
-            constr.append(
-                q_prime_dot_q_prime * self._b[i] <= np.sum(np.square(self._qd_u))
-            )
-            # constr.append(
-            #     q_prime_dot_q_prime * self._b[i] >= np.sum(np.square(self._qd_l))
-            # )
-            # acceleration constraints
-            q_prime = self._q_prime_params[i]
-            q_double_prime = self._q_double_prime_params[i]
-            equation = (
-                0.5 * q_double_prime * (self._b[i + 1] + self._b[i])
-                + q_prime * self._a[i]
-            )
-            constr.append(equation <= self._qdd_u)
-            constr.append(equation >= self._qdd_l)
+            + self._gravity_params
+        )
+
+        constr.append(self._taus == rhs)
+
+        # enforce torque/force box constraints
+        constr.append(self._taus >= self._tau_l[None])
+        constr.append(self._taus <= self._tau_u[None])
+
+        # enforce conic constraints
+        left = 2.0 * np.ones((self._taus.shape[0], 1))
+        middle = (2.0 * np.sqrt(self._gamma_1) * self._taus) / self._tau_u[None]
+        right = cp.reshape(self._c[1:] + self._c[:-1] - self._d, (-1, 1), "C")
+        lhs_conic = cp.hstack([left, middle, right])
+        rhs_conic = self._c[1:] + self._c[:-1] + self._d
+        constr.append(cp.SOC(rhs_conic, lhs_conic, axis=1))
+
+        # enforcing (symmetric) velocity constraints
+        lhs_vel = cp.multiply(self._b[:-1], self._q_prime_dot_q_prime_params)
+        rhs_vel = np.sum(np.square(self._qd_u))
+        constr.append(lhs_vel <= rhs_vel)
+
+        # enforce acceleration constraints
+        equation = 0.5 * cp.multiply(
+            self._q_double_prime_params,
+            cp.reshape((self._b[1:] + self._b[:-1]), (-1, 1), "C"),
+        ) + cp.multiply(self._q_prime_params, cp.reshape(self._a, (-1, 1), "C"))
+        constr.append(equation <= self._qdd_u[None])
+        constr.append(equation >= self._qdd_l[None])
         return constr
 
-    def _get_constr_1(
-        self,
-    ) -> list[cp.Variable]:
-        constr: list[cp.Expression] = []
-
-        for i in range(self._k + 1):
-            # additional cone constraints
-            lhs = cp.hstack([2.0 * self._c[i], self._b[i] - 1.0])
-            rhs = self._b[i] + 1.0
-            constr.append(cp.SOC(rhs, lhs))
-        return constr
+    def _get_constr_1(self) -> list[cp.Constraint]:
+        # additional cone constraints (vectorized)
+        b_col = cp.reshape(self._b - 1.0, (self._k + 1, 1), "C")
+        c_col = cp.reshape(self._c, (self._k + 1, 1), "C")
+        lhs = cp.hstack([2.0 * c_col, b_col])
+        rhs = self._b + 1.0
+        return [cp.SOC(rhs, lhs, axis=1)]
 
     def _get_constr_2(
         self,
-    ) -> list[cp.Variable]:
-        constr: list[cp.Expression] = []
+    ) -> list[cp.Constraint]:
+        constr: list[cp.Constraint] = []
+        delta_taus = (self._taus[1:] - self._taus[:-1]) / np.abs(self._tau_u[None])
+        constr.append(delta_taus <= self._e)
+        constr.append(delta_taus >= -self._e)
 
-        for i in range(1, self._k):
-            e_k = self._e[i - 1]
-            delta_tau = (self._taus[i] - self._taus[i - 1]) / np.abs(self._tau_u)
-            constr.append(delta_tau <= e_k)
-            constr.append(delta_tau >= -e_k)
         return constr
 
     def solve(self, *args: Any, **kwargs: Any) -> TimeSOCP:

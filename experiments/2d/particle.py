@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.INFO)
 
 def _bfunc(s: float) -> float:
     del s
-    return 1.0
+    return 0.25
 
 
 class Particle2D(BaseDynamics):
@@ -41,7 +41,7 @@ class Particle2D(BaseDynamics):
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 15
+    maxiter = 20
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -91,7 +91,7 @@ def main() -> None:
     logger.info(msg)
 
     timeopt = TimeSOCPBSpline(
-        128,
+        64,
         np.ones((2,)) * 17.0,
         -np.ones((2,)) * 10.0,
         np.ones((2,)) * 10.0,
@@ -107,16 +107,23 @@ def main() -> None:
     _, ax = plt.subplots(1, 2)
 
     for i in range(maxiter):
+        t0 = timeit.default_timer()
         timeopt.solve()
+        dt0 = timeit.default_timer() - t0
         timefunc = timeopt.get_b_spline()
+        totaltime = timeopt.time
 
-        msg = f"iteration {i} - optimal time: {timeopt.time:.4f} [s]"
+        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
         logger.info(msg)
-        # opt.update_problem(4, cvx_sets, waypoints, timefunc, x0=None)
-        opt.update_bfunc(timefunc, gamma=1e-2)
+        opt.update_bfunc(timefunc, gamma=0.0)
         opt.solve()
         bspline = opt.get_b_spline()
+        # t1 = timeit.default_timer()
         timeopt.update_trajectory(BSplineTrajectory(bspline))
+        # dt1 = timeit.default_timer() - t1
+        # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
+        # logger.info(msg)
+
         # Plot optimized trajectory
         s_vals = np.linspace(0, 1, 512)
         trajectory = bspline(s_vals)

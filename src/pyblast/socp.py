@@ -115,12 +115,64 @@ class TimeSOCP:
         self._d = cp.Variable(self._k, "d")
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
+        n_joints = self._tau_l.shape[0]
+        self._inertia_ds_params = cp.Parameter(
+            (self._k - 1, n_joints), name="inertia_ds"
+        )
+        self._coriolis_params = cp.Parameter((self._k - 1, n_joints), name="coriolis")
+        self._gravity_params = cp.Parameter((self._k - 1, n_joints), name="gravity")
+        self._q_prime_dot_q_prime_params = cp.Parameter(
+            self._k - 1, name="q_prime_dot_q_prime"
+        )
+        self._q_prime_params = cp.Parameter((self._k - 1, n_joints), name="q_prime")
+        self._q_double_prime_params = cp.Parameter(
+            (self._k - 1, n_joints), name="q_double_prime"
+        )
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
         e_flat = cp.reshape(self._e, (-1,), order="C")
         objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
         self._objective = objective_0 + objective_1
-        self.update_trajectory(trajectory)
+        self._update_parameters(trajectory)
+        constr = (
+            self._get_constr_0()
+            + self._get_constr_1()
+            + self._get_constr_2()
+            + [self._d >= 0, self._b >= 0.0, self._b <= self._sdot_max_square]
+        )
+
+        self._problem = cp.Problem(cp.Minimize(self._objective), constr)
+
+    def _update_parameters(self, trajectory: BaseTrajectory) -> None:
+        """Update all trajectory dependent parameters"""
+        self._trajectory = trajectory
+        n_joints = self._tau_l.shape[0]
+        inertia_ds_vals = np.zeros((self._k - 1, n_joints))
+        coriolis_vals = np.zeros((self._k - 1, n_joints))
+        gravity_vals = np.zeros((self._k - 1, n_joints))
+        q_prime_dot_q_prime_vals = np.zeros(self._k - 1)
+        q_prime_vals = np.zeros((self._k - 1, n_joints))
+        q_double_prime_vals = np.zeros((self._k - 1, n_joints))
+
+        for i in range(self._k - 1):
+            s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
+            inertia_ds, coriolis, gravity = self._get_mcg(s_k_plus_1_div_2)
+            inertia_ds_vals[i, :] = inertia_ds
+            coriolis_vals[i, :] = coriolis
+            gravity_vals[i, :] = gravity
+
+            q_prime_dot_q_prime_vals[i] = np.sum(
+                np.square(self._trajectory.ds(self._s[i]))
+            )
+            q_prime_vals[i, :] = self._trajectory.ds(s_k_plus_1_div_2)
+            q_double_prime_vals[i, :] = self._trajectory.dds(s_k_plus_1_div_2)
+
+        self._inertia_ds_params.value = inertia_ds_vals
+        self._coriolis_params.value = coriolis_vals
+        self._gravity_params.value = gravity_vals
+        self._q_prime_dot_q_prime_params.value = q_prime_dot_q_prime_vals
+        self._q_prime_params.value = q_prime_vals
+        self._q_double_prime_params.value = q_double_prime_vals
 
     def update_trajectory(self, trajectory: BaseTrajectory) -> TimeSOCP:
         """Update the trajectory
@@ -130,16 +182,7 @@ class TimeSOCP:
         :return: Reference to the TimeSOCP object
         :rtype: TimeSOCP
         """
-        self._trajectory = trajectory
-
-        constr = (
-            self._get_constr_0()
-            + self._get_constr_1()
-            + self._get_constr_2()
-            + [self._d >= 0, self._b >= 0.0, self._b <= self._sdot_max_square]
-        )
-
-        self._problem = cp.Problem(cp.Minimize(self._objective), constr)
+        self._update_parameters(trajectory)
         return self
 
     def _get_mcg(
@@ -168,12 +211,13 @@ class TimeSOCP:
         constr.append(self._b[-1] == self._sdot_final_square)
         for i in range(self._k - 1):
             # Torque equality constraints
-            s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
             b_k_plus_1_div_2 = (self._b[i] + self._b[i + 1]) / 2
             tau_k = self._taus[i]
-            inertia, coriolis, gravity = self._get_mcg(s_k_plus_1_div_2)
+            inertia_ds = self._inertia_ds_params[i]
+            coriolis = self._coriolis_params[i]
+            gravity = self._gravity_params[i]
             constr.append(
-                tau_k == inertia * self._a[i] + coriolis * b_k_plus_1_div_2 + gravity
+                tau_k == inertia_ds * self._a[i] + coriolis * b_k_plus_1_div_2 + gravity
             )
             constr.append(tau_k >= self._tau_l)
             constr.append(tau_k <= self._tau_u)
@@ -193,7 +237,7 @@ class TimeSOCP:
             rhs = self._c[i + 1] + self._c[i] + self._d[i]
             constr.append(cp.SOC(rhs, lhs))
             # velocity constraints
-            q_prime_dot_q_prime = np.sum(np.square(self._trajectory.ds(self._s[i])))
+            q_prime_dot_q_prime = self._q_prime_dot_q_prime_params[i]
             constr.append(
                 q_prime_dot_q_prime * self._b[i] <= np.sum(np.square(self._qd_u))
             )
@@ -201,8 +245,8 @@ class TimeSOCP:
             #     q_prime_dot_q_prime * self._b[i] >= np.sum(np.square(self._qd_l))
             # )
             # acceleration constraints
-            q_prime = self._trajectory.ds(s_k_plus_1_div_2)
-            q_double_prime = self._trajectory.dds(s_k_plus_1_div_2)
+            q_prime = self._q_prime_params[i]
+            q_double_prime = self._q_double_prime_params[i]
             equation = (
                 0.5 * q_double_prime * (self._b[i + 1] + self._b[i])
                 + q_prime * self._a[i]

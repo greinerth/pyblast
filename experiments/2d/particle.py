@@ -42,16 +42,14 @@ def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
     maxiter = 20
-    waypoints = np.array(
-        [
-            [0.1, 1.0],
-            [3.0, 1.5],
-            [3.0, 3.5],
-            [0.5, 4.5],
-            [0.5, 6.5],
-            [3.9, 6.5],
-        ]
-    )
+    waypoints = np.array([
+        [0.1, 1.0],
+        [3.0, 1.5],
+        [3.0, 3.5],
+        [0.5, 4.5],
+        [0.5, 6.5],
+        [3.9, 6.5],
+    ])
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
@@ -91,7 +89,7 @@ def main() -> None:
     logger.info(msg)
 
     timeopt = TimeSOCPBSpline(
-        64,
+        128,
         np.ones((2,)) * 17.0,
         -np.ones((2,)) * 10.0,
         np.ones((2,)) * 10.0,

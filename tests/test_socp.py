@@ -9,7 +9,7 @@ from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeSOCPBSpline
 
 
-class Particle2D(BaseDynamics):  # type: ignore[misc]
+class Particle2D(BaseDynamics):
     def __init__(self, mass: float = 1.0) -> None:
         super().__init__()
         self._mass = mass

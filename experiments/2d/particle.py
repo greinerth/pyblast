@@ -115,7 +115,7 @@ def main() -> None:
 
         msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
         logger.info(msg)
-        opt.update_bfunc(timefunc, gamma=0.0)
+        opt.update_bfunc(timefunc, gamma=0)
         opt.solve()
         bspline = opt.get_b_spline()
         # t1 = timeit.default_timer()

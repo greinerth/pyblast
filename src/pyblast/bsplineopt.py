@@ -93,6 +93,7 @@ def get_xi_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
+    eps: float = 1e-8,
 ) -> tuple[spmatrix, float]:
     r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`,
         where :math:`b\left(s\right) = \dot{s}^2`
@@ -105,13 +106,20 @@ def get_xi_matrix(
     :type b_func: Callable[[float],float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
+    :param eps: Relative integration error, defaults to 1e-8
+    :type eps: float, optional
     :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix
         and approximation error
     :rtype: tuple[spmatrix, float]
     """
 
     y_flat, err = quad_vec(
-        _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
+        _integrate,
+        0.0,
+        1.0,
+        workers=mproc,
+        args=(knot_vector, degree, b_func),
+        epsabs=abs(eps),
     )
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
@@ -133,6 +141,7 @@ def get_y_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
+    eps: float = 1e-8,
 ) -> tuple[spmatrix, float]:
     r"""Get PSD regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
         denotes the dimension 'ctrl_point_dim' in upper triangular format
@@ -147,11 +156,13 @@ def get_y_matrix(
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
+    :param eps: Relative integration error, defaults to 1e-8
+    :type eps: float, optional
     :return: Optimization matrix `Y` and integration error
     :rtype: spmatrix
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
-    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
+    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc, eps=eps)
     return kron(xi * degree * degree, identity, "csc"), err
 
 
@@ -293,8 +304,8 @@ class CtrlPointOpt:
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-    :type integrator_thresh: float, optional
+    :param eps: Approximation error threshold for integration, defaults to 1e-8
+    :type eps: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
@@ -309,7 +320,7 @@ class CtrlPointOpt:
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        integrator_thresh: float = 1e-8,
+        eps: float = 1e-8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ):
@@ -329,7 +340,7 @@ class CtrlPointOpt:
             waypoints,
             b_func,
             mproc=mproc,
-            integrator_thresh=integrator_thresh,
+            eps=eps,
             x0=x0,
             osqp_settings=osqp_settings,
         )
@@ -373,13 +384,12 @@ class CtrlPointOpt:
     def update_problem(
         self,
         degree: int,
-        # nctrl: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        integrator_thresh: float = 1e-8,
+        eps: float = 1e-8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ) -> CtrlPointOpt:
@@ -387,8 +397,6 @@ class CtrlPointOpt:
 
         :param degree: Polynomial degree of B-Spline basis functions
         :type degree: int
-        :param nctrl: Total number of control points
-        :type nctrl: int
         :param cvx_polytopes: Safe convex sets
         :type cvx_polytopes: tuple[np.ndarray[float, float]]
         :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
@@ -398,8 +406,8 @@ class CtrlPointOpt:
         :type b_func: Callable[[float], float]
         :param mproc: Number of processors to use for integration and optimization, defaults to 8
         :type mproc: int, optional
-        :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-        :type integrator_thresh: float, optional
+        :param eps: Approximation error threshold for integration, defaults to 1e-8
+        :type eps: float, optional
         :param x0: Initial control points, defaults to None
         :type x0: np.ndarray[float] | None, optional
         :param osqp_settings: Additional settings for OSQP, defaults to None
@@ -419,10 +427,10 @@ class CtrlPointOpt:
         nctrl = (len(cvx_polytopes) + 1) * degree
         knot_uniform = self._setup_knotvector(degree, nctrl)
         ymat, err = get_y_matrix(
-            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
+            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc, eps=eps
         )
 
-        if err > abs(integrator_thresh):
+        if err > abs(eps):
             msg = "Numerical approximation error too high!"
             raise ValueError(msg)
 
@@ -538,7 +546,7 @@ class CtrlPointOpt:
         """
         ctrldim = self._waypoints.shape[1]
         ymat, err = get_y_matrix(
-            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc
+            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc, eps=eps
         )
 
         if err > abs(eps):
@@ -564,8 +572,6 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
-    :param nctrl: Total number of control points
-    :type nctrl: int
     :param cvx_polytopes: Safe convex sets
     :type cvx_polytopes: tuple[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
@@ -575,8 +581,8 @@ class CtrlPointBSpline(CtrlPointOpt):
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-    :type integrator_thresh: float, optional
+    :param eps: Approximation error threshold for integration, defaults to 1e-8
+    :type eps: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :param osqp_settings: Additional settings for OSQP, defaults to None

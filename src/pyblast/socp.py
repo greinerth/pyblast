@@ -414,6 +414,9 @@ class TimeSOCPBSpline(TimeSOCP):
     :raises ValueError: If 'qd_u', 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
     """
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+
     def get_b_spline(self) -> BSpline:
         """The optimization result represented as Spline of degree 1,
            mimicking linear behaviour of the time trajectory

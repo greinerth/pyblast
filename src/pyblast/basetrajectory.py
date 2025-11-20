@@ -8,9 +8,6 @@ import numpy as np
 class BaseTrajectory(ABC):
     """Abstract base class for trajectories."""
 
-    def __init__(self) -> None:
-        super().__init__()
-
     @abstractmethod
     def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Evaluate the trajectpry at certain instance "s"

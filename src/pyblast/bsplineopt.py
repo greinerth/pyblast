@@ -466,7 +466,7 @@ class CtrlPointOpt:
 
         ctrldim = waypoints.shape[1]
 
-        Pmat = self._get_p_matrix(ymat, ctrldim)
+        pmat = self._get_p_matrix(ymat, ctrldim)
 
         d = self._waypoints.shape[1]
         n_vars = amat_ineq.shape[1]
@@ -499,8 +499,8 @@ class CtrlPointOpt:
         self._osqp_settings = osqp_settings
 
         self._problem.setup(
-            P=Pmat,
-            q=np.zeros(Pmat.shape[1]),
+            P=pmat,
+            q=np.zeros(pmat.shape[1]),
             A=self._amat,
             l=self._lb,
             u=self._ub,
@@ -546,10 +546,10 @@ class CtrlPointOpt:
             raise ValueError(msg)
 
         gamma = abs(gamma)
-        Pmat = self._get_p_matrix(ymat, ctrldim)
+        pmat = self._get_p_matrix(ymat, ctrldim)
         dvec = -gamma * self._x0
         self._problem.setup(
-            P=Pmat + gamma * eye(Pmat.shape[1], format="csc"),
+            P=pmat + gamma * eye(pmat.shape[1], format="csc"),
             q=dvec,
             A=self._amat,
             l=self._lb,

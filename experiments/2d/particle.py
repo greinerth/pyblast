@@ -7,29 +7,49 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from pyblast.ctrlpointopt import CtrlPointBSpline
-from pyblast.metrics import EuclideanDistance
+from pyblast.basedynamics import BaseDynamics
+from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
+from pyblast.socp import TimeSOCPBSpline
 
 logging.basicConfig(level=logging.INFO)
 
 
 def _bfunc(s: float) -> float:
     del s
-    return 10.0
+    return 0.25
+
+
+class Particle2D(BaseDynamics):
+    def __init__(self, mass: float = 1.0) -> None:
+        super().__init__()
+        self._mass = mass
+
+    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
+        del q
+        return np.eye(2) * self._mass
+
+    def coriolis(self, q, dq) -> np.ndarray[float]:
+        del q
+        del dq
+        return np.zeros((2,))
+
+    def gravity(self, q) -> np.ndarray[float]:
+        del q
+        return np.zeros((2,))
 
 
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-
+    maxiter = 20
     waypoints = np.array(
         [
-            [0.01, 1.99],
-            [2.1, 1.9],
-            [2.1, 3.9],
-            [0.9, 4.9],
-            [0.9, 6.1],
-            [3.99, 6.01],
+            [0.1, 1.0],
+            [3.0, 1.5],
+            [3.0, 3.5],
+            [0.5, 4.5],
+            [0.5, 6.5],
+            [3.9, 6.5],
         ]
     )
 
@@ -47,15 +67,17 @@ def main() -> None:
 
     cvx_sets = [hull.equations for hull in hulls]
 
+    dynamics = Particle2D(mass=5.0)
+
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        3,
+        4,
         cvx_sets,
         waypoints,
         _bfunc,
-        EuclideanDistance(),
         mproc=8,
         integrator_thresh=1e-6,
+        osqp_settings={"verbose": False, "max_iter": 1000, "warm_starting": False},
     )
     dt0 = timeit.default_timer() - t0
     t1 = timeit.default_timer()
@@ -65,25 +87,75 @@ def main() -> None:
     t2 = timeit.default_timer()
     bspline = opt.get_b_spline()
     dt2 = timeit.default_timer() - t2
-
     msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
 
+    timeopt = TimeSOCPBSpline(
+        128,
+        np.ones((2,)) * 17.0,
+        -np.ones((2,)) * 10.0,
+        np.ones((2,)) * 10.0,
+        -np.ones((2,)) * 5.0,
+        np.ones((2,)) * 5.0,
+        dynamics,
+        BSplineTrajectory(bspline),
+        gamma_1=0.0,
+        gamma_2=1e-6,
+        sdot_max=0.25,
+        # verbose=True,
+    )
+    _, ax = plt.subplots(1, 2)
+
+    for i in range(maxiter):
+        t0 = timeit.default_timer()
+        timeopt.solve()
+        dt0 = timeit.default_timer() - t0
+        timefunc = timeopt.get_b_spline()
+        totaltime = timeopt.time
+
+        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
+        logger.info(msg)
+        opt.update_bfunc(timefunc, gamma=0.0)
+        opt.solve()
+        bspline = opt.get_b_spline()
+        # t1 = timeit.default_timer()
+        timeopt.update_trajectory(BSplineTrajectory(bspline))
+        # dt1 = timeit.default_timer() - t1
+        # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
+        # logger.info(msg)
+
+        # Plot optimized trajectory
+        s_vals = np.linspace(0, 1, 512)
+        trajectory = bspline(s_vals)
+        ax[0].plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.125)
+
+    timeopt.solve()
+    msg = f"iteration {maxiter} - optimal time: {timeopt.time:.4f} [s]"
+    logger.info(msg)
+    bspline = opt.get_b_spline()
+    trajectory = bspline(s_vals)
+    ax[0].plot(
+        trajectory[:, 0],
+        trajectory[:, 1],
+        color="red",
+        linestyle="--",
+        label="Optimized Trajectory",
+    )
     # Plot safe sets
-    _, ax = plt.subplots()
+
     for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
         vertices = rect.points[rect.vertices]
         polygon = plt.Polygon(vertices, alpha=0.3, ec="black")
-        ax.add_patch(polygon)
+        ax[0].add_patch(polygon)
 
     # Plot waypoints
-    ax.plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
+    ax[0].plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
 
     # Plot control points
-    ctrl = opt._res.x.reshape((-1, waypoints.shape[1]), order="C")
-    ax.scatter(
+    ctrl = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
+    ax[0].scatter(
         ctrl[:, 0],
         ctrl[:, 1],
         marker="x",
@@ -91,24 +163,14 @@ def main() -> None:
         color="black",
         alpha=0.5,
     )
-    init = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
-    ax.scatter(
-        init[:, 0],
-        init[:, 1],
-        marker="x",
-        label="Initial Control Points",
-        color="red",
-        alpha=0.5,
-    )
 
-    # Plot optimized trajectory
-    s_vals = np.linspace(0, 1, 512)
-    trajectory = bspline(s_vals)
-    ax.plot(trajectory[:, 0], trajectory[:, 1], label="Optimized Trajectory")
+    ax[0].set_aspect("equal", adjustable="box")
+    ax[0].legend()
+    ax[0].set_title("B-Spline Optimization with Convex Constraints")
+    ax[1].plot(s_vals, timeopt.get_b_spline()(s_vals))
+    ax[1].set_xlabel("s")
+    ax[1].set_ylabel("s_dot")
 
-    ax.set_aspect("equal", adjustable="box")
-    ax.legend()
-    ax.set_title("B-Spline Optimization with Convex Constraints")
     plt.grid(True)
     plt.show()
 

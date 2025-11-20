@@ -29,7 +29,7 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-dependencies = ["numpy", "scipy"]
+dependencies = ["numpy", "scipy", "cvxpy", "osqp"]
 
 [project.urls]
 Homepage = "https://github.com/greinerth/pyblast"
@@ -56,7 +56,8 @@ docs = [
   "furo>=2023.08.17",
 ]
 experiments = [
-  "matplotlib"
+  "matplotlib",
+  "cvxpy[mosek]"
 ]
 
 

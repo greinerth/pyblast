@@ -48,13 +48,14 @@ def get_force(
     qdouble_prime = trajectory.dds(s)
     b = timeopt.evaluate(s)
     a = timeopt.ds(s)  # a = 0.5*b'(s) <-> b'(s) = 2.0*a(s)
-    return mass * qprime * a[:, None] + mass * qdouble_prime * b[:, None]
+    # actuation_force = mass * qprime * a[:, None]
+    return mass * (qdouble_prime * b[:, None] + qprime * a[:, None])
 
 
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 20
+    maxiter = 15
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -65,6 +66,13 @@ def main() -> None:
             [3.9, 6.5],
         ]
     )
+    mass = 5.0
+    accmax = 10.0
+    qd_u = np.ones((2,)) * 17.0
+    qdd_l = -np.ones((2,)) * accmax
+    qdd_u = np.ones((2,)) * accmax
+    tau_l = -np.ones((2,)) * mass * accmax
+    tau_u = np.ones((2,)) * mass * accmax
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
@@ -80,7 +88,7 @@ def main() -> None:
 
     cvx_sets = [hull.equations for hull in hulls]
 
-    dynamics = Particle2D(mass=5.0)
+    dynamics = Particle2D(mass=mass)
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
@@ -105,14 +113,14 @@ def main() -> None:
 
     timeopt = TimeSOCP(
         128,
-        np.ones((2,)) * 17.0,
-        -np.ones((2,)) * 10.0,
-        np.ones((2,)) * 10.0,
-        -np.ones((2,)) * 2,
-        np.ones((2,)) * 2,
+        qd_u,
+        qdd_l,
+        qdd_u,
+        tau_l,
+        tau_u,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=0,
+        gamma_1=1.0,
         gamma_2=1e-6,
         sdot_max=1.0,
         # verbose=True,
@@ -125,11 +133,23 @@ def main() -> None:
         1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
     )
 
+    gamma = 1e-4
+
+    prev_totaltime = 0.0
+    prev_time_variation = np.inf
+
     for i in range(maxiter):
         timefunc = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+        totaltime = timeopt.time
+        time_variation = abs(totaltime - prev_totaltime)
+        gamma_scale = 2.0
+        gamma = (
+            gamma * gamma_scale
+            if time_variation > prev_time_variation
+            else gamma / gamma_scale
+        )
 
-        opt.update_bfunc(timefunc.evaluate, gamma=1e-6)
-
+        opt.update_bfunc(timefunc.evaluate, gamma=gamma)
         opt.solve()
         bspline = opt.get_b_spline()
         # t1 = timeit.default_timer()
@@ -138,9 +158,11 @@ def main() -> None:
         timeopt.solve()
         dt0 = timeit.default_timer() - t0
         # timefunc = timeopt.get_b_spline()
-        totaltime = timeopt.time
+        prev_totaltime = totaltime
 
-        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
+        prev_time_variation = time_variation
+
+        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s] - gamma: {gamma:.2e}"
         logger.info(msg)
         # dt1 = timeit.default_timer() - t1
         # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
@@ -164,7 +186,13 @@ def main() -> None:
         linewidth=2.5,
         label="Optimized Trajectory",
     )
-    # Plot safe sets
+
+    # a = timeopt.a
+    tau = timeopt.taus
+
+    msk_tau = (tau >= tau_l[None]) & (tau <= tau_u[None])
+    msk_tau = np.logical_and.reduce(msk_tau, axis=0)
+    assert np.sum(msk_tau) == tau.shape[1], "Tau constraints violated!"
 
     for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
@@ -195,19 +223,13 @@ def main() -> None:
         alpha=0.7,
         s=80,
     )
-    forces = get_force(
-        BSplineTrajectory(opt.get_b_spline()),
-        TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s),
-        s_vals,
-        dynamics._mass,
-    )
 
-    normalized_forces = forces / np.maximum(
-        np.linalg.norm(forces, axis=1, keepdims=True), 1e-6
+    normalized_forces = tau / np.maximum(
+        np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
     )
-    positions = opt.get_b_spline()(s_vals)
-    normalized_forces = normalized_forces[::4]
-    positions = positions[::4]
+    positions = opt.get_b_spline()(timeopt.s[:-1])
+    # normalized_forces = normalized_forces[::4]
+    # positions = positions[::4]
 
     ax[0].quiver(
         positions[:, 0],
@@ -241,8 +263,12 @@ def main() -> None:
     ax[1].set_title("Path Velocity Profile", fontsize=16)
     ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
 
-    ax[2].plot(s_vals, forces[:, 0], label="Force in x-direction", linewidth=2)
-    ax[2].plot(s_vals, forces[:, 1], label="Force in y-direction", linewidth=2)
+    ax[2].plot(
+        timeopt.s[:-1], timeopt.taus[:, 0], label="Force in x-direction", linewidth=2
+    )
+    ax[2].plot(
+        timeopt.s[:-1], timeopt.taus[:, 1], label="Force in y-direction", linewidth=2
+    )
     ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
     ax[2].set_ylabel("Actuation Force", fontsize=12)
     ax[2].set_title("Actuation Forces", fontsize=16)

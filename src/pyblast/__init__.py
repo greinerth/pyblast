@@ -6,7 +6,7 @@ pyblast: BLAST: Biconvex Limit-Aware System Traversal
 
 from __future__ import annotations
 
-from .blast import BLAST
+from .blast import BLAST, BLASTControl
 from .bsplineopt import CtrlPointBSpline
 from .socp import TimeSOCP
 
@@ -14,6 +14,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "BLAST",
+    "BLASTControl",
     "CtrlPointBSpline",
     "TimeSOCP",
     "__version__",

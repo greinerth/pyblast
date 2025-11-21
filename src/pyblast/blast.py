@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 import numpy as np
+from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
 from .bsplineopt import BSplineTrajectory, CtrlPointBSpline
@@ -70,8 +71,10 @@ class BLAST:
         maxiter: int = 10,
         eps: float = 1e-8,
         time_threshold: float = 1e-3,
+        gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
+        gamma_0_scale: float = 2.0,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 0.25,
@@ -96,18 +99,23 @@ class BLAST:
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional
-        :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
-        :type sdot_start: float, optional
-        :param sdot_final: Final velocity of time optimal path, defaults to 0.0
-        :type sdot_final: float, optional
-        :param sdot_max: Maximum velocity of time optimal path, defaults to 0.25
-        :type sdot_max: float, optional
+        :param gamma_0: Initial tuning parameter :math:`\gamma_0`; Controls the trust in the current trajectory, defaults to 1e-6.
+        :type gamma_0: float, optional
         :param gamma_1: Tuning parameter :math:`\gamma_1`.
         Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
         :type gamma_1: float, optional
         :param gamma_2: Tuning parameter :math:`\gamma_2`.
             Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
+        :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
+            'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
+        :type gamma_0_scale: float, optional
+        :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
+        :type sdot_start: float, optional
+        :param sdot_final: Final velocity of time optimal path, defaults to 0.0
+        :type sdot_final: float, optional
+        :param sdot_max: Maximum velocity of time optimal path, defaults to 0.25
+        :type sdot_max: float, optional
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
         :return: Latest CtrlPointBSpline and TimeSOCPBSpline objects
@@ -142,21 +150,36 @@ class BLAST:
         )
         timeopt.solve(**socp_solver)
 
-        tprev = timeopt.time
+        prev_totaltime = 0.0
+        prev_time_variation = np.inf
+        gamma = abs(gamma_0)
+        gamma_scale = abs(gamma_0_scale)
+
         for self._iter in range(maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+            totaltime = timeopt.time
+
+            time_variation = abs(totaltime - prev_totaltime)
+
+            gamma = (
+                gamma * gamma_scale
+                if time_variation > prev_time_variation
+                else gamma / gamma_scale
+            )
             ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=0.0)
             ctrlpointopt.solve()
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
             timeopt.solve(**socp_solver)
-            tcurrent = timeopt.time
-            self._err = abs(tcurrent - tprev)
+
+            self._err = time_variation
             if self._verbose:
-                msg = f"Iteration {self._iter + 1} - error: {self._err:.4f}, optimal time: {timeopt.time:.4f}"
+                msg = f"Iteration {self._iter + 1} - error: {self._err:.4f}, optimal time: {totaltime:.4f}"
                 logger.info(msg)
             if self._err < time_threshold:
                 break
-            tprev = tcurrent
+            prev_time_variation = time_variation
+            prev_totaltime = totaltime
+
         self._iter += 1
 
         return ctrlpointopt, timeopt
@@ -168,3 +191,66 @@ class BLAST:
     @property
     def error(self) -> float:
         return self._err
+
+
+class BLASTControl:
+    """Perform Feed Forward control using shortet B-Spline path and timeoptimal traversal
+
+    :param timeopt: Optimal timeoptimal traversal of trajectory
+    :type timeopt: TimeSOCP
+    :param ctrlpointopt: Shortest path represented as B-Spline
+    :type ctrlpointopt: CtrlPointBSpline
+    """
+
+    def __init__(self, timeopt: TimeSOCP, ctrlpointopt: CtrlPointBSpline):
+        self._timeopt: TimeSOCP = timeopt
+        self._ctrl: BSpline = ctrlpointopt.get_b_spline()
+
+    def q(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        r"""Get position :math:`q\left(s\right)` for :math:`s \in [0, 1]`
+
+        :param s: Controlparameter which controls the traversal of the trajectory
+        :type s: float | np.ndarray[float]
+        :return: :math:`q\left(s\right)`
+        :rtype: np.ndarray[float]
+        """
+        return self._ctrl(s, nu=0, extrapolate=False)
+
+    def qd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]
+
+        :param s: Controlparameter which controls the traversal of the trajectory
+        :type s: float | np.ndarray[float]
+        :return: :math:`\dot{q}`
+        :rtype: np.ndarray[float]
+        """
+        idx = np.searchsorted(self._timeopt.s, s, side="right") - 1
+        bk = self._timeopt.b[idx]
+        return self._ctrl(s, nu=1, extrapolate=False) * np.sqrt(bk[:, None])
+
+    def qdd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        r"""Get acceleration :math:`\ddot{q} = q''\left(s\right) b\left(s\right) + q'\left(s\right) a\left(s\right)`
+        for :math:`s \in [0, 1]`
+
+        :param s: Controlparameter which controls the traversal of the trajectory
+        :type s: float | np.ndarray[float]
+        :return: :math:`\ddot{q}`
+        :rtype: np.ndarray[float]
+        """
+        idx = np.searchsorted(self._timeopt.s, s, side="right") - 1
+        bk = self._timeopt.b[idx]
+        ak = self._timeopt.a[idx]
+        qprime = self._ctrl(s, nu=1, extrapolate=False)
+        qdouble_prime = self._ctrl(s, nu=2, extrapolate=False)
+        return qdouble_prime * bk[:, None] + qprime * ak[:, None]
+
+    def tau(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        r"""Get control torque/force :math:`\tau` for :math:`s \in [0, 1]`
+
+        :param s: Controlparameter which controls the traversal of the trajectory
+        :type s: float | np.ndarray[float]
+        :return: Control torque/force :math:`\tau`
+        :rtype: np.ndarray[float]
+        """
+        idx = np.searchsorted(self._timeopt.s, s, side="right") - 1
+        return self._timeopt.taus[idx]

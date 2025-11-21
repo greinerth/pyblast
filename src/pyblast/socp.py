@@ -406,6 +406,7 @@ class TimeOptTrajectory(BaseTrajectory):
         self._a = a
         self._b = b
         self._s = s
+        # print(s.shape, b.shape, a.shape)
 
     def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get current value of the trajectory b(s)
@@ -426,6 +427,7 @@ class TimeOptTrajectory(BaseTrajectory):
         :return: b'(s)
         :rtype: np.ndarray[float]
         """
+        s = np.atleast_1d(s)
         indices = np.searchsorted(self._s, s, side="right") - 1
         msk = (indices >= 0) & (indices < self._a.shape[0])
         out = np.zeros_like(s)
@@ -441,4 +443,4 @@ class TimeOptTrajectory(BaseTrajectory):
         :return: zeros
         :rtype: np.ndarray[float]
         """
-        return np.zeros_like(s)
+        return np.zeros_like(np.atleast_1d(s))

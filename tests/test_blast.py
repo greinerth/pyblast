@@ -4,7 +4,7 @@ import numpy as np
 from scipy.spatial import ConvexHull
 from test_socp import Particle2D
 
-from pyblast.blast import BLAST
+from pyblast.blast import BLAST, BLASTControl
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeSOCP
 
@@ -111,3 +111,21 @@ def test_blast() -> None:
     assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
     assert np.sum(c >= 0) == c.shape[0], "Second Order Cone constraints violated!"
     assert np.sum(d >= 0) == d.shape[0], "Second Order Cone constraints violated!"
+
+    ctrl = BLASTControl(timeopt, bsplineopt)
+    s_query = np.linspace(0, 1, 100, endpoint=False)
+
+    qdot = ctrl.qd(s_query)
+    msk = (qdot >= -qd_u[None]) & (qdot <= qd_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == qdot.shape[1], "Velocity constraints violated!"
+
+    qdd = ctrl.qdd(s_query)
+    msk = (qdd >= qdd_l[None]) & (qdd <= qdd_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == qdd.shape[1], "Acceleration constraints violated!"
+
+    tau = ctrl.tau(s_query)
+    msk = (tau >= tau_l[None]) & (tau <= tau_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == tau.shape[1], "Tau constraints violated!"

@@ -5,6 +5,7 @@ import timeit
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 
 from pyblast.basedynamics import BaseDynamics
@@ -36,6 +37,16 @@ class Particle2D(BaseDynamics):
     def gravity(self, q) -> np.ndarray[float]:
         del q
         return np.zeros((2,))
+
+
+def get_force(
+    trajectory: BSplineTrajectory, timeopt: BSpline, s: np.ndarray[float], mass: float
+) -> np.ndarray[float, float]:
+    qprime = trajectory.ds(s)
+    qdouble_prime = trajectory.dds(s)
+    b = timeopt(s, nu=0, extrapolate=False)
+    a = 0.5 * timeopt(s, nu=1, extrapolate=False)  # a = 0.5*b'(s) <-> b'(s) = 2.0*a(s)
+    return mass * qprime * a[:, None] + mass * qdouble_prime * b[:, None]
 
 
 def main() -> None:
@@ -76,7 +87,7 @@ def main() -> None:
         waypoints,
         _bfunc,
         mproc=8,
-        integrator_thresh=1e-6,
+        eps=1e-8,
         osqp_settings={"verbose": False, "max_iter": 1000, "warm_starting": False},
     )
     dt0 = timeit.default_timer() - t0
@@ -95,18 +106,30 @@ def main() -> None:
         np.ones((2,)) * 17.0,
         -np.ones((2,)) * 10.0,
         np.ones((2,)) * 10.0,
-        -np.ones((2,)) * 5.0,
-        np.ones((2,)) * 5.0,
+        -np.ones((2,)) * 2.0,
+        np.ones((2,)) * 2.0,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=0.0,
+        gamma_1=1.0,
         gamma_2=1e-6,
         sdot_max=0.25,
         # verbose=True,
     )
-    _, ax = plt.subplots(1, 2)
+    timeopt.solve()
+    s_vals = np.linspace(0, 1, 512)
+
+    plt.style.use("seaborn-v0_8-darkgrid")
+    fig, ax = plt.subplots(
+        1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
+    )
 
     for i in range(maxiter):
+        timefunc = timeopt.get_b_spline()
+        opt.update_bfunc(timefunc, gamma=0)
+        opt.solve()
+        bspline = opt.get_b_spline()
+        # t1 = timeit.default_timer()
+        timeopt.update_trajectory(BSplineTrajectory(bspline))
         t0 = timeit.default_timer()
         timeopt.solve()
         dt0 = timeit.default_timer() - t0
@@ -115,30 +138,26 @@ def main() -> None:
 
         msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
         logger.info(msg)
-        opt.update_bfunc(timefunc, gamma=0)
-        opt.solve()
-        bspline = opt.get_b_spline()
-        # t1 = timeit.default_timer()
-        timeopt.update_trajectory(BSplineTrajectory(bspline))
         # dt1 = timeit.default_timer() - t1
         # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
         # logger.info(msg)
 
         # Plot optimized trajectory
-        s_vals = np.linspace(0, 1, 512)
         trajectory = bspline(s_vals)
-        ax[0].plot(trajectory[:, 0], trajectory[:, 1], color="red", alpha=0.125)
+        ax[0].plot(
+            trajectory[:, 0],
+            trajectory[:, 1],
+            color="lightcoral",
+            alpha=0.2,
+            linewidth=1,
+        )
 
-    timeopt.solve()
-    msg = f"iteration {maxiter} - optimal time: {timeopt.time:.4f} [s]"
-    logger.info(msg)
-    bspline = opt.get_b_spline()
-    trajectory = bspline(s_vals)
     ax[0].plot(
         trajectory[:, 0],
         trajectory[:, 1],
-        color="red",
-        linestyle="--",
+        color="crimson",
+        linestyle="-",
+        linewidth=2.5,
         label="Optimized Trajectory",
     )
     # Plot safe sets
@@ -147,11 +166,19 @@ def main() -> None:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
         vertices = rect.points[rect.vertices]
-        polygon = plt.Polygon(vertices, alpha=0.3, ec="black")
+        polygon = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
         ax[0].add_patch(polygon)
 
     # Plot waypoints
-    ax[0].plot(waypoints[:, 0], waypoints[:, 1], "o-", label="Waypoints")
+    ax[0].plot(
+        waypoints[:, 0],
+        waypoints[:, 1],
+        "o-",
+        label="Waypoints",
+        markersize=8,
+        linewidth=2,
+        color="royalblue",
+    )
 
     # Plot control points
     ctrl = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
@@ -161,17 +188,58 @@ def main() -> None:
         marker="x",
         label="Control Points",
         color="black",
-        alpha=0.5,
+        alpha=0.7,
+        s=80,
+    )
+    forces = get_force(
+        BSplineTrajectory(opt.get_b_spline()),
+        timeopt.get_b_spline(),
+        s_vals,
+        dynamics._mass,
     )
 
-    ax[0].set_aspect("equal", adjustable="box")
-    ax[0].legend()
-    ax[0].set_title("B-Spline Optimization with Convex Constraints")
-    ax[1].plot(s_vals, timeopt.get_b_spline()(s_vals))
-    ax[1].set_xlabel("s")
-    ax[1].set_ylabel("s_dot")
+    normalized_forces = forces / np.linalg.norm(forces, axis=1, keepdims=True)
+    positions = opt.get_b_spline()(s_vals)
+    normalized_forces = normalized_forces[::4]
+    positions = positions[::4]
 
-    plt.grid(True)
+    ax[0].quiver(
+        positions[:, 0],
+        positions[:, 1],
+        normalized_forces[:, 0],
+        normalized_forces[:, 1],
+        color="darkgreen",
+        width=0.004,
+        headwidth=3,
+        headlength=4,
+        label="Forces",
+    )
+    ax[0].scatter(positions[:, 0], positions[:, 1], color="darkgreen")
+    # ax[0].quiverkey(
+    #     q, X=0.3, Y=1.1, U=10, label="Quiver key, length = 10", labelpos="E"
+    # )
+
+    ax[0].set_aspect("equal", adjustable="box")
+    ax[0].legend(fontsize=12)
+    ax[0].set_title("Optimized Trajectory with Constraints", fontsize=16)
+    ax[0].set_xlabel("X position", fontsize=12)
+    ax[0].set_ylabel("Y position", fontsize=12)
+
+    ax[1].plot(s_vals, timeopt.get_b_spline()(s_vals), linewidth=2)
+    ax[1].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[1].set_ylabel("Path Velocity (s_dot)", fontsize=12)
+    ax[1].set_title("Path Velocity Profile", fontsize=16)
+    ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
+
+    ax[2].plot(s_vals, forces[:, 0], label="Force in x-direction", linewidth=2)
+    ax[2].plot(s_vals, forces[:, 1], label="Force in y-direction", linewidth=2)
+    ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[2].set_ylabel("Actuation Force", fontsize=12)
+    ax[2].set_title("Actuation Forces", fontsize=16)
+    ax[2].grid(True, which="both", linestyle="--", linewidth=0.5)
+    ax[2].legend(fontsize=12)
+
+    fig.tight_layout()
     plt.show()
 
 

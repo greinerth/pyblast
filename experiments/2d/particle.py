@@ -38,24 +38,10 @@ class Particle2D(BaseDynamics):
         return np.zeros((2,))
 
 
-def get_force(
-    trajectory: BSplineTrajectory,
-    timeopt: TimeOptTrajectory,
-    s: float,
-    mass: float,
-) -> np.ndarray[float, float]:
-    qprime = trajectory.ds(s)
-    qdouble_prime = trajectory.dds(s)
-    b = timeopt.evaluate(s)
-    a = timeopt.ds(s)  # a = 0.5*b'(s) <-> b'(s) = 2.0*a(s)
-    # actuation_force = mass * qprime * a[:, None]
-    return mass * (qdouble_prime * b[:, None] + qprime * a[:, None])
-
-
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 15
+    maxiter = 5
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -122,7 +108,7 @@ def main() -> None:
         BSplineTrajectory(bspline),
         gamma_1=1.0,
         gamma_2=1e-6,
-        sdot_max=1.0,
+        sdot_max=0.125,
         # verbose=True,
     )
     timeopt.solve()

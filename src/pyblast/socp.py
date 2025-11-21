@@ -390,19 +390,19 @@ class TimeSOCP:
 
 
 class TimeOptTrajectory(BaseTrajectory):
+    """Create time tractory from control points 'b', acceleration points 'a' and control vector 's'
+
+    :param b: 1D array of control points
+    :type b: np.ndarray[float]
+    :param a: 1D array of acceleration points
+    :type a: np.ndarray[float]
+    :param s: 1D array of control vector
+    :type s: np.ndarray[float]
+    """
+
     def __init__(
         self, b: np.ndarray[float], a: np.ndarray[float], s: np.ndarray[float]
     ) -> None:
-        """Create time tractory from control points 'b', acceleration points 'a' and control vector 's'
-
-
-        :param b: 1D array of control points
-        :type b: np.ndarray[float]
-        :param a: 1D array of acceleration points
-        :type a: np.ndarray[float]
-        :param s: 1D array of control vector
-        :type s: np.ndarray[float]
-        """
         self._a = a
         self._b = b
         self._s = s
@@ -434,4 +434,11 @@ class TimeOptTrajectory(BaseTrajectory):
         return out
 
     def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Dummy method to be compatible to base class. It will return zeros only
+
+        :param s: Current value for computing b''(s)
+        :type s: float | np.ndarray[float]
+        :return: zeros
+        :rtype: np.ndarray[float]
+        """
         return np.zeros_like(s)

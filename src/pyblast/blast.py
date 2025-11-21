@@ -18,6 +18,25 @@ def _bfunc(s: float) -> float:
 
 
 class BLAST:
+    """Perform Biconvex Limit-Aware System Traversal (BLAST)
+    :param dynamics: System dynamics
+    :type dynamics: BaseDynamics
+    :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
+    :type qd_u: np.ndarray[float]
+    :param qdd_l: Lower acceleration bound
+    :type qdd_l: np.ndarray[float]
+    :param qdd_u: Upper acceleration bound
+    :type qdd_u: np.ndarray[float]
+    :param tau_l: Lower force/torque bound
+    :type tau_l: np.ndarray[float]
+    :param tau_u: Upper force/torque bound
+    :type tau_u: np.ndarray
+    :param k: Number of collocation points for trajectory traversal (SOCP)
+    :type k: int
+    :param verbose: Get additional information during optimization, defaults to False
+    :type verbose: bool, optional
+    """
+
     def __init__(
         self,
         dynamics: BaseDynamics,
@@ -30,25 +49,6 @@ class BLAST:
         /,
         verbose: bool = False,
     ) -> None:
-        """_Perform Biconvex Limit-Aware System Traversal (BLAST)
-
-        :param dynamics: System dynamics
-        :type dynamics: BaseDynamics
-        :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
-        :type qd_u: np.ndarray[float]
-        :param qdd_l: Lower acceleration bound
-        :type qdd_l: np.ndarray[float]
-        :param qdd_u: Upper acceleration bound
-        :type qdd_u: np.ndarray[float]
-        :param tau_l: Lower force/torque bound
-        :type tau_l: np.ndarray[float]
-        :param tau_u: Upper force/torque bound
-        :type tau_u: np.ndarray
-        :param k: Number of collocation points for trajectory traversal (SOCP)
-        :type k: int
-        :param verbose: Get additional information during optimization, defaults to False
-        :type verbose: bool, optional
-        """
         self._dynamics: BaseDynamics = dynamics
         self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l

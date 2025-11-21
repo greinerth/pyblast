@@ -393,16 +393,45 @@ class TimeOptTrajectory(BaseTrajectory):
     def __init__(
         self, b: np.ndarray[float], a: np.ndarray[float], s: np.ndarray[float]
     ) -> None:
+        """Create time tractory from control points 'b', acceleration points 'a' and control vector 's'
+
+
+        :param b: 1D array of control points
+        :type b: np.ndarray[float]
+        :param a: 1D array of acceleration points
+        :type a: np.ndarray[float]
+        :param s: 1D array of control vector
+        :type s: np.ndarray[float]
+        """
         self._a = a
         self._b = b
         self._s = s
 
     def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Get current value of the trajectory b(s)
+
+
+        :param s: Current value for computing b(s)
+        :type s: float | np.ndarray[float]
+        :return: b(s)
+        :rtype: np.ndarray[float]
+        """
         return np.atleast_1d(np.interp(s, self._s, self._b))
 
     def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Get derivative b'(s)
+
+        :param s: Current value for computing b'(s)
+        :type s: float | np.ndarray[float]
+        :return: b'(s)
+        :rtype: np.ndarray[float]
+        """
         indices = np.searchsorted(self._s, s, side="right") - 1
-        return self._a[np.clip(indices, 0, self._a.shape[0] - 1)]
+        msk = (indices >= 0) & (indices < self._a.shape[0])
+        out = np.zeros_like(s)
+        out[msk] = self._a[indices[msk]]
+        # indices[~msk] = 0
+        return out
 
     def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(s)

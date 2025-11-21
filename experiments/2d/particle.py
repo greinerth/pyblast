@@ -54,7 +54,7 @@ def get_force(
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 5
+    maxiter = 20
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -112,7 +112,7 @@ def main() -> None:
         np.ones((2,)) * 2,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=1.0,
+        gamma_1=0,
         gamma_2=1e-6,
         sdot_max=1.0,
         # verbose=True,
@@ -128,7 +128,7 @@ def main() -> None:
     for i in range(maxiter):
         timefunc = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
 
-        opt.update_bfunc(timefunc.evaluate, gamma=0.0)
+        opt.update_bfunc(timefunc.evaluate, gamma=1e-6)
 
         opt.solve()
         bspline = opt.get_b_spline()
@@ -202,7 +202,9 @@ def main() -> None:
         dynamics._mass,
     )
 
-    normalized_forces = forces / np.linalg.norm(forces, axis=1, keepdims=True)
+    normalized_forces = forces / np.maximum(
+        np.linalg.norm(forces, axis=1, keepdims=True), 1e-6
+    )
     positions = opt.get_b_spline()(s_vals)
     normalized_forces = normalized_forces[::4]
     positions = positions[::4]

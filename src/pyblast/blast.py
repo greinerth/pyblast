@@ -7,7 +7,7 @@ import numpy as np
 
 from .basedynamics import BaseDynamics
 from .bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from .socp import TimeSOCPBSpline
+from .socp import TimeOptTrajectory, TimeSOCP
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class BLAST:
         sdot_max: float = 0.25,
         osqp_settings: dict[str, Any] | None = None,
         **socp_solver: Any,
-    ) -> tuple[CtrlPointBSpline, TimeSOCPBSpline]:
+    ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
 
         :param degree: Polynomial degree of B-Spline, representing the trajectory
@@ -125,7 +125,7 @@ class BLAST:
             osqp_settings=osqp_settings,
         )
         ctrlpointopt.solve()
-        timeopt = TimeSOCPBSpline(
+        timeopt = TimeSOCP(
             self._k,
             self._qd_u,
             self._qdd_l,
@@ -144,7 +144,8 @@ class BLAST:
 
         tprev = timeopt.time
         for self._iter in range(maxiter):
-            ctrlpointopt.update_bfunc(timeopt.get_b_spline(), eps=eps, gamma=0.0)
+            timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+            ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=0.0)
             ctrlpointopt.solve()
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
             timeopt.solve(**socp_solver)

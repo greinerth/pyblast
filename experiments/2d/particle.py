@@ -5,12 +5,11 @@ import timeit
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 
 from pyblast.basedynamics import BaseDynamics
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from pyblast.socp import TimeSOCPBSpline
+from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
 logging.basicConfig(level=logging.INFO)
 
@@ -40,19 +39,22 @@ class Particle2D(BaseDynamics):
 
 
 def get_force(
-    trajectory: BSplineTrajectory, timeopt: BSpline, s: np.ndarray[float], mass: float
+    trajectory: BSplineTrajectory,
+    timeopt: TimeOptTrajectory,
+    s: float,
+    mass: float,
 ) -> np.ndarray[float, float]:
     qprime = trajectory.ds(s)
     qdouble_prime = trajectory.dds(s)
-    b = timeopt(s, nu=0, extrapolate=False)
-    a = 0.5 * timeopt(s, nu=1, extrapolate=False)  # a = 0.5*b'(s) <-> b'(s) = 2.0*a(s)
+    b = timeopt.evaluate(s)
+    a = timeopt.ds(s)  # a = 0.5*b'(s) <-> b'(s) = 2.0*a(s)
     return mass * qprime * a[:, None] + mass * qdouble_prime * b[:, None]
 
 
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 20
+    maxiter = 5
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -101,18 +103,18 @@ def main() -> None:
     msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
 
-    timeopt = TimeSOCPBSpline(
+    timeopt = TimeSOCP(
         128,
         np.ones((2,)) * 17.0,
         -np.ones((2,)) * 10.0,
         np.ones((2,)) * 10.0,
-        -np.ones((2,)) * 2.0,
-        np.ones((2,)) * 2.0,
+        -np.ones((2,)) * 2,
+        np.ones((2,)) * 2,
         dynamics,
         BSplineTrajectory(bspline),
         gamma_1=1.0,
         gamma_2=1e-6,
-        sdot_max=0.25,
+        sdot_max=1.0,
         # verbose=True,
     )
     timeopt.solve()
@@ -124,8 +126,10 @@ def main() -> None:
     )
 
     for i in range(maxiter):
-        timefunc = timeopt.get_b_spline()
-        opt.update_bfunc(timefunc, gamma=0)
+        timefunc = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+
+        opt.update_bfunc(timefunc.evaluate, gamma=0.0)
+
         opt.solve()
         bspline = opt.get_b_spline()
         # t1 = timeit.default_timer()
@@ -133,7 +137,7 @@ def main() -> None:
         t0 = timeit.default_timer()
         timeopt.solve()
         dt0 = timeit.default_timer() - t0
-        timefunc = timeopt.get_b_spline()
+        # timefunc = timeopt.get_b_spline()
         totaltime = timeopt.time
 
         msg = f"iteration {i} - optimal time: {totaltime:.4f} [s]"
@@ -193,7 +197,7 @@ def main() -> None:
     )
     forces = get_force(
         BSplineTrajectory(opt.get_b_spline()),
-        timeopt.get_b_spline(),
+        TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s),
         s_vals,
         dynamics._mass,
     )
@@ -225,7 +229,11 @@ def main() -> None:
     ax[0].set_xlabel("X position", fontsize=12)
     ax[0].set_ylabel("Y position", fontsize=12)
 
-    ax[1].plot(s_vals, timeopt.get_b_spline()(s_vals), linewidth=2)
+    ax[1].plot(
+        s_vals,
+        TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals),
+        linewidth=2,
+    )
     ax[1].set_xlabel("Path Parameter (s)", fontsize=12)
     ax[1].set_ylabel("Path Velocity (s_dot)", fontsize=12)
     ax[1].set_title("Path Velocity Profile", fontsize=16)

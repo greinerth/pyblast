@@ -6,7 +6,7 @@ from test_bsplineopt import _bfunc
 
 from pyblast.basedynamics import BaseDynamics
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from pyblast.socp import TimeSOCPBSpline
+from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
 
 class Particle2D(BaseDynamics):
@@ -28,7 +28,7 @@ class Particle2D(BaseDynamics):
         return np.zeros((2,))
 
 
-def test_socpbspline() -> None:
+def test_socp() -> None:
     kcollocation = 100
     sdotmax = 0.1
     waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
@@ -51,7 +51,7 @@ def test_socpbspline() -> None:
     tau_u = np.ones((2,)) * 5.0
     tau_l = -tau_u
 
-    socp = TimeSOCPBSpline(
+    socp = TimeSOCP(
         kcollocation,
         qd_u,
         qdd_l,
@@ -112,3 +112,9 @@ def test_socpbspline() -> None:
     assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
     assert np.sum(c >= 0) == c.shape[0], "Second Order Cone constraints violated!"
     assert np.sum(d >= 0) == d.shape[0], "Second Order Cone constraints violated!"
+
+    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
+    _b = timeopt.evaluate(s)
+    _a = timeopt.ds(s[:-1])  # a = 0.5*b'(s)
+    np.testing.assert_almost_equal(_b, b)
+    np.testing.assert_almost_equal(_a, a)

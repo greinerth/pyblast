@@ -66,7 +66,6 @@ def _integrate_knot_span(
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
     row, col = np.triu_indices(n)
-    _knot_vector = knot_vector[1:-1]
 
     def integrand(s: float) -> np.ndarray[float]:
         out = np.zeros((n,))
@@ -76,7 +75,9 @@ def _integrate_knot_span(
             if denom > 0:
                 coeffs = np.zeros((n,))
                 coeffs[i] = 1.0
-                spline = BSpline.construct_fast(_knot_vector, coeffs, degree - 1, False)
+                spline = BSpline.construct_fast(
+                    knot_vector[1:-1], coeffs, degree - 1, False
+                )
                 out[i] = spline(s) / denom
         return out[row] * out[col] * bfunc(s)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from multiprocessing import Pool, cpu_count
 from typing import Any
 
 import numpy as np
@@ -52,6 +53,37 @@ def get_design_vector(
             out[i] = spline(s) / denom
 
     return out
+
+
+def _integrate_knot_span(
+    knot_vector: np.ndarray[float],
+    degree: int,
+    bfunc: Callable[[float], float],
+    k: int,
+    eps: float,
+) -> np.ndarray[float]:
+    """Integrate over a single knot span."""
+    m = knot_vector.shape[0] - 1
+    n = m - degree - 1
+    row, col = np.triu_indices(n)
+    _knot_vector = knot_vector[1:-1]
+
+    def integrand(s: float) -> np.ndarray[float]:
+        out = np.zeros((n,))
+        # only degree - 1 basis functions are active in interval
+        for i in range(k - degree, k + 1):
+            denom = knot_vector[i + degree + 1] - knot_vector[i + 1]
+            if denom > 0:
+                coeffs = np.zeros((n,))
+                coeffs[i] = 1.0
+                spline = BSpline.construct_fast(_knot_vector, coeffs, degree - 1, False)
+                out[i] = spline(s) / denom
+        return out[row] * out[col] * bfunc(s)
+
+    y_flat, err = quad_vec(
+        integrand, knot_vector[k], knot_vector[k + 1], epsabs=abs(eps)
+    )
+    return y_flat, err
 
 
 # external integrator function needed for multiprocessing (pickle issue)
@@ -113,25 +145,36 @@ def get_xi_matrix(
     :rtype: tuple[spmatrix, float]
     """
 
-    y_flat, err = quad_vec(
-        _integrate,
-        0.0,
-        1.0,
-        workers=mproc,
-        args=(knot_vector, degree, b_func),
-        epsabs=abs(eps),
-    )
-    m = knot_vector.shape[0] - 1
-    n = m - degree - 1
-    row, col = np.triu_indices(n)
+    with Pool(processes=min(mproc, cpu_count())) as pool:
+        m = knot_vector.shape[0] - 1
+        n = m - degree - 1
+        unique_knots = knot_vector[degree:-degree]
+        y_flat = np.zeros(n * (n + 1) // 2)
+        err = 0.0
+        tasks = (
+            (
+                knot_vector,
+                degree,
+                b_func,
+                np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
+                eps,
+            )
+            for i in range(unique_knots.shape[0] - 1)
+        )
 
-    _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
-    out = (
-        _out
-        + _out.T
-        - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
-    )
-    return out, err
+        for res, _err in pool.starmap(_integrate_knot_span, tasks):
+            y_flat += res
+            err = max(err, _err)
+
+        row, col = np.triu_indices(n)
+
+        _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
+        out = (
+            _out
+            + _out.T
+            - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
+        )
+        return out, err
 
 
 def get_y_matrix(

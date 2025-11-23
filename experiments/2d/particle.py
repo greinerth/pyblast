@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.INFO)
 
 def _bfunc(s: float) -> float:
     del s
-    return 0.25
+    return 10
 
 
 class Particle2D(BaseDynamics):
@@ -41,7 +41,7 @@ class Particle2D(BaseDynamics):
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 5
+    maxiter = 20
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -82,9 +82,9 @@ def main() -> None:
         cvx_sets,
         waypoints,
         _bfunc,
-        mproc=8,
+        mproc=16,
         eps=1e-8,
-        osqp_settings={"verbose": False, "max_iter": 1000, "warm_starting": False},
+        osqp_settings={"verbose": False, "polish": True},
     )
     dt0 = timeit.default_timer() - t0
     t1 = timeit.default_timer()
@@ -134,21 +134,24 @@ def main() -> None:
             if time_variation > prev_time_variation
             else gamma / gamma_scale
         )
-
+        t0 = timeit.default_timer()
         opt.update_bfunc(timefunc.evaluate, gamma=gamma)
         opt.solve()
+        dt0 = timeit.default_timer() - t0
         bspline = opt.get_b_spline()
         # t1 = timeit.default_timer()
+        t1 = timeit.default_timer()
         timeopt.update_trajectory(BSplineTrajectory(bspline))
         t0 = timeit.default_timer()
         timeopt.solve()
-        dt0 = timeit.default_timer() - t0
+        dt1 = timeit.default_timer() - t1
+
         # timefunc = timeopt.get_b_spline()
         prev_totaltime = totaltime
 
         prev_time_variation = time_variation
 
-        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s] - gamma: {gamma:.2e}"
+        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s] - gamma: {gamma:.2e} - OSQP time: {dt0:.4f} [s], SOCP time: {dt1:.4f} [s]"
         logger.info(msg)
         # dt1 = timeit.default_timer() - t1
         # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
@@ -163,6 +166,10 @@ def main() -> None:
             alpha=0.2,
             linewidth=1,
         )
+        if time_variation < 1e-4:
+            break
+
+    trajectory = bspline(s_vals)
 
     ax[0].plot(
         trajectory[:, 0],

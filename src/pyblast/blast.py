@@ -166,7 +166,7 @@ class BLAST:
                 if time_variation > prev_time_variation
                 else gamma / gamma_scale
             )
-            ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=0.0)
+            ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
             ctrlpointopt.solve()
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
             timeopt.solve(**socp_solver)

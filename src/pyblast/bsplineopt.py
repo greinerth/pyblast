@@ -376,6 +376,7 @@ class CtrlPointOpt:
         self._degree: int
         self._problem: osqp.OSQP = osqp.OSQP()
         self._x0: np.ndarray[float]
+        self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
 
         self.update_problem(
@@ -558,7 +559,7 @@ class CtrlPointOpt:
             u=self._ub,
             **osqp_settings,
         )
-        # self._problem.warm_start(x=self._x0)
+        self._problem.warm_start(x=self._x0)
         # self._problem.update
 
         return self
@@ -570,6 +571,7 @@ class CtrlPointOpt:
 
         res = self._problem.solve(raise_error=True)
         self._x0 = res.x
+        self._y0 = res.y
         return res
 
     def update_bfunc(
@@ -608,6 +610,7 @@ class CtrlPointOpt:
             u=self._ub,
             **self._osqp_settings,
         )
+        self._problem.warm_start(x=self._x0, y=self._y0)
         return self
 
 

@@ -94,8 +94,9 @@ def main() -> None:
     t2 = timeit.default_timer()
     bspline = opt.get_b_spline()
     dt2 = timeit.default_timer() - t2
-    msg = f"Problem setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
+    msg = f"OSQP setup time: {dt0:.4f} [s], OSQP Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
+    ttotal = dt1 + dt2
 
     timeopt = TimeSOCP(
         128,
@@ -145,6 +146,7 @@ def main() -> None:
         t0 = timeit.default_timer()
         timeopt.solve()
         dt1 = timeit.default_timer() - t1
+        ttotal += dt0 + dt1
 
         # timefunc = timeopt.get_b_spline()
         prev_totaltime = totaltime
@@ -168,6 +170,9 @@ def main() -> None:
         )
         if time_variation < 1e-4:
             break
+
+    msg = f"Iterations: {i}, Total optimization time: {ttotal:.4f} [s]"
+    logger.info(msg)
 
     trajectory = bspline(s_vals)
 

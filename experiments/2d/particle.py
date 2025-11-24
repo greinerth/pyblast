@@ -43,11 +43,13 @@ def main() -> None:
     logger = logging.getLogger(__name__)
 
     maxiter: int = 100  # maximum number of iterations for biconvex scheme
-    eps: float = 1e-4  # integration error threshold for OSQP
+    eps: float = 1e-8  # integration error threshold for OSQP
     # Initial proximal operator parameter, which controls how much OSQP trust current
     # timeopt estimation
-    gamma: float = 1e-4
+    gamma: float = 1e-3
     timevar: float = 1e-4
+
+    degree: int = 4
 
     # Initial waypoints
     waypoints = np.array(
@@ -94,7 +96,7 @@ def main() -> None:
 
     t0 = timeit.default_timer()
     opt = CtrlPointBSpline(
-        4,
+        degree,
         cvx_sets,
         waypoints,
         _bfunc,

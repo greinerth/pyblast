@@ -7,15 +7,28 @@ import numpy as np
 from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
+from .basetrajectory import BaseTrajectory
 from .bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from .socp import TimeOptTrajectory, TimeSOCP
 
 logger = logging.getLogger(__name__)
 
 
-def _bfunc(s: float) -> float:
-    del s
-    return 1.0
+class _DummyTrajectory(BaseTrajectory):
+    """Dummy trajectory simulating initial timeoptimal trajectory"""
+
+    def __init__(self, sdot: float) -> None:
+        self._sdot = abs(sdot)
+
+    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        s = np.atleast_1d(s)
+        return np.ones_like(s) * self._sdot
+
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.zeros_like(np.atleast_1d(s))
+
+    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.zeros_like(np.atleast_1d(s))
 
 
 class BLAST:
@@ -123,11 +136,12 @@ class BLAST:
         """
         self._iter = 0
         time_threshold = abs(time_threshold)
+        dummy = _DummyTrajectory(sdot_max)
         ctrlpointopt = CtrlPointBSpline(
             degree,
             cvx_polytopes,
             waypoints,
-            _bfunc,
+            dummy.evaluate,
             mproc=mproc,
             eps=eps,
             osqp_settings=osqp_settings,
@@ -150,16 +164,16 @@ class BLAST:
         )
         timeopt.solve(**socp_solver)
 
-        prev_totaltime = 0.0
+        prev_ttime = 0.0
         prev_time_variation = np.inf
         gamma = abs(gamma_0)
         gamma_scale = abs(gamma_0_scale)
 
         for self._iter in range(maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
-            totaltime = timeopt.time
+            ttime = timeopt.time
 
-            time_variation = abs(totaltime - prev_totaltime)
+            time_variation = abs(ttime - prev_ttime)
 
             gamma = (
                 gamma * gamma_scale
@@ -173,12 +187,12 @@ class BLAST:
 
             self._err = time_variation
             if self._verbose:
-                msg = f"Iteration {self._iter + 1} - error: {self._err:.4f}, optimal time: {totaltime:.4f}"
+                msg = f"Iteration {self._iter + 1} - error: {self._err:.4f}, optimal time: {ttime:.4f}"
                 logger.info(msg)
             if self._err < time_threshold:
                 break
             prev_time_variation = time_variation
-            prev_totaltime = totaltime
+            prev_ttime = ttime
 
         self._iter += 1
 

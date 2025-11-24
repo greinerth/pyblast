@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from multiprocessing import Pool, cpu_count
 from typing import Any
 
 import numpy as np
@@ -54,6 +55,53 @@ def get_design_vector(
     return out
 
 
+def _integrate_knot_span(
+    knot_vector: np.ndarray[float],
+    degree: int,
+    bfunc: Callable[[float], float],
+    k: int,
+    eps: float,
+) -> tuple[np.ndarray[float], float]:
+    """Integrate over single knot span
+
+    :param knot_vector: Knot vector
+    :type knot_vector: np.ndarray[float]
+    :param degree: Polynomial degree of B-Spline
+    :type degree: int
+    :param bfunc: Timeoptimal function, which controls the time traversal of the trajectory
+    :type bfunc: Callable[[float], float]
+    :param k: Knot index
+    :type k: int
+    :param eps: Integration threshold
+    :type eps: float
+    :return: Integrated (flat) design vector and approximation error
+    :rtype: tuple[np.ndarray[float], float]
+    """
+    m = knot_vector.shape[0] - 1
+    n = m - degree - 1
+    row, col = np.triu_indices(n)
+
+    def integrand(s: float) -> np.ndarray[float]:
+        out = np.zeros((n,))
+        # only degree - 1 basis functions are active in interval
+        for i in range(k - degree, k + 1):
+            denom = knot_vector[i + degree + 1] - knot_vector[i + 1]
+            if denom > 0:
+                coeffs = np.zeros((n,))
+                coeffs[i] = 1.0
+                spline = BSpline.construct_fast(
+                    knot_vector[1:-1], coeffs, degree - 1, False
+                )
+                out[i] = spline(s) / denom
+        return out[row] * out[col] * bfunc(s)
+
+    y_flat, err = quad_vec(
+        integrand, knot_vector[k], knot_vector[k + 1], epsabs=abs(eps)
+    )
+
+    return y_flat, err
+
+
 # external integrator function needed for multiprocessing (pickle issue)
 def _integrate(
     s: float,
@@ -93,6 +141,7 @@ def get_xi_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
+    eps: float = 1e-8,
 ) -> tuple[spmatrix, float]:
     r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`,
         where :math:`b\left(s\right) = \dot{s}^2`
@@ -105,25 +154,43 @@ def get_xi_matrix(
     :type b_func: Callable[[float],float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
+    :param eps: Relative integration error, defaults to 1e-8
+    :type eps: float, optional
     :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix
         and approximation error
     :rtype: tuple[spmatrix, float]
     """
 
-    y_flat, err = quad_vec(
-        _integrate, 0.0, 1.0, workers=mproc, args=(knot_vector, degree, b_func)
-    )
-    m = knot_vector.shape[0] - 1
-    n = m - degree - 1
-    row, col = np.triu_indices(n)
+    with Pool(processes=min(mproc, cpu_count())) as pool:
+        m = knot_vector.shape[0] - 1
+        n = m - degree - 1
+        # unique_knots = knot_vector[degree:-degree]
+        y_flat = np.zeros(n * (n + 1) // 2)
+        err = 0.0
+        tasks = (
+            (
+                knot_vector,
+                degree,
+                b_func,
+                i,  # np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
+                eps,
+            )
+            for i in range(degree, m - degree)
+        )
 
-    _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
-    out = (
-        _out
-        + _out.T
-        - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
-    )
-    return out, err
+        for res, _err in pool.starmap(_integrate_knot_span, tasks):
+            y_flat += res
+            err = max(err, _err)
+
+        row, col = np.triu_indices(n)
+
+        _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
+        out = (
+            _out
+            + _out.T
+            - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
+        )
+        return out, err
 
 
 def get_y_matrix(
@@ -133,6 +200,7 @@ def get_y_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
+    eps: float = 1e-8,
 ) -> tuple[spmatrix, float]:
     r"""Get PSD regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
         denotes the dimension 'ctrl_point_dim' in upper triangular format
@@ -147,11 +215,13 @@ def get_y_matrix(
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
+    :param eps: Relative integration error, defaults to 1e-8
+    :type eps: float, optional
     :return: Optimization matrix `Y` and integration error
     :rtype: spmatrix
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
-    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
+    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc, eps=eps)
     return kron(xi * degree * degree, identity, "csc"), err
 
 
@@ -293,8 +363,8 @@ class CtrlPointOpt:
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-    :type integrator_thresh: float, optional
+    :param eps: Approximation error threshold for integration, defaults to 1e-8
+    :type eps: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
@@ -309,7 +379,7 @@ class CtrlPointOpt:
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        integrator_thresh: float = 1e-8,
+        eps: float = 1e-8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ):
@@ -321,6 +391,7 @@ class CtrlPointOpt:
         self._degree: int
         self._problem: osqp.OSQP = osqp.OSQP()
         self._x0: np.ndarray[float]
+        self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
 
         self.update_problem(
@@ -329,7 +400,7 @@ class CtrlPointOpt:
             waypoints,
             b_func,
             mproc=mproc,
-            integrator_thresh=integrator_thresh,
+            eps=eps,
             x0=x0,
             osqp_settings=osqp_settings,
         )
@@ -373,13 +444,12 @@ class CtrlPointOpt:
     def update_problem(
         self,
         degree: int,
-        # nctrl: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        integrator_thresh: float = 1e-8,
+        eps: float = 1e-8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ) -> CtrlPointOpt:
@@ -387,8 +457,6 @@ class CtrlPointOpt:
 
         :param degree: Polynomial degree of B-Spline basis functions
         :type degree: int
-        :param nctrl: Total number of control points
-        :type nctrl: int
         :param cvx_polytopes: Safe convex sets
         :type cvx_polytopes: tuple[np.ndarray[float, float]]
         :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
@@ -398,8 +466,8 @@ class CtrlPointOpt:
         :type b_func: Callable[[float], float]
         :param mproc: Number of processors to use for integration and optimization, defaults to 8
         :type mproc: int, optional
-        :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-        :type integrator_thresh: float, optional
+        :param eps: Approximation error threshold for integration, defaults to 1e-8
+        :type eps: float, optional
         :param x0: Initial control points, defaults to None
         :type x0: np.ndarray[float] | None, optional
         :param osqp_settings: Additional settings for OSQP, defaults to None
@@ -419,10 +487,10 @@ class CtrlPointOpt:
         nctrl = (len(cvx_polytopes) + 1) * degree
         knot_uniform = self._setup_knotvector(degree, nctrl)
         ymat, err = get_y_matrix(
-            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc
+            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc, eps=eps
         )
 
-        if err > abs(integrator_thresh):
+        if err > abs(eps):
             msg = "Numerical approximation error too high!"
             raise ValueError(msg)
 
@@ -506,7 +574,7 @@ class CtrlPointOpt:
             u=self._ub,
             **osqp_settings,
         )
-        # self._problem.warm_start(x=self._x0)
+        self._problem.warm_start(x=self._x0)
         # self._problem.update
 
         return self
@@ -518,6 +586,7 @@ class CtrlPointOpt:
 
         res = self._problem.solve(raise_error=True)
         self._x0 = res.x
+        self._y0 = res.y
         return res
 
     def update_bfunc(
@@ -538,7 +607,7 @@ class CtrlPointOpt:
         """
         ctrldim = self._waypoints.shape[1]
         ymat, err = get_y_matrix(
-            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc
+            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc, eps=eps
         )
 
         if err > abs(eps):
@@ -556,6 +625,7 @@ class CtrlPointOpt:
             u=self._ub,
             **self._osqp_settings,
         )
+        self._problem.warm_start(x=self._x0, y=self._y0)
         return self
 
 
@@ -564,8 +634,6 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
-    :param nctrl: Total number of control points
-    :type nctrl: int
     :param cvx_polytopes: Safe convex sets
     :type cvx_polytopes: tuple[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
@@ -575,8 +643,8 @@ class CtrlPointBSpline(CtrlPointOpt):
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param integrator_thresh: Approximation error threshold for integration, defaults to 1e-8
-    :type integrator_thresh: float, optional
+    :param eps: Approximation error threshold for integration, defaults to 1e-8
+    :type eps: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :param osqp_settings: Additional settings for OSQP, defaults to None

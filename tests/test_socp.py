@@ -6,7 +6,7 @@ from test_bsplineopt import _bfunc
 
 from pyblast.basedynamics import BaseDynamics
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from pyblast.socp import TimeSOCPBSpline
+from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
 
 class Particle2D(BaseDynamics):
@@ -28,7 +28,9 @@ class Particle2D(BaseDynamics):
         return np.zeros((2,))
 
 
-def test_socpbspline() -> None:
+def test_socp() -> None:
+    kcollocation = 100
+    sdotmax = 0.1
     waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
 
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
@@ -49,8 +51,8 @@ def test_socpbspline() -> None:
     tau_u = np.ones((2,)) * 5.0
     tau_l = -tau_u
 
-    socp = TimeSOCPBSpline(
-        100,
+    socp = TimeSOCP(
+        kcollocation,
         qd_u,
         qdd_l,
         qdd_u,
@@ -59,38 +61,49 @@ def test_socpbspline() -> None:
         dynamics,
         trajectory,
         gamma_2=1e-6,
-        sdot_max=0.1,
+        sdot_max=sdotmax,
     )
     socp.solve(verbose=True)
     a = socp.a
     b = socp.b
     c = socp.c
     d = socp.d
+    s = socp.s
 
-    assert a.shape == (100,)
-    assert b.shape == (101,)
-    assert c.shape == (101,)
-    assert d.shape == (100,)
+    assert a.shape == (kcollocation,), (
+        f"Shape mismatch for parameter 'a'! Expected {kcollocation}, got {a.shape[0]}"
+    )
+    assert b.shape == (kcollocation + 1,), (
+        f"Shape mismatch for parameter 'b'! Expected {kcollocation + 1}, got {b.shape[0]}"
+    )
+    assert c.shape == (kcollocation + 1,), (
+        f"Shape mismatch for parameter 'c'! Expected {kcollocation + 1}, got {c.shape[0]}"
+    )
+    assert d.shape == (kcollocation,), (
+        f"Shape mismatch for parameter 'f'! Expected {kcollocation}, got {d.shape[0]}"
+    )
+    assert s.shape == (kcollocation + 1,), (
+        f"Shape mismatch for parameter 's'! Expected {kcollocation + 1}, got {s.shape[0]}"
+    )
 
-    assert np.isclose(b[0], 0.0)
-    assert np.isclose(b[-1], 0.0)
-    assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2
-    assert np.sum(b <= 10.0) == b.shape[0]
+    assert np.isclose(b[0], 0.0), "Initial control point should be close to zero!"
+    assert np.isclose(b[-1], 0.0), "Final control point should be close to zero!"
+    assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2, (
+        "Control points except start and end should be positive!"
+    )
+    assert np.sum(b <= sdotmax) == b.shape[0], (
+        "Control points should not exceed sdotmax!"
+    )
 
-    assert socp.time > 0.0
+    assert socp.time > 0.0, "Expected time to be greater than zero!"
 
     tau = socp.taus
     msk = np.logical_and.reduce((tau >= tau_l[None]) & (tau <= tau_u[None]), axis=0)
-    assert np.sum(msk) == tau.shape[1]
-
-    a = socp.a
-    s = socp.s
-    b = socp.b
-    c = socp.c
-    d = socp.d
+    assert np.sum(msk) == tau.shape[1], "Tau constraints violated!"
 
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
     b_k_plus_1_div_2 = b[:-1] + (b[1:] - b[:-1]) / 2.0
+
     ddq = trajectory.dds(s_k_plus_1_div_2)
     dq = trajectory.ds(s_k_plus_1_div_2)
     qdotdot = ddq * b_k_plus_1_div_2[:, None] + dq * a[:, None]
@@ -99,3 +112,9 @@ def test_socpbspline() -> None:
     assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
     assert np.sum(c >= 0) == c.shape[0], "Second Order Cone constraints violated!"
     assert np.sum(d >= 0) == d.shape[0], "Second Order Cone constraints violated!"
+
+    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
+    _b = timeopt.evaluate(s)
+    _a = timeopt.ds(s[:-1])  # a = 0.5*b'(s)
+    np.testing.assert_almost_equal(_b, b)
+    np.testing.assert_almost_equal(_a, a)

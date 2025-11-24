@@ -4,7 +4,6 @@ from typing import Any
 
 import cvxpy as cp
 import numpy as np
-from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
@@ -371,67 +370,6 @@ class TimeSOCP:
         """
         return self._gamma_2
 
-
-class TimeSOCPBSpline(TimeSOCP):
-    r"""Calculate time optimal trajectory traversal using SOCP.
-       Python implementation of original work described in
-       https://ieeexplore.ieee.org/abstract/document/5256286
-    :param k: Number of control/collocation points
-    :type k: int
-    :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
-    :type qd_u: np.ndarray
-    :param qdd_l: Lower acceleration bound
-    :type qdd_l: np.ndarray
-    :param qdd_u: Upper acceleration bound
-    :type qdd_u: np.ndarray
-    :param tau_l: Lower force/torque bound
-    :type tau_l: np.ndarray
-    :param tau_u: Upper force/torque bound
-    :type tau_u: np.ndarray
-    :param dynamics: Dynamical model of the system
-    :type dynamics: BaseDynamics
-    :param trajectory: Trajectory to be followed for a time optimal path
-    :type trajectory: BaseTrajectory
-    :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
-    :type sdot_start: float, optional
-    :param sdot_final: Final velocity of time optimal path, defaults to 0.0
-    :type sdot_final: float, optional
-    :param gamma_1: Tuning parameter :math:`\gamma_1`.
-        Used for controlling impact of thermal energy, defaults to 1.0
-    :type gamma_1: float, optional
-    :param gamma_2: Tuning parameter :math:`\gamma_2`.
-        Used for controlling smoothness of the torque, defaults to 1e-6
-    :type gamma_2: float, optional
-    :param sdot_max: Maximum velocity of time optimal path, defaults to 10.0
-    :type sdot_max: float, optional
-    :raises ValueError: If 'qd_u' is not a 1D array
-    :raises ValueError: If 'qdd_l' is not a 1D array
-    :raises ValueError: If 'qdd_u' is not a 1D array
-    :raises ValueError: If 'tau_l' is not a 1D array
-    :raises ValueError: If 'tau_u' is not a 1D array
-    :raises ValueError: If 'qdd_l' and 'qdd_u' are not the same shape
-    :raises ValueError: If 'tau_l' and 'tau_u' are not the same shape
-    :raises ValueError: If 'qd_u', 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
-    """
-
-    def get_b_spline(self) -> BSpline:
-        """The optimization result represented as Spline of degree 1,
-           mimicking linear behaviour of the time trajectory
-
-        :return: B-Spline of polynomial degree 1
-        :rtype: BSpline
-        """
-        b = self.b
-        s = self.s
-        _s = np.zeros(s.shape[0] + 2)
-        _s[1:-1] = s
-        _s[0] = s[0]
-        _s[-1] = s[-1]
-
-        b[0] = self._sdot_start_square
-        b[-1] = self._sdot_final_square
-        return BSpline(_s, b, 1, extrapolate=False)
-
     @property
     def time(self) -> float:
         """Get the total time required for traversing the original trajectory
@@ -449,3 +387,60 @@ class TimeSOCPBSpline(TimeSOCP):
         return float(
             np.sum(2.0 * delta_s / delta_b * (np.sqrt(b[1:]) - np.sqrt(b[:-1])))
         )
+
+
+class TimeOptTrajectory(BaseTrajectory):
+    """Create time tractory from control points 'b', acceleration points 'a' and control vector 's'
+
+    :param b: 1D array of control points
+    :type b: np.ndarray[float]
+    :param a: 1D array of acceleration points
+    :type a: np.ndarray[float]
+    :param s: 1D array of control vector
+    :type s: np.ndarray[float]
+    """
+
+    def __init__(
+        self, b: np.ndarray[float], a: np.ndarray[float], s: np.ndarray[float]
+    ) -> None:
+        self._a = a
+        self._b = b
+        self._s = s
+        # print(s.shape, b.shape, a.shape)
+
+    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Get current value of the trajectory b(s)
+
+
+        :param s: Current value for computing b(s)
+        :type s: float | np.ndarray[float]
+        :return: b(s)
+        :rtype: np.ndarray[float]
+        """
+        return np.atleast_1d(np.interp(s, self._s, self._b))
+
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Get derivative b'(s)
+
+        :param s: Current value for computing b'(s)
+        :type s: float | np.ndarray[float]
+        :return: b'(s)
+        :rtype: np.ndarray[float]
+        """
+        s = np.atleast_1d(s)
+        indices = np.searchsorted(self._s, s, side="right") - 1
+        msk = (indices >= 0) & (indices < self._a.shape[0])
+        out = np.zeros_like(s)
+        out[msk] = self._a[indices[msk]]
+        # indices[~msk] = 0
+        return out
+
+    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        """Dummy method to be compatible to base class. It will return zeros only
+
+        :param s: Current value for computing b''(s)
+        :type s: float | np.ndarray[float]
+        :return: zeros
+        :rtype: np.ndarray[float]
+        """
+        return np.zeros_like(np.atleast_1d(s))

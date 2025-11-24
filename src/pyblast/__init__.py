@@ -6,20 +6,16 @@ pyblast: BLAST: Biconvex Limit-Aware System Traversal
 
 from __future__ import annotations
 
-from .bsplineopt import CtrlPointBSpline, CtrlPointOpt
-from .metrics import (
-    AngularEuclideanDistance,
-    AngularNormalizedEuclideanDistance,
-    EuclideanDistance,
-)
+from .blast import BLAST, BLASTControl
+from .bsplineopt import CtrlPointBSpline
+from .socp import TimeSOCP
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "AngularEuclideanDistance",
-    "AngularNormalizedEuclideanDistance",
+    "BLAST",
+    "BLASTControl",
     "CtrlPointBSpline",
-    "CtrlPointOpt",
-    "EuclideanDistance",
+    "TimeSOCP",
     "__version__",
 ]

@@ -47,6 +47,7 @@ def main() -> None:
     # Initial proximal operator parameter, which controls how much OSQP trust current
     # timeopt estimation
     gamma: float = 1e-4
+    timevar: float = 1e-4
 
     # Initial waypoints
     waypoints = np.array(
@@ -111,8 +112,9 @@ def main() -> None:
     dt2 = timeit.default_timer() - t2
     msg = f"OSQP setup time: {dt0:.4f} [s], OSQP Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
     logger.info(msg)
-    ttotal = dt1 + dt2
+    ttotal = dt1
 
+    t1 = timeit.default_timer()
     timeopt = TimeSOCP(
         128,
         qd_u,
@@ -128,6 +130,8 @@ def main() -> None:
         # verbose=True,
     )
     timeopt.solve()
+
+    ttotal += timeit.default_timer() - t1
     s_vals = np.linspace(0, 1, 512)
 
     plt.style.use("seaborn-v0_8-darkgrid")
@@ -165,12 +169,14 @@ def main() -> None:
         prev_totaltime = totaltime
 
         prev_time_variation = time_variation
-
-        msg = f"iteration {i} - optimal time: {totaltime:.4f} [s] - gamma: {gamma:.2e} - OSQP time: {dt0:.4f} [s], SOCP time: {dt1:.4f} [s]"
-        logger.info(msg)
-        # dt1 = timeit.default_timer() - t1
-        # msg = f"SOCP setup time: {dt0:.4f} [s], Optimization time: {dt1:.4f} [s]"
-        # logger.info(msg)
+        msg = [
+            f"iteration {i}",
+            f"optimal time: {totaltime:.4f}",
+            f"gamma: {gamma:.2e}",
+            f"OSQP time: {dt0:.4f}",
+            f"SOCP time: {dt1:.4f}",
+        ]
+        logger.info(" - ".join(msg))
 
         # Plot optimized trajectory
         trajectory = bspline(s_vals)
@@ -181,7 +187,7 @@ def main() -> None:
             alpha=0.2,
             linewidth=1,
         )
-        if time_variation < 1e-4:
+        if time_variation <= timevar:
             break
 
     msg = f"Iterations: {i}, Total optimization time: {ttotal:.4f} [s]"

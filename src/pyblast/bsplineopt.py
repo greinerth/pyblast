@@ -61,8 +61,22 @@ def _integrate_knot_span(
     bfunc: Callable[[float], float],
     k: int,
     eps: float,
-) -> np.ndarray[float]:
-    """Integrate over a single knot span."""
+) -> tuple[np.ndarray[float], float]:
+    """Integrate over single knot span
+
+    :param knot_vector: Knot vector
+    :type knot_vector: np.ndarray[float]
+    :param degree: Polynomial degree of B-Spline
+    :type degree: int
+    :param bfunc: Timeoptimal function, which controls the time traversal of the trajectory
+    :type bfunc: Callable[[float], float]
+    :param k: Knot index
+    :type k: int
+    :param eps: Integration threshold
+    :type eps: float
+    :return: Integrated (flat) design vector and approximation error
+    :rtype: tuple[np.ndarray[float], float]
+    """
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
     row, col = np.triu_indices(n)
@@ -84,17 +98,7 @@ def _integrate_knot_span(
     y_flat, err = quad_vec(
         integrand, knot_vector[k], knot_vector[k + 1], epsabs=abs(eps)
     )
-    # x0 = knot_vector[k]
-    # x3 = knot_vector[k + 1]
-    # x1 = (2.0 * x0 + x3) / 3.0
-    # x2 = (x0 + 2.0 * x3) / 3.0
-    # dx = (x3 - x0) / 3.0
-    # y_flat = (
-    #     0.5 * (integrand(x0) * bfunc(x0) + integrand(x3) * bfunc(x3))
-    #     + integrand(x1) * bfunc(x1)
-    #     + integrand(x2) * bfunc(x2)
-    # )
-    # return dx * y_flat, 0.0
+
     return y_flat, err
 
 

@@ -84,6 +84,17 @@ def _integrate_knot_span(
     y_flat, err = quad_vec(
         integrand, knot_vector[k], knot_vector[k + 1], epsabs=abs(eps)
     )
+    # x0 = knot_vector[k]
+    # x3 = knot_vector[k + 1]
+    # x1 = (2.0 * x0 + x3) / 3.0
+    # x2 = (x0 + 2.0 * x3) / 3.0
+    # dx = (x3 - x0) / 3.0
+    # y_flat = (
+    #     0.5 * (integrand(x0) * bfunc(x0) + integrand(x3) * bfunc(x3))
+    #     + integrand(x1) * bfunc(x1)
+    #     + integrand(x2) * bfunc(x2)
+    # )
+    # return dx * y_flat, 0.0
     return y_flat, err
 
 
@@ -149,7 +160,7 @@ def get_xi_matrix(
     with Pool(processes=min(mproc, cpu_count())) as pool:
         m = knot_vector.shape[0] - 1
         n = m - degree - 1
-        unique_knots = knot_vector[degree:-degree]
+        # unique_knots = knot_vector[degree:-degree]
         y_flat = np.zeros(n * (n + 1) // 2)
         err = 0.0
         tasks = (
@@ -157,10 +168,10 @@ def get_xi_matrix(
                 knot_vector,
                 degree,
                 b_func,
-                np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
+                i,  # np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
                 eps,
             )
-            for i in range(unique_knots.shape[0] - 1)
+            for i in range(degree, m - degree)
         )
 
         for res, _err in pool.starmap(_integrate_knot_span, tasks):

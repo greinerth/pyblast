@@ -41,7 +41,14 @@ class Particle2D(BaseDynamics):
 def main() -> None:
     """Test simple B-Spline scenario"""
     logger = logging.getLogger(__name__)
-    maxiter = 20
+
+    maxiter: int = 100  # maximum number of iterations for biconvex scheme
+    eps: float = 1e-4  # integration error threshold for OSQP
+    # Initial proximal operator parameter, which controls how much OSQP trust current
+    # timeopt estimation
+    gamma: float = 1e-4
+
+    # Initial waypoints
     waypoints = np.array(
         [
             [0.1, 1.0],
@@ -52,14 +59,22 @@ def main() -> None:
             [3.9, 6.5],
         ]
     )
-    mass = 5.0
-    accmax = 10.0
-    qd_u = np.ones((2,)) * 17.0
-    qdd_l = -np.ones((2,)) * accmax
-    qdd_u = np.ones((2,)) * accmax
-    tau_l = -np.ones((2,)) * mass * accmax
-    tau_u = np.ones((2,)) * mass * accmax
+    # particle mass and maximum acceleration
+    mass: float = 5.0
+    accmax: float = 10.0
 
+    # upper velocity bound
+    qd_u: np.ndarray[float] = np.ones((2,)) * 17.0
+
+    # lower and upper acceleration bounds
+    qdd_l: np.ndarray[float] = -np.ones((2,)) * accmax
+    qdd_u: np.ndarray[float] = np.ones((2,)) * accmax
+
+    # lower and upper force bounds
+    tau_l: np.ndarray[float] = -np.ones((2,)) * mass * accmax
+    tau_u: np.ndarray[float] = np.ones((2,)) * mass * accmax
+
+    # safe convex sets
     rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
 
     rectangle_1 = ConvexHull(np.array([[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]]))
@@ -82,8 +97,8 @@ def main() -> None:
         cvx_sets,
         waypoints,
         _bfunc,
-        mproc=16,
-        eps=1e-8,
+        mproc=8,
+        eps=eps,
         osqp_settings={"verbose": False, "polish": True},
     )
     dt0 = timeit.default_timer() - t0
@@ -120,8 +135,6 @@ def main() -> None:
         1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
     )
 
-    gamma = 1e-4
-
     prev_totaltime = 0.0
     prev_time_variation = np.inf
 
@@ -136,7 +149,7 @@ def main() -> None:
             else gamma / gamma_scale
         )
         t0 = timeit.default_timer()
-        opt.update_bfunc(timefunc.evaluate, gamma=gamma)
+        opt.update_bfunc(timefunc.evaluate, gamma=gamma, eps=eps)
         opt.solve()
         dt0 = timeit.default_timer() - t0
         bspline = opt.get_b_spline()

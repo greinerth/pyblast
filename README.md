@@ -25,3 +25,37 @@
 [rtd-link]:                 https://pyblast.readthedocs.io/en/latest/?badge=latest
 
 <!-- prettier-ignore-end -->
+
+# BLAST: Biconvex Limit-Aware System Traversal
+
+BLAST constructs a time-optimal and safe (shortest) path using safe convex sets
+from a set of waypoints, while considering the dynamics of the system. The
+shortest path is represented by B-Splines; time optimality is achieved by
+utilizing an SOCP introduced by
+[Verscheure et al.](https://ieeexplore.ieee.org/abstract/document/5256286).
+BLAST is a biconvex optimization scheme, which optimizes the shortest path and
+the time optimality iteratively.
+
+## Installation (Preliminary)
+
+For local installation a virtual environment like
+[uv](https://docs.astral.sh/uv/) is highly recommended.
+
+### For Developers
+
+After installing uv type
+
+```
+uv pip install -e . --group dev && pre-commit install
+```
+
+This will install the developer dependencies and initialize
+[pre-commit](https://pre-commit.com/) hook. For executing unit tests you can
+rely on [nox](https://nox.thea.codes/en/stable/):
+
+```
+nox -s tests
+```
+
+Checkout the **pyproject.toml** file for further dependencies and the general
+project settings.

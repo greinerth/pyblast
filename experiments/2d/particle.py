@@ -48,7 +48,6 @@ def main() -> None:
     # timeopt estimation
     gamma: float = 1e-3
     timevar: float = 1e-4
-
     degree: int = 4
 
     # Initial waypoints

@@ -57,6 +57,9 @@ docs = [
 ]
 experiments = [
   "matplotlib",
+  "pin",
+  "example-robot-data",
+  "pyvista",
   "cvxpy[mosek]"
 ]
 

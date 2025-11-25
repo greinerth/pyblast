@@ -49,7 +49,7 @@ def main() -> None:
     gamma: float = 1e-3
     timevar: float = 1e-4
 
-    degree: int = 4
+    degree: int = 2
 
     # Initial waypoints
     waypoints = np.array(
@@ -186,7 +186,7 @@ def main() -> None:
             trajectory[:, 0],
             trajectory[:, 1],
             color="lightcoral",
-            alpha=0.2,
+            alpha=1.0,
             linewidth=1,
         )
         if time_variation <= timevar:

@@ -187,7 +187,7 @@ class BLAST:
 
             self._err = time_variation
             if self._verbose:
-                msg = f"Iteration {self._iter + 1} - error: {self._err:.4f}, optimal time: {ttime:.4f}"
+                msg = f"Iteration {self._iter} - error: {self._err:.4f}, optimal time: {ttime:.4f}"
                 logger.info(msg)
             if self._err < time_threshold:
                 break

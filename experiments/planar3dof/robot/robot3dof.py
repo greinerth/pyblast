@@ -149,6 +149,20 @@ class Planar3Dof:
             pin.ReferenceFrame.WORLD,
         )[:2, :]
 
+    def rnea(self, q: np.ndarray, qd: np.ndarray, qdd: np.ndarray) -> np.ndarray:
+        """Execute Recursive Newton-Euler Algorithm to get control torques
+
+        :param q: Joint configuration
+        :type q: np.ndarray
+        :param qd: joint velocity
+        :type qd: np.ndarray
+        :param qdd: Joint acceleration
+        :type qdd: np.ndarray
+        :return: Control torques
+        :rtype: np.ndarray
+        """
+        return pin.rnea(self._model, self._data, q, qd, qdd)
+
     def _create_link_inertia(
         self, mass: float, width: float, depth: float, length: float
     ) -> Any:

@@ -53,6 +53,13 @@ def test_planar_3dof() -> None:
     assert pos1.shape[0] == 2
     assert pos1.ndim == 1
 
+    torque_1 = robot.rnea(q_in1, qd, qa)
+    torque_2 = robot.rnea(q_in1, qd, -qa)
+
+    assert not np.allclose(torque_1, torque_2), "RNEA does not change with q!"
+    assert torque_1.shape[0] == 3
+    assert torque_1.ndim == 1
+
 
 if __name__ == "__main__":
     test_planar_3dof()

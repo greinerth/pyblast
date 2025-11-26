@@ -57,7 +57,7 @@ docs = [
 ]
 experiments = [
   "matplotlib",
-  "pinocchio",
+  "pin",
   "meshcat",
   "example-robot-data",
   "pyvista",

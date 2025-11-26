@@ -23,77 +23,93 @@ class Planar3Dof:
             pin.JointModelRZ(),  # Type
             pin.SE3.Identity(),  # Placement (Origin)
             "joint_1",
-            max_effort=1000.0,
-            max_velocity=0.5,
-            min_config=-np.pi,
-            max_config=np.pi,
+            max_effort=np.array([1000.0]),
+            max_velocity=np.array([0.5]),
+            min_config=-np.array([np.pi]),
+            max_config=np.array([np.pi]),
         )
         inertia_1 = self._create_link_inertia(M1, thick, thick, L1)
         self._model.appendBodyToJoint(joint1_id, inertia_1, pin.SE3.Identity())
         self._add_visual_box(
-            "link_1_vis", joint1_id, thick, thick, L1, [1.0, 0.2, 0.2, 1.0]
+            "link_1_vis", "joint_1", joint1_id, thick, thick, L1, [1.0, 0.2, 0.2, 1.0]
         )  # Red
 
         # JOINT 2
-        # Placed at the tip of Link 1 (z = L1)
-        placement_2 = pin.SE3(np.eye(3), np.array([0, 0, L1]))
+        # Placed at the tip of Link 1 (x = L1)
+        placement_2 = pin.SE3(np.eye(3), np.array([L1, 0, 0]))
 
         joint2_id = self._model.addJoint(
             joint1_id,  # Parent
             pin.JointModelRZ(),  # Type
             placement_2,  # Relative Placement
             "joint_2",
-            max_effort=300.0,
-            max_velocity=1.0,
-            min_config=np.deg2rad(-143.7),
-            max_config=np.deg2rad(+173.2),
+            max_effort=np.array([300.0]),
+            max_velocity=np.array([1.0]),
+            min_config=np.deg2rad(np.array([-143.7])),
+            max_config=np.deg2rad(np.array([173.2])),
         )
         inertia_2 = self._create_link_inertia(M2, thick, thick, L2)
         self._model.appendBodyToJoint(joint2_id, inertia_2, pin.SE3.Identity())
         self._add_visual_box(
-            "link_2_vis", joint2_id, thick, thick, L2, [1.0, 0.2, 0.2, 1.0]
+            "link_2_vis", "joint_2", joint2_id, thick, thick, L2, [1.0, 0.2, 0.2, 1.0]
         )  # Red
 
         # JOINT 3
-        # Placed at the tip of Link 2 (z = L2)
-        placement_3 = pin.SE3(np.eye(3), np.array([0, 0, L2]))
+        # Placed at the tip of Link 2 (x = L2)
+        placement_3 = pin.SE3(np.eye(3), np.array([L2, 0, 0]))
 
         joint3_id = self._model.addJoint(
             joint2_id,  # Parent
             pin.JointModelRZ(),  # Type
             placement_3,  # Relative Placement
             "joint_3",
-            max_effort=100.0,
-            max_velocity=2.0,
-            min_config=np.deg2rad(-109.5),
-            max_config=np.deg2rad(+138.6),
+            max_effort=np.array([100.0]),
+            max_velocity=np.array([2.0]),
+            min_config=np.deg2rad(np.array([-109.5])),
+            max_config=np.deg2rad(np.array([+138.6])),
         )
         inertia_3 = self._create_link_inertia(M3, thick, thick, L3)
         self._model.appendBodyToJoint(joint3_id, inertia_3, pin.SE3.Identity())
         self._add_visual_box(
-            "link_2_vis", joint3_id, thick, thick, L3, [1.0, 0.2, 0.2, 1.0]
+            "link_3_vis", "joint_3", joint3_id, thick, thick, L3, [1.0, 0.2, 0.2, 1.0]
         )  # Red
+
+        # set acceleration limits
+        self._qdd = np.array([0.5, 1.0, 2.0])
+
+        frame_name = "end_effector_tip"
+        placement_ee = pin.SE3(np.eye(3), np.array([L3, 0, 0]))
+
+        # Create the Frame object
+        # Arguments: Name, Parent Joint ID, Parent Frame ID (0), Placement, Type
+        frame_ee = pin.Frame(
+            frame_name,
+            joint3_id,
+            0,
+            placement_ee,
+            pin.FrameType.OP_FRAME,  # OP_FRAME = Operational Frame (Tool)
+        )
+
+        # Add it to the model
+        self._frame_id = self._model.addFrame(frame_ee)
 
         # Create data structure
         self._data = self._model.createData()
 
-        # set acceleration limits
-        self._qdd_u = np.array([0.5, 1.0, 2.0])
-
     @property
     def joint_limits_lower(self) -> np.ndarray:
         """Return the lower joint limits."""
-        return self.model.lowerPositionLimit
+        return self._model.lowerPositionLimit
 
     @property
     def joint_limits_upper(self) -> np.ndarray:
         """Return the upper joint limits."""
-        return self.model.upperPositionLimit
+        return self._model.upperPositionLimit
 
     @property
     def joint_velocity_limits(self) -> np.ndarray:
         """Return the velocity limits."""
-        return self.model.velocityLimit
+        return self._model.velocityLimit
 
     @property
     def joint_acceleration_limits(self) -> np.ndarray:
@@ -101,22 +117,37 @@ class Planar3Dof:
 
         The acceleration limits are not available in the pinocchio model by default.
         """
-        return self._qdd_u
+        return self._qdd
 
-    def compute_jacobian(self, q: np.ndarray) -> np.ndarray:
+    def fk(self, q: np.ndarray) -> np.ndarray[float]:
+        """
+        Computes the forward kinematics for a given joint configuration."""
+        self._data = self._model.createData()
+        pin.forwardKinematics(self._model, self._data, q)
+        pin.updateFramePlacements(self._model, self._data)
+        ee_pose = self._data.oMf[self._frame_id]
+        return ee_pose.translation[:2]
+
+    def get_joint_positions(self, q: np.ndarray) -> np.ndarray:
+        pin.forwardKinematics(self._model, self._data, q)
+        return self._data.q
+
+    def ee_jac(self, q: np.ndarray) -> np.ndarray:
         """
         Computes the end-effector Jacobian for a given joint configuration.
 
         :param q: The joint configuration of the robot.
         :return: The Jacobian matrix of the end-effector.
         """
+        pin.forwardKinematics(self._model, self._data, q)
+        pin.updateFramePlacements(self._model, self._data)
         return pin.computeFrameJacobian(
-            self.model,
-            self.data,
+            self._model,
+            self._data,
             q,
-            self.end_effector_frame_id,
+            self._frame_id,
             pin.ReferenceFrame.WORLD,
-        )
+        )[:2, :]
 
     def _create_link_inertia(
         self, mass: float, width: float, depth: float, length: float
@@ -126,11 +157,11 @@ class Planar3Dof:
         so the joint is at the base (z=0) rather than the center.
         """
         # 1. Create inertia centered at (0,0,0)
-        raw_inertia = pin.Inertia.FromBox(mass, width, depth, length)
+        raw_inertia = pin.Inertia.FromBox(mass, length, width, depth)
 
-        # 2. Create the transform to shift CoM to the middle of the link (z + length/2)
-        # This assumes the link grows along the positive Z axis from the joint.
-        com_offset = pin.SE3(np.eye(3), np.array([0, 0, length / 2.0]))
+        # 2. Create the transform to shift CoM to the middle of the link (x + length/2)
+        # This assumes the link grows along the positive X axis from the joint.
+        com_offset = pin.SE3(np.eye(3), np.array([length / 2.0, 0, 0]))
 
         # 3. Apply the transform to the inertia
         return raw_inertia.se3Action(com_offset)
@@ -138,28 +169,24 @@ class Planar3Dof:
     def _add_visual_box(
         self,
         name: str,
+        joint_name: str,
         joint_id: Any,
         width: float,
         depth: float,
         length: float,
         color: list[float],
     ):
-        """
-        Creates a visual box and adds it to the geometry model.
-        Crucial: We must offset the visual box by length/2 so it sits
-        on top of the joint, matching the inertia.
-        """
-        # 1. Define the Shape (Box) using HPP-FCL (Low-level geometry lib)
-        shape = pin.hppfcl.Box(width, depth, length)
+        # 1. Get the Frame ID associated with the joint
+        # When you call addJoint, Pinocchio creates a 'Joint Frame' with the same name.
+        frame_id = self._model.getFrameId(joint_name)
 
-        # 2. Define Placement (Shift visual geometry along Z axis)
-        placement = pin.SE3(np.eye(3), np.array([0, 0, length / 2.0]))
+        # 2. Define Shape and Placement
+        shape = pin.hppfcl.Box(length, width, depth)
+        placement = pin.SE3(np.eye(3), np.array([length / 2.0, 0, 0]))
 
-        # 3. Create the Geometry Object
-        geom_obj = pin.GeometryObject(name, joint_id, shape, placement)
+        # 3. Use the 5-Argument Constructor (Name, Frame ID, Joint ID, Shape, Placement)
+        # This fully defines the connectivity, satisfying the new API.
+        geom_obj = pin.GeometryObject(name, joint_id, frame_id, placement, shape)
 
-        # 4. Set Color (RGBA)
         geom_obj.meshColor = np.array(color)
-
-        # 5. Add to the Geometry Model
         self._geom_model.addGeometryObject(geom_obj)

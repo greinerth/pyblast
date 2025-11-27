@@ -378,17 +378,12 @@ class TimeSOCP:
         :rtype: float
         """
         b = self.b
-        delta_s = self._s[1:] - self._s[:-1]
-
-        # enforcing numerical stability
         b[0] = self._sdot_start_square
         b[-1] = self._sdot_final_square
-        denom = b[1:] - b[:-1]
-        nomin = 2.0 * delta_s * (np.sqrt(b[1:]) - np.sqrt(b[:-1]))
-        out = np.zeros_like(nomin)
-        idx = np.where(denom != 0.0)[0]
-        out[idx] = nomin[idx] / denom[idx]
-        return float(np.sum(out))
+        delta_s = self._s[1:] - self._s[:-1]
+        bkplus1 = b[1:]
+        bk = b[:-1]
+        return 2.0 * float(np.sum(delta_s / (np.sqrt(bk) + np.sqrt(bkplus1))))
 
 
 class TimeOptTrajectory(BaseTrajectory):

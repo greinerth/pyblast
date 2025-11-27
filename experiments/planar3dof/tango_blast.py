@@ -4,6 +4,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import matplotlib.pyplot as plt
+import networkx as nx
 import numpy as np
 import pyvista as pv
 import scipy as scp
@@ -359,8 +361,7 @@ if __name__ == "__main__":
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        128,
-        verbose=True,
+        64,
     )
 
     waypoints, idx = planner.get_trajectory()
@@ -372,7 +373,7 @@ if __name__ == "__main__":
         gamma_0=1e-4,
         gamma_1=0.0,
         gamma_2=1e-6,
-        osqp_settings={"verbose": False, "polish": True, "max_iter": 1000},
+        osqp_settings={"verbose": False, "polish": True},
         sdot_max=0.1,
         # verbose=True,
         solver="CLARABEL",
@@ -380,7 +381,7 @@ if __name__ == "__main__":
         time_threshold=1e-3,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt)
-    svals = np.linspace(0.0, 1.0, 512)
+    svals = np.linspace(0.0, 1.0, 100)
     lines = ctrl.q(svals)
 
     for i in range(lines.shape[0] - 1):
@@ -397,3 +398,61 @@ if __name__ == "__main__":
 
     plotter.show(auto_close=False)
     plotter.save_graphic("planar3dof-iris.svg")
+
+    plotter = pv.Plotter(shape=(1, 1))
+    plotter.subplot(0, 0)
+
+    draw_3dof_configs(
+        plotter,
+        lines,
+        [l1, l2, l3],
+        color=pv.Color([1.0, 0.64, 0.0, 0.5]),
+        jcolor=pv.Color([0.0, 0.0, 0.0, 0.5]),
+    )
+    coords = np.zeros((lines.shape[0], 3))
+    for i in range(coords.shape[0]):
+        coords[i, :-1] = robot_dynamics.robot.fk(lines[i])
+
+    plotter.add_lines(coords, connected=True, color="black", width=1)
+    plotter.add_points(
+        coords[None, 0], render_points_as_spheres=True, point_size=8, color="red"
+    )
+    plotter.add_points(
+        coords[None, -1], render_points_as_spheres=True, point_size=8, color="green"
+    )
+    plotter.view_xy()
+    plotter.enable_parallel_projection()
+    # plotter.add_text("Trajectory", font_size=8, position="upper_edge")
+
+    plotter.show(auto_close=False)
+    plotter.save_graphic("planar3dof-iris-trajectory.svg")
+
+    hulls = planner.hulls
+    graph = nx.from_scipy_sparse_array(planner.adjacencies.tocsc())
+    pos = nx.spring_layout(graph, seed=42)  # positions for all nodes
+    fig, ax = plt.subplots(1, 1)
+    sizes: np.array[float] = np.array(
+        [float(hull.volume) for hull in hulls], dtype=float
+    )
+    fig.suptitle("GCS Structure", fontsize=16)
+    labels, _, dens = planner.dbscan(1)
+    outliers = np.where(labels < 0)[0]
+    clique_classes = sorted(set(labels[labels >= 0].tolist()))
+    nclasses = len(set(clique_classes))
+    msg = f"Identified {nclasses} subgraphs and {outliers.shape[0]} outliers!"
+    logging.info(msg)
+    # logging.info(labels)
+    msg = f"Densities: {dens}"
+    logging.info(msg)
+    # msg = f"Covered volumes: {planner.get_clique_volumes()}"
+    # logging.info(msg)
+    # sizes = sizes / np.max(sizes) * 100
+    nx.draw(
+        graph,
+        pos,
+        ax=ax,
+        node_color=labels + (0, 1)[outliers.shape[0] > 0],
+        cmap=plt.get_cmap("jet", nclasses + (0, 1)[outliers.shape[0] > 0]),
+        node_size=sizes.tolist(),
+    )
+    plt.show()

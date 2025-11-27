@@ -62,8 +62,9 @@ experiments = [
   "meshcat",
   "example-robot-data",
   "pyvista",
-  "cvxpy[mosek]==1.7.3"
-]
+  "cvxpy[mosek]==1.7.3",
+  "networkx"
+  ]
 
 
 [tool.pytest.ini_options]

@@ -366,7 +366,7 @@ if __name__ == "__main__":
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
-        4,
+        3,
         cvxsets_in,
         waypoints,
         gamma_0=1e-4,

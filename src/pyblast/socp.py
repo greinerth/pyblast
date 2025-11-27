@@ -379,14 +379,16 @@ class TimeSOCP:
         """
         b = self.b
         delta_s = self._s[1:] - self._s[:-1]
-        delta_b = np.abs(self.b[1:]) - np.abs(self.b[:-1])
+
         # enforcing numerical stability
         b[0] = self._sdot_start_square
         b[-1] = self._sdot_final_square
-        delta_b = np.abs(b[1:]) - np.abs(b[:-1])
-        return float(
-            np.sum(2.0 * delta_s / delta_b * (np.sqrt(b[1:]) - np.sqrt(b[:-1])))
-        )
+        denom = b[1:] - b[:-1]
+        nomin = 2.0 * delta_s * (np.sqrt(b[1:]) - np.sqrt(b[:-1]))
+        out = np.zeros_like(nomin)
+        idx = np.where(denom != 0.0)[0]
+        out[idx] = nomin[idx] / denom[idx]
+        return float(np.sum(out))
 
 
 class TimeOptTrajectory(BaseTrajectory):

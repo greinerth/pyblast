@@ -33,7 +33,7 @@ def pylint(session: nox.Session) -> None:
     # This needs to be installed into the package environment, and is slower
     # than a pre-commit check
     session.install("-e.", "pylint>=3.2")
-    session.run("pylint", "pyblast", *session.posargs)
+    session.run("pylint", "src", *session.posargs)
 
 
 @nox.session(python=py_version, venv_backend="uv")

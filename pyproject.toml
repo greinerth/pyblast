@@ -29,7 +29,7 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-dependencies = ["numpy", "scipy", "cvxpy", "osqp"]
+dependencies = ["numpy", "scipy", "cvxpy==1.7.3", "osqp"]
 
 [project.urls]
 Homepage = "https://github.com/greinerth/pyblast"
@@ -57,8 +57,14 @@ docs = [
 ]
 experiments = [
   "matplotlib",
-  "cvxpy[mosek]"
-]
+  "pin",
+  "numba",
+  "meshcat",
+  "example-robot-data",
+  "pyvista",
+  "cvxpy[mosek]==1.7.3",
+  "networkx"
+  ]
 
 
 [tool.pytest.ini_options]

@@ -90,7 +90,7 @@ def main() -> None:
     dynamics = Particle2D(mass=mass)
 
     # Perform BLAST optimization
-    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, 128, verbose=True)
+    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, 128)
     splineopt, timeopt = blast.solve(
         degree,
         cvx_sets,

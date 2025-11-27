@@ -13,10 +13,10 @@ from cottgcspy import (
     SimplePlanner,
     iris_convex_sets_mp,
     prune_convex_hulls,
+    prune_hyperspheres,
     riemannian_metric,
     tt_inverse_pdf,
     tt_sample_prio,
-    prune_hyperspheres,
 )
 from numba import njit
 from robot.robot3dof import Planar3Dof

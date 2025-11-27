@@ -3,7 +3,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import cvxpy as cp
 import numpy as np
+from osqp import OSQPException
 from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
@@ -47,8 +49,6 @@ class BLAST:
     :type tau_u: np.ndarray
     :param k: Number of collocation points for trajectory traversal (SOCP)
     :type k: int
-    :param verbose: Get additional information during optimization, defaults to False
-    :type verbose: bool, optional
     """
 
     def __init__(
@@ -61,7 +61,6 @@ class BLAST:
         tau_u: np.ndarray[float],
         k: int,
         /,
-        verbose: bool = False,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
         self._qd_u: np.ndarray[float] = qd_u
@@ -72,7 +71,6 @@ class BLAST:
         self._k: int = k
         self._iter: int = 0
         self._err: float = 0.0
-        self._verbose: bool = verbose
 
     def solve(
         self,
@@ -146,7 +144,12 @@ class BLAST:
             eps=eps,
             osqp_settings=osqp_settings,
         )
-        ctrlpointopt.solve()
+        try:
+            ctrlpointopt.solve()
+        except OSQPException as e:
+            msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
+            raise OSQPException(msg) from e
+
         timeopt = TimeSOCP(
             self._k,
             self._qd_u,
@@ -162,7 +165,11 @@ class BLAST:
             gamma_2=gamma_2,
             sdot_max=sdot_max,
         )
-        timeopt.solve(**socp_solver)
+        try:
+            timeopt.solve(**socp_solver)
+        except cp.SolverError as e:
+            msg = "Initial SOCP failed! Try lower values for 's_dot_max'!"
+            raise cp.SolverError(msg) from e
 
         prev_ttime = 0.0
         prev_time_variation = np.inf
@@ -181,14 +188,23 @@ class BLAST:
                 else gamma / gamma_scale
             )
             ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
-            ctrlpointopt.solve()
+            try:
+                ctrlpointopt.solve()
+            except OSQPException as e:
+                msg = "OSQP solver failed, increase 'gamma_0' for numerical stability!"
+                raise OSQPException(msg) from e
+
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
-            timeopt.solve(**socp_solver)
+            try:
+                timeopt.solve(**socp_solver)
+            except cp.SolverError as e:
+                msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
+                raise cp.SolverError(msg) from e
 
             self._err = time_variation
-            if self._verbose:
-                msg = f"Iteration {self._iter} - error: {self._err:.4f}, optimal time: {ttime:.4f}"
-                logger.info(msg)
+
+            msg = f"Iteration {self._iter} - error: {self._err:.4f}, - gamma: {gamma:2e}, optimal time: {ttime:.4f}"
+            logger.info(msg)
             if self._err < time_threshold:
                 break
             prev_time_variation = time_variation

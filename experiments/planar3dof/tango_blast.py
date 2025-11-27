@@ -16,6 +16,7 @@ from cottgcspy import (
     riemannian_metric,
     tt_inverse_pdf,
     tt_sample_prio,
+    prune_hyperspheres,
 )
 from numba import njit
 from robot.robot3dof import Planar3Dof
@@ -208,14 +209,10 @@ if __name__ == "__main__":
 
     # robot = rtb.models.DH.Planar3()
     gamma = 0.1
-    lambda_riemann = 0.1
-    lambda_euclid = 1.0
     l1 = robot_dynamics.robot.l1
     l2 = robot_dynamics.robot.l2
     l3 = robot_dynamics.robot.l3
     k = 4.0
-    nbest = 10000
-    nsamples = 15000
 
     # rm_3dof = RiemannianDistance3DoFMin(l1, l2, l3, k)
 
@@ -231,7 +228,7 @@ if __name__ == "__main__":
         configs = teneva.ind_to_poi(index, lb, ub, ndims)
         jacs = np.zeros((configs.shape[0], 2, 3))
         for i in range(configs.shape[0]):
-            jacs[i] = robot_dynamics.robot.ee_jac(configs[i])
+            jacs[i] = robot_dynamics.robot.ee_jac(configs[i]).astype(np.float64)
             # print(jacs[i])
         return np.exp(-gamma * riemannian_metric(jacs, k))
 
@@ -243,11 +240,18 @@ if __name__ == "__main__":
         distnorm = dist / delta
         return np.sqrt(np.sum(np.square(distnorm)))
 
-    ttcores_pdf, ttcores_inv_pdf = ttrain(func, ttdim, nswp=20, log=True, etrunc=1e-10)
+    ttcores_pdf, ttcores_inv_pdf = ttrain(func, ttdim, nswp=20, log=True, etrunc=1e-15)
     idx_configs, idx_obstacles = genarate_configs_and_obstacles(
         ttcores_pdf, ttcores_inv_pdf, func, 15000, 15000, 10000, 500
     )
     coords_configs = idx2coord(idx_configs, ndims, ttdim, lb, ub)
+
+    # candidates = coords_configs[bestidx]
+    idx = prune_hyperspheres(
+        np.ones(coords_configs.shape[0]) * 0.25, coords_configs, "Prune Candidates"
+    )
+    coords_configs = coords_configs[idx]
+
     coords_obstacles = idx2coord(idx_obstacles, ndims, ttdim, lb, ub)
 
     cluster = RnnDBSCAN(metric=euclid, n_neighbors=3)
@@ -262,6 +266,10 @@ if __name__ == "__main__":
             obstacles_in.append(obstacle)
         except scp.spatial._qhull.QhullError:
             continue
+        # obstacles.append(obstacle)
+    # obstacles_in = np.array(obstacles_in, dtype=ConvexHull)
+    # idx = prune_convex_hulls(obstacles_in)
+    # obstacles_in = obstacles_in[idx]
 
     sets = np.array(
         iris_convex_sets_mp(
@@ -270,7 +278,7 @@ if __name__ == "__main__":
             ellipsoid_solver="MOSEK",
             lb=lb,
             ub=ub,
-            maxiter=2,
+            maxiter=10,
         ),
         dtype=ConvexHull,
     )
@@ -278,8 +286,8 @@ if __name__ == "__main__":
     idx = prune_convex_hulls(hulls, iou_thresh=0.9, intersection_thresh=0.1)
     hulls = hulls[idx]
 
-    source = lb + 1.0  # np.sum(amat_source * alphas_source[:, None], axis=0)
-    target = ub - 1.0  # np.sum(amat_target * alphas_target[:, None], axis=u)
+    source = lb + 0.1  # np.sum(amat_source * alphas_source[:, None], axis=0)
+    target = ub - 0.1  # np.sum(amat_target * alphas_target[:, None], axis=u)
 
     planner = SimplePlanner(hulls)
     planner.solve_spp(source, target, solver="MOSEK", rounding=False)
@@ -297,6 +305,7 @@ if __name__ == "__main__":
     logging.info(msg)
     msg = f"Densities: {dens}"
     logging.info(msg)
+
     delta = ub - lb
     center = lb + 0.5 * delta
     cube = pv.Cube(
@@ -368,7 +377,7 @@ if __name__ == "__main__":
         # verbose=True,
         solver="CLARABEL",
         maxiter=30,
-        time_threshold=1e-4,
+        time_threshold=1e-3,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt)
     svals = np.linspace(0.0, 1.0, 512)
@@ -381,7 +390,7 @@ if __name__ == "__main__":
         plotter.add_mesh(
             mesh, color="white", line_width=5, render_lines_as_tubes=True, opacity=1.0
         )
-    # plotter.add_lines(lines, color="white", width=5, render_lines_as_tubes=True, opacity=1.0)
+    plotter.add_lines(lines, color="white", width=5)
     plotter.add_mesh(cube, opacity=0.25, show_edges=True, color="gray", line_width=5)
     # plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")
     # plotter.add_text("IRIS", font_size=8, position="upper_edge")

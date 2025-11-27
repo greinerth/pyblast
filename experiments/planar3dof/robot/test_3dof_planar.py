@@ -37,6 +37,8 @@ def test_planar_3dof() -> None:
 
     q_in2 = np.array([0.0, np.pi / 2.0, 0.0])
     jac2 = robot.ee_jac(q_in2)
+    # print(jac1)
+    # print(jac2)
 
     # Check that the jacobian changes with q
     assert not np.allclose(jac1, jac2), "Jacobian does not change with q!"
@@ -46,6 +48,7 @@ def test_planar_3dof() -> None:
 
     q_in1 = np.array([0.0, 0.0, 0.0])
     q_in2 = np.array([np.pi / 2.0, 0.0, 0.0])
+
     pos1 = robot.fk(q_in1)
     pos2 = robot.fk(q_in2)
 
@@ -59,6 +62,12 @@ def test_planar_3dof() -> None:
     assert not np.allclose(torque_1, torque_2), "RNEA does not change with q!"
     assert torque_1.shape[0] == 3
     assert torque_1.ndim == 1
+
+    assert robot.l1 == 6.0, "Unexpected link length for link 1!"
+    assert robot.l2 == 3.0, "Unexpected link length for link 2!"
+    assert robot.l3 == 2.0, "Unexpected link length for link 3!"
+
+    np.testing.assert_equal(robot.torque_limits, np.array([1000.0, 300.0, 100.0]))
 
 
 if __name__ == "__main__":

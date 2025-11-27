@@ -10,9 +10,9 @@ class Planar3Dof:
     def __init__(self):
         self._model = pin.Model()
         self._geom_model = pin.GeometryModel()
-        L1, M1 = 6.0, 10.0  # Link 1: 6m, 10kg
-        L2, M2 = 3.0, 5.0  # Link 2: 3m, 5kg
-        L3, M3 = 2.0, 2.0  # Link 3: 2m, 2kg
+        self._l1, M1 = 6.0, 10.0  # Link 1: 6m, 10kg
+        self._l2, M2 = 3.0, 5.0  # Link 2: 3m, 5kg
+        self._l3, M3 = 2.0, 2.0  # Link 3: 2m, 2kg
 
         # Thickness (visual/inertial width)
         thick = 0.2
@@ -28,15 +28,21 @@ class Planar3Dof:
             min_config=-np.array([np.pi]),
             max_config=np.array([np.pi]),
         )
-        inertia_1 = self._create_link_inertia(M1, thick, thick, L1)
+        inertia_1 = self._create_link_inertia(M1, thick, thick, self._l1)
         self._model.appendBodyToJoint(joint1_id, inertia_1, pin.SE3.Identity())
         self._add_visual_box(
-            "link_1_vis", "joint_1", joint1_id, thick, thick, L1, [1.0, 0.2, 0.2, 1.0]
+            "link_1_vis",
+            "joint_1",
+            joint1_id,
+            thick,
+            thick,
+            self._l1,
+            [1.0, 0.2, 0.2, 1.0],
         )  # Red
 
         # JOINT 2
-        # Placed at the tip of Link 1 (x = L1)
-        placement_2 = pin.SE3(np.eye(3), np.array([L1, 0, 0]))
+        # Placed at the tip of Link 1 (x = self._l1)
+        placement_2 = pin.SE3(np.eye(3), np.array([self._l1, 0, 0]))
 
         joint2_id = self._model.addJoint(
             joint1_id,  # Parent
@@ -48,15 +54,21 @@ class Planar3Dof:
             min_config=np.deg2rad(np.array([-143.7])),
             max_config=np.deg2rad(np.array([173.2])),
         )
-        inertia_2 = self._create_link_inertia(M2, thick, thick, L2)
+        inertia_2 = self._create_link_inertia(M2, thick, thick, self._l2)
         self._model.appendBodyToJoint(joint2_id, inertia_2, pin.SE3.Identity())
         self._add_visual_box(
-            "link_2_vis", "joint_2", joint2_id, thick, thick, L2, [1.0, 0.2, 0.2, 1.0]
+            "link_2_vis",
+            "joint_2",
+            joint2_id,
+            thick,
+            thick,
+            self._l2,
+            [1.0, 0.2, 0.2, 1.0],
         )  # Red
 
         # JOINT 3
-        # Placed at the tip of Link 2 (x = L2)
-        placement_3 = pin.SE3(np.eye(3), np.array([L2, 0, 0]))
+        # Placed at the tip of Link 2 (x = self._l2)
+        placement_3 = pin.SE3(np.eye(3), np.array([self._l2, 0, 0]))
 
         joint3_id = self._model.addJoint(
             joint2_id,  # Parent
@@ -68,24 +80,34 @@ class Planar3Dof:
             min_config=np.deg2rad(np.array([-109.5])),
             max_config=np.deg2rad(np.array([+138.6])),
         )
-        inertia_3 = self._create_link_inertia(M3, thick, thick, L3)
+        inertia_3 = self._create_link_inertia(M3, thick, thick, self._l3)
         self._model.appendBodyToJoint(joint3_id, inertia_3, pin.SE3.Identity())
         self._add_visual_box(
-            "link_3_vis", "joint_3", joint3_id, thick, thick, L3, [1.0, 0.2, 0.2, 1.0]
+            "link_3_vis",
+            "joint_3",
+            joint3_id,
+            thick,
+            thick,
+            self._l3,
+            [1.0, 0.2, 0.2, 1.0],
         )  # Red
 
         # set acceleration limits
         self._qdd = np.array([0.5, 1.0, 2.0])
 
         frame_name = "end_effector_tip"
-        placement_ee = pin.SE3(np.eye(3), np.array([L3, 0, 0]))
+        placement_ee = pin.SE3(np.eye(3), np.array([self._l3, 0, 0]))
+
+        # The previous frame is the frame of the parent joint (joint_3)
+        # A frame is implicitly created with the same name as the joint
+        previous_frame_id = self._model.getFrameId("joint_3")
 
         # Create the Frame object
-        # Arguments: Name, Parent Joint ID, Parent Frame ID (0), Placement, Type
+        # Arguments: Name, Parent Joint ID, Parent Frame ID, Placement, Type
         frame_ee = pin.Frame(
             frame_name,
             joint3_id,
-            0,
+            previous_frame_id,
             placement_ee,
             pin.FrameType.OP_FRAME,  # OP_FRAME = Operational Frame (Tool)
         )
@@ -119,6 +141,26 @@ class Planar3Dof:
         """
         return self._qdd
 
+    @property
+    def torque_limits(self) -> np.ndarray:
+        """Return the torque limits."""
+        return self._model.effortLimit
+
+    @property
+    def l1(self) -> float:
+        """Return the length of the first link."""
+        return self._l1
+
+    @property
+    def l2(self) -> float:
+        """Return the length of the second link."""
+        return self._l2
+
+    @property
+    def l3(self) -> float:
+        """Return the length of the third link."""
+        return self._l3
+
     def fk(self, q: np.ndarray) -> np.ndarray[float]:
         """
         Computes the forward kinematics for a given joint configuration."""
@@ -128,10 +170,6 @@ class Planar3Dof:
         ee_pose = self._data.oMf[self._frame_id]
         return ee_pose.translation[:2]
 
-    def get_joint_positions(self, q: np.ndarray) -> np.ndarray:
-        pin.forwardKinematics(self._model, self._data, q)
-        return self._data.q
-
     def ee_jac(self, q: np.ndarray) -> np.ndarray:
         """
         Computes the end-effector Jacobian for a given joint configuration.
@@ -139,15 +177,34 @@ class Planar3Dof:
         :param q: The joint configuration of the robot.
         :return: The Jacobian matrix of the end-effector.
         """
-        pin.forwardKinematics(self._model, self._data, q)
-        pin.updateFramePlacements(self._model, self._data)
-        return pin.computeFrameJacobian(
-            self._model,
-            self._data,
-            q,
-            self._frame_id,
-            pin.ReferenceFrame.WORLD,
-        )[:2, :]
+        # pin.forwardKinematics(self._model, self._data, q)
+        # pin.updateFramePlacements(self._model, self._data)
+        # id = self._model.getFrameId("end_effector_tip")
+        # jac = pin.computeFrameJacobian(
+        #     self._model, self._data, q, id, pin.ReferenceFrame.WORLD
+        # )
+        # return jac[:2, :]
+        q1 = q[0]
+        q2 = q[1]
+        q3 = q[2]
+        return np.array(
+            [
+                [
+                    -self._l1 * np.sin(q1)
+                    - self._l2 * np.sin(q1 + q2)
+                    - self._l3 * np.sin(q1 + q2 + q3),
+                    -self._l2 * np.sin(q1 + q2) - self._l3 * np.sin(q1 + q2 + q3),
+                    -self._l3 * np.sin(q1 + q2 + q3),
+                ],
+                [
+                    self._l1 * np.cos(q1)
+                    + self._l2 * np.cos(q1 + q2)
+                    + self._l3 * np.cos(q1 + q2 + q3),
+                    self._l2 * np.cos(q1 + q2) + self._l3 * np.cos(q1 + q2 + q3),
+                    self._l3 * np.cos(q1 + q2 + q3),
+                ],
+            ]
+        )
 
     def rnea(self, q: np.ndarray, qd: np.ndarray, qdd: np.ndarray) -> np.ndarray:
         """Execute Recursive Newton-Euler Algorithm to get control torques
@@ -170,15 +227,13 @@ class Planar3Dof:
         Creates a box inertia and shifts the Center of Mass (CoM)
         so the joint is at the base (z=0) rather than the center.
         """
-        # 1. Create inertia centered at (0,0,0)
-        raw_inertia = pin.Inertia.FromBox(mass, length, width, depth)
+        # 1. Create inertia for a box centered at ITS OWN CoM
+        inertia = pin.Inertia.FromBox(mass, length, width, depth)
 
-        # 2. Create the transform to shift CoM to the middle of the link (x + length/2)
-        # This assumes the link grows along the positive X axis from the joint.
-        com_offset = pin.SE3(np.eye(3), np.array([length / 2.0, 0, 0]))
-
-        # 3. Apply the transform to the inertia
-        return raw_inertia.se3Action(com_offset)
+        # 2. The joint is at one end of the box, so the CoM is offset.
+        #    The 'lever' property defines the position of the CoM relative to the joint frame.
+        inertia.lever = np.array([length / 2.0, 0, 0])
+        return inertia
 
     def _add_visual_box(
         self,

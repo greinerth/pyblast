@@ -28,6 +28,7 @@ class Planar3Dof:
             min_config=-np.array([np.pi]),
             max_config=np.array([np.pi]),
         )
+        self._model.addJointFrame(joint1_id)
         inertia_1 = self._create_link_inertia(M1, thick, thick, self._l1)
         self._model.appendBodyToJoint(joint1_id, inertia_1, pin.SE3.Identity())
         self._add_visual_box(
@@ -54,6 +55,7 @@ class Planar3Dof:
             min_config=np.deg2rad(np.array([-143.7])),
             max_config=np.deg2rad(np.array([173.2])),
         )
+        self._model.addJointFrame(joint2_id)
         inertia_2 = self._create_link_inertia(M2, thick, thick, self._l2)
         self._model.appendBodyToJoint(joint2_id, inertia_2, pin.SE3.Identity())
         self._add_visual_box(
@@ -80,6 +82,7 @@ class Planar3Dof:
             min_config=np.deg2rad(np.array([-109.5])),
             max_config=np.deg2rad(np.array([+138.6])),
         )
+        self._model.addJointFrame(joint3_id)
         inertia_3 = self._create_link_inertia(M3, thick, thick, self._l3)
         self._model.appendBodyToJoint(joint3_id, inertia_3, pin.SE3.Identity())
         self._add_visual_box(
@@ -177,34 +180,36 @@ class Planar3Dof:
         :param q: The joint configuration of the robot.
         :return: The Jacobian matrix of the end-effector.
         """
-        # pin.forwardKinematics(self._model, self._data, q)
-        # pin.updateFramePlacements(self._model, self._data)
-        # id = self._model.getFrameId("end_effector_tip")
-        # jac = pin.computeFrameJacobian(
-        #     self._model, self._data, q, id, pin.ReferenceFrame.WORLD
-        # )
-        # return jac[:2, :]
-        q1 = q[0]
-        q2 = q[1]
-        q3 = q[2]
-        return np.array(
-            [
-                [
-                    -self._l1 * np.sin(q1)
-                    - self._l2 * np.sin(q1 + q2)
-                    - self._l3 * np.sin(q1 + q2 + q3),
-                    -self._l2 * np.sin(q1 + q2) - self._l3 * np.sin(q1 + q2 + q3),
-                    -self._l3 * np.sin(q1 + q2 + q3),
-                ],
-                [
-                    self._l1 * np.cos(q1)
-                    + self._l2 * np.cos(q1 + q2)
-                    + self._l3 * np.cos(q1 + q2 + q3),
-                    self._l2 * np.cos(q1 + q2) + self._l3 * np.cos(q1 + q2 + q3),
-                    self._l3 * np.cos(q1 + q2 + q3),
-                ],
-            ]
+        # print(self._frame_id)
+        pin.forwardKinematics(self._model, self._data, q)
+        pin.updateFramePlacements(self._model, self._data)
+        jac = pin.computeFrameJacobian(
+            self._model,
+            self._data,
+            q,
+            self._frame_id,
+            pin.ReferenceFrame.LOCAL_WORLD_ALIGNED,
         )
+        return jac[:2, :]
+        # q1 = q[0]
+        # q2 = q[1]
+        # q3 = q[2]
+        # return np.array([
+        #     [
+        #         -self._l1 * np.sin(q1)
+        #         - self._l2 * np.sin(q1 + q2)
+        #         - self._l3 * np.sin(q1 + q2 + q3),
+        #         -self._l2 * np.sin(q1 + q2) - self._l3 * np.sin(q1 + q2 + q3),
+        #         -self._l3 * np.sin(q1 + q2 + q3),
+        #     ],
+        #     [
+        #         self._l1 * np.cos(q1)
+        #         + self._l2 * np.cos(q1 + q2)
+        #         + self._l3 * np.cos(q1 + q2 + q3),
+        #         self._l2 * np.cos(q1 + q2) + self._l3 * np.cos(q1 + q2 + q3),
+        #         self._l3 * np.cos(q1 + q2 + q3),
+        #     ],
+        # ])
 
     def rnea(self, q: np.ndarray, qd: np.ndarray, qdd: np.ndarray) -> np.ndarray:
         """Execute Recursive Newton-Euler Algorithm to get control torques

@@ -58,6 +58,7 @@ docs = [
 experiments = [
   "matplotlib",
   "pin",
+  "numba",
   "meshcat",
   "example-robot-data",
   "pyvista",

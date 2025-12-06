@@ -44,6 +44,7 @@ def main() -> None:
 
     maxiter: int = 100  # maximum number of iterations for biconvex scheme
     eps: float = 1e-8  # integration error threshold for OSQP
+    gamma_scale: float = 2.0  # scaling factor for proximal optimization scheme
     # Initial proximal operator parameter, which controls how much OSQP trust current
     # timeopt estimation
     gamma: float = 1e-3
@@ -147,7 +148,6 @@ def main() -> None:
         timefunc = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
         totaltime = timeopt.time
         time_variation = abs(totaltime - prev_totaltime)
-        gamma_scale = 2.0
         gamma = (
             gamma * gamma_scale
             if time_variation > prev_time_variation
@@ -242,9 +242,12 @@ def main() -> None:
         s=80,
     )
 
-    normalized_forces = tau / np.maximum(
-        np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
-    )
+    max_norm = np.max(np.linalg.norm(tau, axis=1))
+    normalized_forces = tau / max_norm
+
+    # normalized_forces = tau / np.maximum(
+    #     np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
+    # )
     positions = opt.get_b_spline()(timeopt.s[:-1])
     # normalized_forces = normalized_forces[::4]
     # positions = positions[::4]

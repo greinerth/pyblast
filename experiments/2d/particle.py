@@ -5,6 +5,7 @@ import timeit
 
 import matplotlib.pyplot as plt
 import numpy as np
+import scipy as scp
 from scipy.spatial import ConvexHull
 
 from pyblast.basedynamics import BaseDynamics
@@ -16,7 +17,7 @@ logging.basicConfig(level=logging.INFO)
 
 def _bfunc(s: float) -> float:
     del s
-    return 10
+    return 0.125
 
 
 class Particle2D(BaseDynamics):
@@ -49,7 +50,7 @@ def main() -> None:
     # timeopt estimation
     gamma: float = 1e-3
     timevar: float = 1e-4
-    degree: int = 2
+    degree: int = 4
 
     # Initial waypoints
     waypoints = np.array(
@@ -141,7 +142,7 @@ def main() -> None:
     #     1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
     # )
     fig, ax = plt.subplots(
-        1, 4, gridspec_kw={"width_ratios": [2, 1, 1, 1]}, figsize=(24, 8)
+        1, 4, gridspec_kw={"width_ratios": [2, 2, 1, 1]}, figsize=(24, 8)
     )
 
     prev_totaltime = 0.0
@@ -213,6 +214,13 @@ def main() -> None:
     velocities = bspline(timeopt.s[:-1], nu=1, extrapolate=False) * np.sqrt(
         timeopt.b[:-1, None]
     )
+    s_dot = np.sqrt(timeopt.b)
+    msk_sdot = (s_dot >= 0) & (s_dot <= 0.125)
+    assert np.sum(msk_sdot) == s_dot.shape[0], "Path velocity profile violated!"
+
+    peak_idx, _ = scp.signal.find_peaks(-s_dot[:-1], prominence=0.0001)
+    msk_peaks = np.zeros_like(s_dot[:-1], dtype=bool)
+    msk_peaks[peak_idx] = True
 
     msk_tau = (tau >= tau_l[None]) & (tau <= tau_u[None])
     msk_tau = np.logical_and.reduce(msk_tau, axis=0)
@@ -270,30 +278,68 @@ def main() -> None:
     # positions = positions[::4]
 
     ax[1].quiver(
-        positions[:, 0],
-        positions[:, 1],
-        normalized_forces[:, 0],
-        normalized_forces[:, 1],
-        color="red",
+        positions[~msk_peaks, 0],
+        positions[~msk_peaks, 1],
+        normalized_forces[~msk_peaks, 0],
+        normalized_forces[~msk_peaks, 1],
+        color="crimson",
+        width=0.004,
+        headwidth=3,
+        headlength=4,
+        # label="Actuation Forces",
+        alpha=0.125,
+    )
+
+    ax[1].quiver(
+        positions[~msk_peaks, 0],
+        positions[~msk_peaks, 1],
+        normalized_velocities[~msk_peaks, 0],
+        normalized_velocities[~msk_peaks, 1],
+        color="royalblue",
+        width=0.004,
+        headwidth=3,
+        headlength=4,
+        # label="Actuation Velocities",
+        alpha=0.125,
+    )
+
+    ax[1].scatter(
+        positions[~msk_peaks, 0],
+        positions[~msk_peaks, 1],
+        color="black",
+        s=5,
+        alpha=0.125,
+    )
+
+    ax[1].quiver(
+        positions[msk_peaks, 0],
+        positions[msk_peaks, 1],
+        normalized_forces[msk_peaks, 0],
+        normalized_forces[msk_peaks, 1],
+        color="crimson",
         width=0.004,
         headwidth=3,
         headlength=4,
         label="Actuation Forces",
+        alpha=1.0,
     )
 
     ax[1].quiver(
-        positions[:, 0],
-        positions[:, 1],
-        normalized_velocities[:, 0],
-        normalized_velocities[:, 1],
+        positions[msk_peaks, 0],
+        positions[msk_peaks, 1],
+        normalized_velocities[msk_peaks, 0],
+        normalized_velocities[msk_peaks, 1],
         color="royalblue",
         width=0.004,
         headwidth=3,
         headlength=4,
         label="Actuation Velocities",
+        alpha=1.0,
     )
 
-    # ax[1].scatter(positions[:, 0], positions[:, 1], color="darkgreen")
+    ax[1].scatter(
+        positions[msk_peaks, 0], positions[msk_peaks, 1], color="black", s=5, alpha=1.0
+    )
     # ax[0].quiverkey(
     #     q, X=0.3, Y=1.1, U=10, label="Quiver key, length = 10", labelpos="E"
     # )
@@ -311,9 +357,12 @@ def main() -> None:
     ax[1].set_ylabel("Y position", fontsize=12)
 
     ax[2].plot(
-        s_vals,
-        np.sqrt(TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals)),
+        timeopt.s,
+        s_dot,
         linewidth=2,
+    )
+    ax[2].scatter(
+        timeopt.s[:-1][peak_idx], s_dot[:-1][peak_idx], marker="x", color="crimson"
     )
     ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
     ax[2].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
@@ -327,7 +376,7 @@ def main() -> None:
         timeopt.s[:-1], timeopt.taus[:, 1], label="Force in y-direction", linewidth=2
     )
     ax[3].set_xlabel("Path Parameter (s)", fontsize=12)
-    ax[3].set_ylabel("Actuation Force", fontsize=12)
+    ax[3].set_ylabel("Actuation Force [N]", fontsize=12)
     ax[3].set_title("Actuation Forces", fontsize=16)
     ax[3].grid(True, which="both", linestyle="--", linewidth=0.5)
     ax[3].legend(fontsize=12)

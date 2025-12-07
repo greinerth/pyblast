@@ -49,7 +49,7 @@ def main() -> None:
     # timeopt estimation
     gamma: float = 1e-3
     timevar: float = 1e-4
-    degree: int = 4
+    degree: int = 2
 
     # Initial waypoints
     waypoints = np.array(
@@ -137,8 +137,11 @@ def main() -> None:
     s_vals = np.linspace(0, 1, 512)
 
     plt.style.use("seaborn-v0_8-darkgrid")
+    # fig, ax = plt.subplots(
+    #     1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
+    # )
     fig, ax = plt.subplots(
-        1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
+        1, 4, gridspec_kw={"width_ratios": [2, 1, 1, 1]}, figsize=(24, 8)
     )
 
     prev_totaltime = 0.0
@@ -185,7 +188,7 @@ def main() -> None:
             trajectory[:, 0],
             trajectory[:, 1],
             color="lightcoral",
-            alpha=0.2,
+            alpha=0.5,
             linewidth=1,
         )
         if time_variation <= timevar:
@@ -200,24 +203,33 @@ def main() -> None:
         trajectory[:, 0],
         trajectory[:, 1],
         color="crimson",
-        linestyle="-",
+        linestyle="--",
         linewidth=2.5,
         label="Optimized Trajectory",
     )
 
     # a = timeopt.a
     tau = timeopt.taus
+    velocities = bspline(timeopt.s[:-1], nu=1, extrapolate=False) * np.sqrt(
+        timeopt.b[:-1, None]
+    )
 
     msk_tau = (tau >= tau_l[None]) & (tau <= tau_u[None])
     msk_tau = np.logical_and.reduce(msk_tau, axis=0)
     assert np.sum(msk_tau) == tau.shape[1], "Tau constraints violated!"
 
+    msk_vel = (velocities >= -qd_u[None]) & (velocities <= qd_u[None])
+    msk_vel = np.logical_and.reduce(msk_vel, axis=0)
+    assert np.sum(msk_vel) == velocities.shape[1], "Velocity constraints violated!"
+
     for rect in hulls:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
         vertices = rect.points[rect.vertices]
-        polygon = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
-        ax[0].add_patch(polygon)
+        polygon_1 = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
+        polygon_2 = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
+        ax[0].add_patch(polygon_1)
+        ax[1].add_patch(polygon_2)
 
     # Plot waypoints
     ax[0].plot(
@@ -248,22 +260,40 @@ def main() -> None:
     # normalized_forces = tau / np.maximum(
     #     np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
     # )
-    positions = opt.get_b_spline()(timeopt.s[:-1])
+    bspline = opt.get_b_spline()
+    positions = bspline(timeopt.s[:-1], nu=0, extrapolate=False)
+
+    max_vel = np.max(np.linalg.norm(velocities, axis=1))
+    normalized_velocities = velocities / max_vel
+
     # normalized_forces = normalized_forces[::4]
     # positions = positions[::4]
 
-    ax[0].quiver(
+    ax[1].quiver(
         positions[:, 0],
         positions[:, 1],
         normalized_forces[:, 0],
         normalized_forces[:, 1],
-        color="darkgreen",
+        color="red",
         width=0.004,
         headwidth=3,
         headlength=4,
-        label="Forces",
+        label="Actuation Forces",
     )
-    ax[0].scatter(positions[:, 0], positions[:, 1], color="darkgreen")
+
+    ax[1].quiver(
+        positions[:, 0],
+        positions[:, 1],
+        normalized_velocities[:, 0],
+        normalized_velocities[:, 1],
+        color="royalblue",
+        width=0.004,
+        headwidth=3,
+        headlength=4,
+        label="Actuation Velocities",
+    )
+
+    # ax[1].scatter(positions[:, 0], positions[:, 1], color="darkgreen")
     # ax[0].quiverkey(
     #     q, X=0.3, Y=1.1, U=10, label="Quiver key, length = 10", labelpos="E"
     # )
@@ -274,27 +304,33 @@ def main() -> None:
     ax[0].set_xlabel("X position", fontsize=12)
     ax[0].set_ylabel("Y position", fontsize=12)
 
-    ax[1].plot(
-        s_vals,
-        TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals),
-        linewidth=2,
-    )
-    ax[1].set_xlabel("Path Parameter (s)", fontsize=12)
-    ax[1].set_ylabel("Path Velocity (s_dot)", fontsize=12)
-    ax[1].set_title("Path Velocity Profile", fontsize=16)
-    ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
+    ax[1].set_aspect("equal", adjustable="box")
+    ax[1].legend(fontsize=12)
+    ax[1].set_title("Normalized Actuation Forces and Velocities", fontsize=16)
+    ax[1].set_xlabel("X position", fontsize=12)
+    ax[1].set_ylabel("Y position", fontsize=12)
 
     ax[2].plot(
-        timeopt.s[:-1], timeopt.taus[:, 0], label="Force in x-direction", linewidth=2
-    )
-    ax[2].plot(
-        timeopt.s[:-1], timeopt.taus[:, 1], label="Force in y-direction", linewidth=2
+        s_vals,
+        np.sqrt(TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals)),
+        linewidth=2,
     )
     ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
-    ax[2].set_ylabel("Actuation Force", fontsize=12)
-    ax[2].set_title("Actuation Forces", fontsize=16)
+    ax[2].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
+    ax[2].set_title("Path Velocity Profile", fontsize=16)
     ax[2].grid(True, which="both", linestyle="--", linewidth=0.5)
-    ax[2].legend(fontsize=12)
+
+    ax[3].plot(
+        timeopt.s[:-1], timeopt.taus[:, 0], label="Force in x-direction", linewidth=2
+    )
+    ax[3].plot(
+        timeopt.s[:-1], timeopt.taus[:, 1], label="Force in y-direction", linewidth=2
+    )
+    ax[3].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[3].set_ylabel("Actuation Force", fontsize=12)
+    ax[3].set_title("Actuation Forces", fontsize=16)
+    ax[3].grid(True, which="both", linestyle="--", linewidth=0.5)
+    ax[3].legend(fontsize=12)
 
     fig.tight_layout()
     plt.show()

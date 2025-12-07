@@ -106,6 +106,16 @@ def test_socp() -> None:
 
     ddq = trajectory.dds(s_k_plus_1_div_2)
     dq = trajectory.ds(s_k_plus_1_div_2)
+    qdot = (
+        dq
+        * np.sqrt(TimeOptTrajectory(socp.b, socp.a, socp.s).evaluate(s_k_plus_1_div_2))[
+            :, None
+        ]
+    )
+    msk = (qdot >= -qd_u[None]) & (qdot <= qd_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == qdot.shape[1], "Velocity constraints violated!"
+
     qdotdot = ddq * b_k_plus_1_div_2[:, None] + dq * a[:, None]
     msk = (qdotdot >= qdd_l[None]) & (qdotdot <= qdd_u[None])
     msk = np.logical_and.reduce(msk, axis=0)

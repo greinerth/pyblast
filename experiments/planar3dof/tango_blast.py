@@ -361,7 +361,7 @@ if __name__ == "__main__":
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        64,
+        256,
     )
 
     waypoints, idx = planner.get_trajectory()
@@ -374,7 +374,7 @@ if __name__ == "__main__":
         gamma_1=0.0,
         gamma_2=1e-6,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.1,
+        sdot_max=0.08,
         # verbose=True,
         solver="CLARABEL",
         maxiter=30,
@@ -455,4 +455,32 @@ if __name__ == "__main__":
         cmap=plt.get_cmap("jet", nclasses + (0, 1)[outliers.shape[0] > 0]),
         node_size=sizes.tolist(),
     )
+    plt.show()
+
+    plt.style.use("seaborn-v0_8-darkgrid")
+    idx = np.searchsorted(timeopt.s, svals, "right") - 1
+    bvals = timeopt.b[idx]
+    bvals[np.isclose(bvals, 0)] = 0
+    s_dot = np.sqrt(bvals)
+
+    fig, ax = plt.subplots(1, 2)
+    ax[0].plot(
+        svals,
+        s_dot,
+        linewidth=2,
+    )
+    ax[0].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[0].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
+    ax[0].set_title("Path Velocity Profile", fontsize=16)
+    ax[0].grid(True, which="both", linestyle="--", linewidth=0.5)
+
+    taus = ctrl.tau(svals)
+    ax[1].plot(svals, taus[:, 0], linewidth=2, label=r"Actuation Torque - $q_1$")
+    ax[1].plot(svals, taus[:, 1], linewidth=2, label=r"Actuation Torque - $q_2$")
+    ax[1].plot(svals, taus[:, 2], linewidth=2, label=r"Actuation Torque - $q_3$")
+    ax[1].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[1].set_ylabel("Actuation Torque (Nm)", fontsize=12)
+    ax[1].set_title("Actuation Torque Profile", fontsize=16)
+    ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
+    ax[1].legend()
     plt.show()

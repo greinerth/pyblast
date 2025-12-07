@@ -256,6 +256,7 @@ class BLASTControl:
         """
         idx = np.searchsorted(self._timeopt.s, s, side="right") - 1
         bk = self._timeopt.b[idx]
+        bk[np.isclose(bk, 0)] = 0
         return self._ctrl(s, nu=1, extrapolate=False) * np.sqrt(bk[:, None])
 
     def qdd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
@@ -282,5 +283,8 @@ class BLASTControl:
         :return: Control torque/force :math:`\tau`
         :rtype: np.ndarray[float]
         """
-        idx = np.searchsorted(self._timeopt.s, s, side="right") - 1
-        return self._timeopt.taus[idx]
+        taus = self._timeopt.taus
+        idx = np.clip(
+            np.searchsorted(self._timeopt.s, s, side="right") - 1, 0, taus.shape[0] - 1
+        )
+        return taus[idx]

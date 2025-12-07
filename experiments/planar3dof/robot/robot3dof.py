@@ -23,7 +23,7 @@ class Planar3Dof:
             pin.JointModelRZ(),  # Type
             pin.SE3.Identity(),  # Placement (Origin)
             "joint_1",
-            max_effort=np.array([1000.0]),
+            max_effort=np.array([100.0]),
             max_velocity=np.array([0.5]),
             min_config=-np.array([np.pi]),
             max_config=np.array([np.pi]),
@@ -50,7 +50,7 @@ class Planar3Dof:
             pin.JointModelRZ(),  # Type
             placement_2,  # Relative Placement
             "joint_2",
-            max_effort=np.array([300.0]),
+            max_effort=np.array([30.0]),
             max_velocity=np.array([1.0]),
             min_config=np.deg2rad(np.array([-143.7])),
             max_config=np.deg2rad(np.array([173.2])),
@@ -77,7 +77,7 @@ class Planar3Dof:
             pin.JointModelRZ(),  # Type
             placement_3,  # Relative Placement
             "joint_3",
-            max_effort=np.array([100.0]),
+            max_effort=np.array([10.0]),
             max_velocity=np.array([2.0]),
             min_config=np.deg2rad(np.array([-109.5])),
             max_config=np.deg2rad(np.array([+138.6])),

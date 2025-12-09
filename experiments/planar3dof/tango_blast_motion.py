@@ -165,28 +165,9 @@ if __name__ == "__main__":
     viz.setBackgroundColor("white")
     viz.displayCollisions(True)
 
-    qd = np.zeros(robot_dynamics.robot.joint_velocity_limits.shape[0])
-    q = ctrl.q(0.0)[0]
-
-    target = np.array([0.0, 0.0, 0.0])
-    up = np.array([0.0, 1.0, 0.0])
-
-    target = np.array([0.0, 0.0, 0.0])
     position = np.array([0.0, 0.0, 20.0])
-    up = np.array([0.0, 1.0, 0.0])
-
-    z_axis = position - target
-    z_axis = z_axis / np.linalg.norm(z_axis)
-
-    x_axis = np.cross(up, z_axis)
-    x_axis = x_axis / np.linalg.norm(x_axis)
-
-    y_axis = np.cross(z_axis, x_axis)
 
     cam_matrix = np.eye(4)
-    cam_matrix[:3, 0] = x_axis
-    cam_matrix[:3, 1] = y_axis
-    cam_matrix[:3, 2] = z_axis
     cam_matrix[:3, 3] = position
     viz.viewer["/Cameras/default"].set_transform(cam_matrix)
     viz.viewer["/Grid"].set_property("visible", False)

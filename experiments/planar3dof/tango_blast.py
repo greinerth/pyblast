@@ -383,10 +383,10 @@ if __name__ == "__main__":
         gamma_1=0.0,
         gamma_2=1e-6,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.08,
+        sdot_max=0.05,
         # verbose=True,
         solver="CLARABEL",
-        maxiter=30,
+        maxiter=100,
         time_threshold=1e-3,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt, robot_dynamics)

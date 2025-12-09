@@ -249,7 +249,7 @@ class BLASTControl:
         :return: :math:`q\left(s\right)`
         :rtype: np.ndarray[float]
         """
-        return self._ctrl(s, nu=0, extrapolate=False)
+        return self._ctrl(np.atleast_1d(s), nu=0, extrapolate=False)
 
     def qd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]

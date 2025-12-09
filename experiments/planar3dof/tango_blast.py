@@ -204,13 +204,13 @@ class Planar3DofDynamics(BaseDynamics):
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
 
-    def tau(
-        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
-    ) -> np.ndarray[float]:
-        torques = np.zeros_like(q)
-        for j in range(torques.shape[0]):
-            torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
-        return torques
+    # def tau(
+    #     self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    # ) -> np.ndarray[float]:
+    #     torques = np.zeros_like(q)
+    #     for j in range(torques.shape[0]):
+    #         torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
+    #     return torques
 
 
 if __name__ == "__main__":
@@ -389,7 +389,7 @@ if __name__ == "__main__":
         maxiter=100,
         time_threshold=1e-3,
     )
-    ctrl = BLASTControl(timeopt, ctrlpointopt, robot_dynamics)
+    ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     svals = np.linspace(0.0, 1.0, 256)
     lines = ctrl.q(svals)
 
@@ -483,13 +483,13 @@ if __name__ == "__main__":
 
     taus = ctrl.tau(svals)
 
-    # msk_tau = np.logical_and.reduce(
-    #     (taus >= -robot_dynamics.robot.torque_limits[None])
-    #     & (taus <= robot_dynamics.robot.torque_limits[None]),
-    #     axis=0,
-    # )
+    msk_tau = np.logical_and.reduce(
+        (taus >= -robot_dynamics.robot.torque_limits[None])
+        & (taus <= robot_dynamics.robot.torque_limits[None]),
+        axis=0,
+    )
 
-    # assert np.sum(msk_tau) == taus.shape[1], "Tau constraints violated!"
+    assert np.sum(msk_tau) == taus.shape[1], "Tau constraints violated!"
 
     ax[1].plot(svals, taus[:, 0], linewidth=2, label=r"Actuation Torque - $q_1$")
     ax[1].plot(svals, taus[:, 1], linewidth=2, label=r"Actuation Torque - $q_2$")

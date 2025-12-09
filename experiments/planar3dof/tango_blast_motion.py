@@ -154,7 +154,7 @@ if __name__ == "__main__":
 
     dt = 1e-3
     ttotal = timeopt.time
-    ctrl = BLASTControl(timeopt, ctrlpointopt, robot_dynamics)
+    ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     model = robot_dynamics.robot.model
     geom_model = robot_dynamics.robot.geom_model
     data = robot_dynamics.robot.data
@@ -192,9 +192,10 @@ if __name__ == "__main__":
     viz.viewer["/Grid"].set_property("visible", False)
 
     nsteps = int(ttotal / dt)
-    q = ctrl.q(0.0)[0]
-    qd = ctrl.qd(0.0)[0]
+    # q = ctrl.q(0.0)[0]
+    # qd = ctrl.qd(0.0)[0]
 
     for s in np.linspace(0.0, 1.0, nsteps):
         viz.display(ctrl.q(s)[0])
+        # q = pin.integrate(robot_dynamics.robot.model, q, ctrl.qd(s)[0] * dt)
         time.sleep(dt)

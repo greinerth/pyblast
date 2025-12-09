@@ -26,6 +26,7 @@ from scipy.spatial import ConvexHull
 
 from pyblast import BLAST, BLASTControl
 from pyblast.basedynamics import BaseDynamics
+from pyblast.socp import TimeOptTrajectory
 
 
 def ttrain(
@@ -203,6 +204,14 @@ class Planar3DofDynamics(BaseDynamics):
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
 
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        torques = np.zeros_like(q)
+        for j in range(torques.shape[0]):
+            torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
+        return torques
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
@@ -361,7 +370,7 @@ if __name__ == "__main__":
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        64,
+        256,
     )
 
     waypoints, idx = planner.get_trajectory()
@@ -374,14 +383,14 @@ if __name__ == "__main__":
         gamma_1=0.0,
         gamma_2=1e-6,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.1,
+        sdot_max=0.08,
         # verbose=True,
         solver="CLARABEL",
         maxiter=30,
         time_threshold=1e-3,
     )
-    ctrl = BLASTControl(timeopt, ctrlpointopt)
-    svals = np.linspace(0.0, 1.0, 100)
+    ctrl = BLASTControl(timeopt, ctrlpointopt, robot_dynamics)
+    svals = np.linspace(0.0, 1.0, 256)
     lines = ctrl.q(svals)
 
     for i in range(lines.shape[0] - 1):
@@ -455,4 +464,39 @@ if __name__ == "__main__":
         cmap=plt.get_cmap("jet", nclasses + (0, 1)[outliers.shape[0] > 0]),
         node_size=sizes.tolist(),
     )
+    plt.show()
+
+    plt.style.use("seaborn-v0_8-darkgrid")
+
+    s_dot = np.sqrt(TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(svals))
+
+    fig, ax = plt.subplots(1, 2)
+    ax[0].plot(
+        svals,
+        s_dot,
+        linewidth=2,
+    )
+    ax[0].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[0].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
+    ax[0].set_title("Path Velocity Profile", fontsize=16)
+    ax[0].grid(True, which="both", linestyle="--", linewidth=0.5)
+
+    taus = ctrl.tau(svals)
+
+    # msk_tau = np.logical_and.reduce(
+    #     (taus >= -robot_dynamics.robot.torque_limits[None])
+    #     & (taus <= robot_dynamics.robot.torque_limits[None]),
+    #     axis=0,
+    # )
+
+    # assert np.sum(msk_tau) == taus.shape[1], "Tau constraints violated!"
+
+    ax[1].plot(svals, taus[:, 0], linewidth=2, label=r"Actuation Torque - $q_1$")
+    ax[1].plot(svals, taus[:, 1], linewidth=2, label=r"Actuation Torque - $q_2$")
+    ax[1].plot(svals, taus[:, 2], linewidth=2, label=r"Actuation Torque - $q_3$")
+    ax[1].set_xlabel("Path Parameter (s)", fontsize=12)
+    ax[1].set_ylabel("Actuation Torque (Nm)", fontsize=12)
+    ax[1].set_title("Actuation Torque Profile", fontsize=16)
+    ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
+    ax[1].legend()
     plt.show()

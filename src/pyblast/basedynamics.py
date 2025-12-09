@@ -53,3 +53,22 @@ class BaseDynamics(ABC):
         del q
         msg = "Method 'gravity' not implemented!"
         raise NotImplementedError(msg)
+
+    @abstractmethod
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        r"""Get the torque/force given :math:`q \in \mathbb{R}^n`, :math:`\dot{q} \in \mathbb{R}^n` and :math:`\ddot{q} \in \mathbb{R}^n`
+        :math:`\tau\left(q,\dot{q},\ddot{q}\right) \in \mathbb{R}^n`
+        :param q: State of the system :math:`q \in \mathbb{R}^n`
+        :type q: np.ndarray[float]
+        :param dq: Velocity of the system :math:`\dot{q} \in \mathbb{R}^n`
+        :type dq: np.ndarray[float]
+        :param ddq: Acceleration of the system :math:`\ddot{q} \in \mathbb{R}^n`
+        :type ddq: np.ndarray[float]
+        :return: Torque/force :math:`\tau\left(q,\dot{q},\ddot{q}\right) \in \mathbb{R}^n`
+        :rtype: np.ndarray[float]
+        """
+        msg = "Method 'tau' not implemented!"
+        del q, dq, ddq
+        raise NotImplementedError(msg)

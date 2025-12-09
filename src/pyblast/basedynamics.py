@@ -8,9 +8,6 @@ import numpy as np
 class BaseDynamics(ABC):
     """BaseDynamics class"""
 
-    def __init__(self) -> None:
-        super().__init__()
-
     @abstractmethod
     def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
         r"""Get the inertia tensor given :math:`q \in \mathbb{R}^n`

@@ -9,6 +9,7 @@ import scipy as scp
 from scipy.spatial import ConvexHull
 
 from pyblast.basedynamics import BaseDynamics
+from pyblast.blast import BLASTControl
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
@@ -37,6 +38,11 @@ class Particle2D(BaseDynamics):
     def gravity(self, q) -> np.ndarray[float]:
         del q
         return np.zeros((2,))
+
+    def tau(self, q, dq, ddq) -> np.ndarray[float]:
+        del q
+        del dq
+        return self._mass * ddq
 
 
 def main() -> None:
@@ -208,18 +214,31 @@ def main() -> None:
         linewidth=2.5,
         label="Optimized Trajectory",
     )
+    blastctrl = BLASTControl(timeopt, opt, dynamics)
 
     # a = timeopt.a
-    tau = timeopt.taus
-    velocities = bspline(timeopt.s[:-1], nu=1, extrapolate=False) * np.sqrt(
-        timeopt.b[:-1, None]
+    tau = blastctrl.tau(s_vals)
+
+    # velocities = bspline(timeopt.s[:-1], nu=1, extrapolate=False) * np.sqrt(
+    #     timeopt.b[:-1, None]
+    # )
+    velocities = blastctrl.qd(s_vals)
+
+    # s_dot = np.sqrt(timeopt.b)
+    s_socp = timeopt.s
+    # # b_socp = timeopt.b
+    idx = np.clip(
+        np.searchsorted(s_socp, s_vals, side="right") - 1, 0, s_socp.shape[0] - 2
     )
-    s_dot = np.sqrt(timeopt.b)
+
+    b = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals)
+    s_dot = np.sqrt(b)
+
     msk_sdot = (s_dot >= 0) & (s_dot <= 0.125)
     assert np.sum(msk_sdot) == s_dot.shape[0], "Path velocity profile violated!"
 
-    peak_idx, _ = scp.signal.find_peaks(-s_dot[:-1], prominence=0.0001)
-    msk_peaks = np.zeros_like(s_dot[:-1], dtype=bool)
+    peak_idx, _ = scp.signal.find_peaks(-s_dot, prominence=0.0001)
+    msk_peaks = np.zeros_like(s_dot, dtype=bool)
     msk_peaks[peak_idx] = True
 
     msk_tau = (tau >= tau_l[None]) & (tau <= tau_u[None])
@@ -269,7 +288,7 @@ def main() -> None:
     #     np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
     # )
     bspline = opt.get_b_spline()
-    positions = bspline(timeopt.s[:-1], nu=0, extrapolate=False)
+    positions = bspline(s_vals, nu=0, extrapolate=False)
 
     max_vel = np.max(np.linalg.norm(velocities, axis=1))
     normalized_velocities = velocities / max_vel
@@ -357,24 +376,18 @@ def main() -> None:
     ax[1].set_ylabel("Y position", fontsize=12)
 
     ax[2].plot(
-        timeopt.s,
+        s_vals,
         s_dot,
         linewidth=2,
     )
-    ax[2].scatter(
-        timeopt.s[:-1][peak_idx], s_dot[:-1][peak_idx], marker="x", color="crimson"
-    )
+    ax[2].scatter(s_vals[peak_idx], s_dot[peak_idx], marker="x", color="crimson")
     ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
     ax[2].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
     ax[2].set_title("Path Velocity Profile", fontsize=16)
     ax[2].grid(True, which="both", linestyle="--", linewidth=0.5)
 
-    ax[3].plot(
-        timeopt.s[:-1], timeopt.taus[:, 0], label="Force in x-direction", linewidth=2
-    )
-    ax[3].plot(
-        timeopt.s[:-1], timeopt.taus[:, 1], label="Force in y-direction", linewidth=2
-    )
+    ax[3].plot(s_socp[idx], tau[:, 0], label="Force in x-direction", linewidth=2)
+    ax[3].plot(s_socp[idx], tau[:, 1], label="Force in y-direction", linewidth=2)
     ax[3].set_xlabel("Path Parameter (s)", fontsize=12)
     ax[3].set_ylabel("Actuation Force [N]", fontsize=12)
     ax[3].set_title("Actuation Forces", fontsize=16)

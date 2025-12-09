@@ -4,32 +4,13 @@ import logging
 
 import matplotlib.pyplot as plt
 import numpy as np
+from particle import Particle2D
 from scipy.spatial import ConvexHull
 
 from pyblast import BLAST, BLASTControl
-from pyblast.basedynamics import BaseDynamics
 from pyblast.socp import TimeOptTrajectory
 
 logging.basicConfig(level=logging.INFO)
-
-
-class Particle2D(BaseDynamics):
-    def __init__(self, mass: float = 1.0) -> None:
-        super().__init__()
-        self._mass = mass
-
-    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
-        del q
-        return np.eye(2) * self._mass
-
-    def coriolis(self, q, dq) -> np.ndarray[float]:
-        del q
-        del dq
-        return np.zeros((2,))
-
-    def gravity(self, q) -> np.ndarray[float]:
-        del q
-        return np.zeros((2,))
 
 
 def main() -> None:
@@ -104,7 +85,7 @@ def main() -> None:
     )
 
     # Generate control signals
-    ctrl = BLASTControl(timeopt, splineopt)
+    ctrl = BLASTControl(timeopt, splineopt, dynamics)
 
     plt.style.use("seaborn-v0_8-darkgrid")
     fig, ax = plt.subplots(
@@ -123,7 +104,7 @@ def main() -> None:
     )
 
     # Assert the torque/forces remain within the specified constraints
-    tau = timeopt.taus
+    tau = ctrl.tau(svals)
 
     msk_tau = (tau >= tau_l[None]) & (tau <= tau_u[None])
     msk_tau = np.logical_and.reduce(msk_tau, axis=0)
@@ -151,7 +132,7 @@ def main() -> None:
     normalized_forces = tau / np.maximum(
         np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
     )
-    positions = ctrl.q(timeopt.s[:-1])
+    positions = ctrl.q(svals)
 
     ax[0].quiver(
         positions[:, 0],

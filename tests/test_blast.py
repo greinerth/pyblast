@@ -112,7 +112,8 @@ def test_blast() -> None:
     assert np.sum(c >= 0) == c.shape[0], "Second Order Cone constraints violated!"
     assert np.sum(d >= 0) == d.shape[0], "Second Order Cone constraints violated!"
 
-    ctrl = BLASTControl(timeopt, bsplineopt)
+    ctrl = BLASTControl(timeopt, bsplineopt, dynamics)
+
     s_query = np.linspace(0, 1, 100, endpoint=False)
 
     qdot = ctrl.qd(s_query)

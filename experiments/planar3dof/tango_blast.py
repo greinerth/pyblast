@@ -26,6 +26,7 @@ from scipy.spatial import ConvexHull
 
 from pyblast import BLAST, BLASTControl
 from pyblast.basedynamics import BaseDynamics
+from pyblast.socp import TimeOptTrajectory
 
 
 def ttrain(
@@ -202,6 +203,14 @@ class Planar3DofDynamics(BaseDynamics):
 
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
+
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        torques = np.zeros_like(q)
+        for j in range(torques.shape[0]):
+            torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
+        return torques
 
 
 if __name__ == "__main__":
@@ -380,8 +389,8 @@ if __name__ == "__main__":
         maxiter=30,
         time_threshold=1e-3,
     )
-    ctrl = BLASTControl(timeopt, ctrlpointopt)
-    svals = np.linspace(0.0, 1.0, 100)
+    ctrl = BLASTControl(timeopt, ctrlpointopt, robot_dynamics)
+    svals = np.linspace(0.0, 1.0, 256)
     lines = ctrl.q(svals)
 
     for i in range(lines.shape[0] - 1):
@@ -458,10 +467,8 @@ if __name__ == "__main__":
     plt.show()
 
     plt.style.use("seaborn-v0_8-darkgrid")
-    idx = np.searchsorted(timeopt.s, svals, "right") - 1
-    bvals = timeopt.b[idx]
-    bvals[np.isclose(bvals, 0)] = 0
-    s_dot = np.sqrt(bvals)
+
+    s_dot = np.sqrt(TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(svals))
 
     fig, ax = plt.subplots(1, 2)
     ax[0].plot(
@@ -475,6 +482,15 @@ if __name__ == "__main__":
     ax[0].grid(True, which="both", linestyle="--", linewidth=0.5)
 
     taus = ctrl.tau(svals)
+
+    # msk_tau = np.logical_and.reduce(
+    #     (taus >= -robot_dynamics.robot.torque_limits[None])
+    #     & (taus <= robot_dynamics.robot.torque_limits[None]),
+    #     axis=0,
+    # )
+
+    # assert np.sum(msk_tau) == taus.shape[1], "Tau constraints violated!"
+
     ax[1].plot(svals, taus[:, 0], linewidth=2, label=r"Actuation Torque - $q_1$")
     ax[1].plot(svals, taus[:, 1], linewidth=2, label=r"Actuation Torque - $q_2$")
     ax[1].plot(svals, taus[:, 2], linewidth=2, label=r"Actuation Torque - $q_3$")

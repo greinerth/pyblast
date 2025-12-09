@@ -414,7 +414,9 @@ class TimeOptTrajectory(BaseTrajectory):
         :return: b(s)
         :rtype: np.ndarray[float]
         """
-        return np.atleast_1d(np.interp(s, self._s, self._b))
+        b = self._b
+        b[np.isclose(b, 0)] = 0
+        return np.atleast_1d(np.interp(s, self._s, b))
 
     def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Get derivative b'(s)
@@ -428,7 +430,7 @@ class TimeOptTrajectory(BaseTrajectory):
         indices = np.searchsorted(self._s, s, side="right") - 1
         msk = (indices >= 0) & (indices < self._a.shape[0])
         out = np.zeros_like(s)
-        out[msk] = self._a[indices[msk]]
+        out[msk] = 2.0 * self._a[indices[msk]]
         # indices[~msk] = 0
         return out
 

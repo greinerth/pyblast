@@ -27,6 +27,10 @@ class Particle2D(BaseDynamics):
         del q
         return np.zeros((2,))
 
+    def tau(self, q, dq, ddq) -> np.ndarray[float]:
+        del q, dq
+        return self._mass * ddq
+
 
 def test_socp() -> None:
     kcollocation = 100
@@ -125,6 +129,6 @@ def test_socp() -> None:
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
     _b = timeopt.evaluate(s)
-    _a = timeopt.ds(s[:-1])  # a = 0.5*b'(s)
+    _a = 0.5 * timeopt.ds(s[:-1])  # a = 0.5*b'(s)
     np.testing.assert_almost_equal(_b, b)
     np.testing.assert_almost_equal(_a, a)

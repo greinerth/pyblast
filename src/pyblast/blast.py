@@ -230,16 +230,16 @@ class BLASTControl:
     :type timeopt: TimeSOCP
     :param ctrlpointopt: Shortest path represented as B-Spline
     :type ctrlpointopt: CtrlPointBSpline
-    ::param dynamics: System dynamics
-    :type dynamics: BaseDynamics
     """
 
     def __init__(
-        self, timeopt: TimeSOCP, ctrlpointopt: CtrlPointBSpline, dynamics: BaseDynamics
+        self,
+        timeopt: TimeSOCP,
+        ctrlpointopt: CtrlPointBSpline,  # , dynamics: BaseDynamics
     ):
         self._timeopt: TimeSOCP = timeopt
         self._ctrl: BSpline = ctrlpointopt.get_b_spline()
-        self._dynamics: BaseDynamics = dynamics
+        # self._dynamics: BaseDynamics = dynamics
 
     def q(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         r"""Get position :math:`q\left(s\right)` for :math:`s \in [0, 1]`
@@ -249,7 +249,7 @@ class BLASTControl:
         :return: :math:`q\left(s\right)`
         :rtype: np.ndarray[float]
         """
-        return self._ctrl(s, nu=0, extrapolate=False)
+        return self._ctrl(np.atleast_1d(s), nu=0, extrapolate=False)
 
     def qd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]
@@ -304,22 +304,23 @@ class BLASTControl:
         """
         s = np.atleast_1d(s)
         s_socp = self._timeopt.s
-        b_socp = self._timeopt.b
-        a_socp = self._timeopt.a
+        taus_socp = self._timeopt.taus
+        # b_socp = self._timeopt.b
+        # a_socp = self._timeopt.a
         idx = np.clip(
-            np.searchsorted(self._timeopt.s, s, side="right") - 1,
+            np.searchsorted(s_socp, s, side="right") - 1,
             0,
-            s_socp.shape[0] - 2,
+            taus_socp.shape[0] - 1,
         )
 
-        bkplus1div2 = 0.5 * (b_socp[idx] + b_socp[idx + 1])
-        skplus1div2 = 0.5 * (s_socp[idx] + s_socp[idx + 1])
-        ak = a_socp[idx]
+        # bkplus1div2 = 0.5 * (b_socp[idx] + b_socp[idx + 1])
+        # skplus1div2 = 0.5 * (s_socp[idx] + s_socp[idx + 1])
+        # ak = a_socp[idx]
 
-        qprime = self._ctrl(skplus1div2, nu=1, extrapolate=False)
-        qdoubleprime = self._ctrl(skplus1div2, nu=2, extrapolate=False)
-        q = self._ctrl(skplus1div2, nu=0, extrapolate=False)
-        dq = qprime * np.sqrt(bkplus1div2)[:, None]
-        ddq = qdoubleprime * bkplus1div2[:, None] + qprime * ak[:, None]
+        # qprime = self._ctrl(skplus1div2, nu=1, extrapolate=False)
+        # qdoubleprime = self._ctrl(skplus1div2, nu=2, extrapolate=False)
+        # q = self._ctrl(skplus1div2, nu=0, extrapolate=False)
+        # dq = qprime * np.sqrt(bkplus1div2)[:, None]
+        # ddq = qdoubleprime * bkplus1div2[:, None] + qprime * ak[:, None]
 
-        return self._dynamics.tau(q, dq, ddq)
+        return taus_socp[idx]

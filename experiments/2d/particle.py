@@ -39,10 +39,10 @@ class Particle2D(BaseDynamics):
         del q
         return np.zeros((2,))
 
-    def tau(self, q, dq, ddq) -> np.ndarray[float]:
-        del q
-        del dq
-        return self._mass * ddq
+    # def tau(self, q, dq, ddq) -> np.ndarray[float]:
+    #     del q
+    #     del dq
+    #     return self._mass * ddq
 
 
 def main() -> None:
@@ -214,7 +214,7 @@ def main() -> None:
         linewidth=2.5,
         label="Optimized Trajectory",
     )
-    blastctrl = BLASTControl(timeopt, opt, dynamics)
+    blastctrl = BLASTControl(timeopt, opt)  # , dynamics)
 
     # a = timeopt.a
     tau = blastctrl.tau(s_vals)

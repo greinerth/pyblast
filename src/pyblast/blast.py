@@ -230,6 +230,8 @@ class BLASTControl:
     :type timeopt: TimeSOCP
     :param ctrlpointopt: Shortest path represented as B-Spline
     :type ctrlpointopt: CtrlPointBSpline
+    ::param dynamics: System dynamics
+    :type dynamics: BaseDynamics
     """
 
     def __init__(

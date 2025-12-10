@@ -85,7 +85,7 @@ def main() -> None:
     )
 
     # Generate control signals
-    ctrl = BLASTControl(timeopt, splineopt, dynamics)
+    ctrl = BLASTControl(timeopt, splineopt)  # , dynamics)
 
     plt.style.use("seaborn-v0_8-darkgrid")
     fig, ax = plt.subplots(

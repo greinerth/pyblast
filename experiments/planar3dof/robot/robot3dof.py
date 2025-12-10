@@ -225,6 +225,21 @@ class Planar3Dof:
         """
         return pin.rnea(self._model, self._data, q, qd, qdd)
 
+    @property
+    def model(self) -> pin.Model:
+        """Return the robot model."""
+        return self._model
+
+    @property
+    def geom_model(self) -> pin.GeometryModel:
+        """Return the robot geometry model."""
+        return self._geom_model
+
+    @property
+    def data(self) -> pin.Data:
+        """Return the robot data."""
+        return self._data
+
     def _create_link_inertia(
         self, mass: float, width: float, depth: float, length: float
     ) -> Any:

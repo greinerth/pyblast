@@ -4,6 +4,7 @@ import logging
 import time
 
 import numpy as np
+import pinocchio as pin
 import scipy as scp
 import teneva
 from cottgcspy import (
@@ -25,6 +26,66 @@ from tango_blast import (
 )
 
 from pyblast import BLAST, BLASTControl
+
+
+def integrate_rk4(
+    model: pin.Model,
+    data: pin.Data,
+    q: np.ndarray[float],
+    v: np.ndarray[float],
+    tau: np.ndarray[float],
+    dt: float,
+) -> np.ndarray[float]:
+    """
+    Runge-Kutta 4 integration for Pinocchio.
+    :param model: Pinocchio model
+    :param data: Pinocchio data
+    :param q: Current joint configuration
+    ::param v: Current joint velocity
+    :param tau: Current joint torques
+    :param dt: Time step
+    :return: Next joint configuration and velocity
+    """
+
+    # Helper to get acceleration at a specific state
+    def get_acc(q_in, v_in):
+        return pin.aba(model, data, q_in, v_in, tau)
+
+    # k1
+    a1 = get_acc(q, v)
+    v1 = v
+
+    # k2
+    dq_k1 = v1 * (0.5 * dt)
+    dv_k1 = a1 * (0.5 * dt)
+    # Note: Use pin.integrate for position steps to respect Manifolds
+    q2 = pin.integrate(model, q, dq_k1)
+    v2 = v + dv_k1
+    a2 = get_acc(q2, v2)
+
+    # k3
+    dq_k2 = v2 * (0.5 * dt)
+    dv_k2 = a2 * (0.5 * dt)
+    q3 = pin.integrate(model, q, dq_k2)
+    v3 = v + dv_k2
+    a3 = get_acc(q3, v3)
+
+    # k4
+    dq_k3 = v3 * dt
+    dv_k3 = a3 * dt
+    q4 = pin.integrate(model, q, dq_k3)
+    v4 = v + dv_k3
+    a4 = get_acc(q4, v4)
+
+    # Combine
+    dv_total = (dt / 6.0) * (a1 + 2 * a2 + 2 * a3 + a4)
+    dq_total = (dt / 6.0) * (v1 + 2 * v2 + 2 * v3 + v4)
+
+    v_next = v + dv_total
+    q_next = pin.integrate(model, q, dq_total)
+
+    return q_next, v_next
+
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
@@ -63,7 +124,7 @@ if __name__ == "__main__":
         distnorm = dist / delta
         return np.sqrt(np.sum(np.square(distnorm)))
 
-    ttcores_pdf, ttcores_inv_pdf = ttrain(func, ttdim, nswp=20, log=True, etrunc=1e-15)
+    ttcores_pdf, ttcores_inv_pdf = ttrain(func, ttdim, nswp=15, log=True, etrunc=1e-15)
     idx_configs, idx_obstacles = genarate_configs_and_obstacles(
         ttcores_pdf, ttcores_inv_pdf, func, 15000, 15000, 10000, 500
     )
@@ -132,7 +193,7 @@ if __name__ == "__main__":
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        256,
+        128,
     )
 
     waypoints, idx = planner.get_trajectory()
@@ -141,11 +202,11 @@ if __name__ == "__main__":
         3,
         cvxsets_in,
         waypoints,
-        gamma_0=1e-4,
+        gamma_0=1e-3,
         gamma_1=0.0,
-        gamma_2=1e-3,
+        gamma_2=1e-6,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.06,
+        sdot_max=0.05,
         # verbose=True,
         solver="CLARABEL",
         maxiter=100,
@@ -153,6 +214,7 @@ if __name__ == "__main__":
     )
 
     dt = 1e-3
+    tsleep = 1.0 / 30.0
     ttotal = timeopt.time
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     model = robot_dynamics.robot.model
@@ -172,11 +234,33 @@ if __name__ == "__main__":
     viz.viewer["/Cameras/default"].set_transform(cam_matrix)
     viz.viewer["/Grid"].set_property("visible", False)
 
-    nsteps = int(ttotal / dt)
-    # q = ctrl.q(0.0)[0]
-    # qd = ctrl.qd(0.0)[0]
+    nsteps = int(np.ceil(ttotal / dt))
+    q = ctrl.q(0.0)[0]
+    qd = ctrl.qd(0.0)[0]
+
+    # PD-gains
+    omega_n = np.array([10.0, 8.0, 4.0])
+
+    # Kp = w^2
+    Kp = omega_n**2
+
+    # Kd = 2 * zeta * w
+    # We can use slightly higher damping for the light joint to calm it down
+    damping_ratio = np.array([1.0, 1.0, 1.2])
+    Kd = 2 * damping_ratio * omega_n
 
     for s in np.linspace(0.0, 1.0, nsteps):
-        viz.display(ctrl.q(s)[0])
-        # q = pin.integrate(robot_dynamics.robot.model, q, ctrl.qd(s)[0] * dt)
+        eq = ctrl.q(s)[0] - q
+        edq = ctrl.qd(s)[0] - qd
+        qdd_in = Kp * eq + Kd * edq + ctrl.qdd(s)[0]
+
+        # Computed Torque Control (Feedback Linearization)
+        # Works currently better then tau_ff + tau_pd
+        tau_ctrl = robot_dynamics.robot.rnea(q, qd, qdd_in)
+
+        # probably over-engineered, but yields better results than
+        # euler integration
+        q, qd = integrate_rk4(model, data, q, qd, tau_ctrl, dt)
+
+        viz.display(q)
         time.sleep(dt)

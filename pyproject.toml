@@ -63,7 +63,8 @@ experiments = [
   "example-robot-data",
   "pyvista",
   "cvxpy[mosek]==1.7.3",
-  "networkx"
+  "networkx",
+  "fastpathplanning @ git+https://github.com/cvxgrp/fastpathplanning"
   ]
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from argparse import ArgumentParser
 from collections.abc import Callable
 from typing import Any
 
@@ -214,12 +215,98 @@ class Planar3DofDynamics(BaseDynamics):
 
 
 if __name__ == "__main__":
+    parser = ArgumentParser("Test simple B-Spline scenario")
+    parser.add_argument(
+        "-i",
+        "--maxiter",
+        type=int,
+        default=100,
+        help="Maximum number of iterations [default: 100]",
+    )
+    parser.add_argument(
+        "-e",
+        "--eps",
+        type=float,
+        default=1e-8,
+        help="Integration error threshold [default: 1e-8]",
+    )
+    parser.add_argument(
+        "-g",
+        "--gamma",
+        type=float,
+        default=1e-6,
+        help="Initial proximal operator parameter [default: 1e-6]",
+    )
+    parser.add_argument(
+        "-t",
+        "--timevar",
+        type=float,
+        default=1e-3,
+        help="Time variation threshold [default: 1e-3]",
+    )
+    parser.add_argument(
+        "-s",
+        "--gamma_scale",
+        type=float,
+        default=2.0,
+        help="Gamma scaling factor [default: 2.0]",
+    )
+    parser.add_argument(
+        "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
+    )
+
+    parser.add_argument(
+        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
+    )
+    parser.add_argument(
+        "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
+    )
+    parser.add_argument(
+        "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+    )
+
+    parser.add_argument(
+        "--gamma_tt", type=float, default=0.1, help="Gamma for TT-PDF [default: 0.1]"
+    )
+
+    parser.add_argument(
+        "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
+    )
+    parser.add_argument(
+        "--n_collocation",
+        type=int,
+        default=256,
+        help="Number of collocation points [default: 256]",
+    )
+    parser.add_argument(
+        "--n_svals",
+        type=int,
+        default=256,
+        help="Number of s values for plotting [default: 256]",
+    )
+    args = parser.parse_args()
+
+    logger = logging.getLogger(__name__)
+
+    maxiter: int = min(max(args.maxiter, 1), 100)
+    eps: float = abs(args.eps)
+    gamma: float = abs(args.gamma)
+    timevar: float = abs(args.timevar)
+    gamma_scale: float = abs(args.gamma_scale)
+    degree: int = min(max(args.degree, 2), 10)
+    gamma_1: float = abs(args.gamma_1)
+    gamma_2: float = abs(args.gamma_2)
+    gamma_scale: float = abs(args.gamma_scale)
+    sdot_max: float = abs(args.sdot_max)
+    n_collocation: int = min(max(args.n_collocation, 32), 1024)
+    n_svals = min(max(args.n_svals, 32), 1024)
+    gamma_tt = abs(args.gamma_tt)
+    nswp_tt = min(max(args.nwsp_tt, 1), 100)
+
     logging.basicConfig(level=logging.INFO)
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()
 
-    # robot = rtb.models.DH.Planar3()
-    gamma = 0.1
     l1 = robot_dynamics.robot.l1
     l2 = robot_dynamics.robot.l2
     l3 = robot_dynamics.robot.l3
@@ -241,7 +328,7 @@ if __name__ == "__main__":
         for i in range(configs.shape[0]):
             jacs[i] = robot_dynamics.robot.ee_jac(configs[i]).astype(np.float64)
             # print(jacs[i])
-        return np.exp(-gamma * riemannian_metric(jacs, k))
+        return np.exp(-gamma_tt * riemannian_metric(jacs, k))
 
     @njit
     def euclid(x: np.ndarray, y: np.ndarray) -> float:
@@ -251,7 +338,9 @@ if __name__ == "__main__":
         distnorm = dist / delta
         return np.sqrt(np.sum(np.square(distnorm)))
 
-    ttcores_pdf, ttcores_inv_pdf = ttrain(func, ttdim, nswp=20, log=True, etrunc=1e-15)
+    ttcores_pdf, ttcores_inv_pdf = ttrain(
+        func, ttdim, nswp=nswp_tt, log=True, etrunc=1e-15
+    )
     idx_configs, idx_obstacles = genarate_configs_and_obstacles(
         ttcores_pdf, ttcores_inv_pdf, func, 15000, 15000, 10000, 500
     )
@@ -370,27 +459,29 @@ if __name__ == "__main__":
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        256,
+        n_collocation,
     )
 
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
-        3,
+        degree,
         cvxsets_in,
         waypoints,
-        gamma_0=1e-4,
-        gamma_1=0.0,
-        gamma_2=1e-6,
+        gamma_0=gamma,
+        gamma_1=gamma_1,
+        gamma_2=gamma_2,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.05,
+        sdot_max=sdot_max,
         # verbose=True,
         solver="CLARABEL",
-        maxiter=100,
-        time_threshold=1e-3,
+        maxiter=maxiter,
+        time_threshold=timevar,
+        eps=eps,
+        gamma_0_scale=gamma_scale,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
-    svals = np.linspace(0.0, 1.0, 256)
+    svals = np.linspace(0.0, 1.0, n_svals)
     lines = ctrl.q(svals)
 
     for i in range(lines.shape[0] - 1):

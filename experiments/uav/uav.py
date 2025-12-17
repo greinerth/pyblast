@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fastpathplanning as fpp
 import numpy as np
+from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
 from uav_visualization import Village
 
@@ -175,9 +176,15 @@ if __name__ == "__main__":
     # (for better performance consider using Mosek
     # by passing solver='MOSEK')
     S = fpp.SafeSet(L, U, verbose=True, solver="CLARABEL")
-    path = S.G.shortest_path()
 
     # TODO: Implement BLAST here!
+    discrete_planner = S.G.shortest_path(p_term)[0]
+    box_seq = discrete_planner(p_init)[0]
+    traj, boxseq = iterative_planner(S.B, p_init, p_term, box_seq)
+
+    # TODO: Convert the box constraint to inequality constraints
+    # TODO: Append required box constraints for attitude to the inequality constraints
+    # TODO: Execute BLAST here!
 
     # online path planning
     T = village_side + 1  # traversal time

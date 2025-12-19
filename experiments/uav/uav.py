@@ -1,10 +1,53 @@
 from __future__ import annotations
 
+import logging
+
 import fastpathplanning as fpp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
-from meshcat.animation import Animation
+from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
+
+from pyblast.basedynamics import BaseDynamics
+from pyblast.blast import BLAST, BLASTControl
+
+
+class UAVDynamics(BaseDynamics):
+    def __init__(self, mass: float, diag_intertia: np.ndarray[float]) -> None:
+        super().__init__()
+        if diag_intertia.ndim != 1 or diag_intertia.shape[0] != 3:
+            msg = "Expected diagonal inertia matrix of shape (3,)!"
+            raise ValueError(msg)
+
+        self._inertia = np.abs(diag_intertia)
+        self._mass = abs(mass)
+
+    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
+        omega_body = q[3:]
+        rot: np.ndarray[float] = R.from_rotvec(omega_body).as_matrix()  # [:, -1]
+        topleft = self._mass * rot
+        topright = np.zeros_like(topleft)
+        bottom_left = np.zeros((topleft.shape[0], topleft.shape[0]))
+        bottom_right = np.diag(self._inertia)
+        return np.block([[topleft, topright], [bottom_left, bottom_right]])
+
+    def coriolis(
+        self, q: np.ndarray[float], dq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        del q
+        out = np.zeros(6)
+        d_omega_body = dq[3:]
+        out[3:] = np.cross(d_omega_body, self._inertia * d_omega_body)
+        return out
+
+    def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
+        omega_body = q[3:]
+        r3: np.ndarray[float] = R.from_rotvec(omega_body).as_matrix()[:, -1]
+        fz = -self._mass * 9.81 * r3[2]
+        out = np.zeros(6)
+        out[2] = fz
+        return out
+
 
 RNG = np.random.default_rng(1)
 
@@ -120,6 +163,8 @@ def differential_flatness(p, pdd, yaw=np.pi / 4):
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
     village = Village()
@@ -170,63 +215,111 @@ if __name__ == "__main__":
                 L += Lij
                 U += Uij
 
+    uav_dynamics = UAVDynamics(mass=2.0, diag_intertia=np.array([0.03, 0.03, 0.06]))
+    tau_l = np.array([-20, -20, -18, 0.0, 0.0, 0.0])
+    tau_u = np.array([20, 20, 30, 0.0, 0.0, 50.0])
+    qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
+    qdd_l = np.array([-10, -10, -9, -50, -50, -15])
+    qdd_u = np.array([10, 10, 15, 50, 50, 15])
+    axis_l = np.array([-0.7, -0.7, -np.pi])
+    axis_u = -axis_l
+    degree: int = 3
+    ncollocation = 256
+
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
     # for the optimization of the representative points
     # (for better performance consider using Mosek
     # by passing solver='MOSEK')
-    S = fpp.SafeSet(L, U, verbose=True, solver="CLARABEL")
+    S = fpp.SafeSet(L, U)
 
     # TODO: Implement BLAST here!
     discrete_planner = S.G.shortest_path(p_term)[0]
     box_seq = discrete_planner(p_init)[0]
-    traj, boxseq = iterative_planner(S.B, p_init, p_term, box_seq)
+    boxseq, traj = iterative_planner(S.B, p_init, p_term, box_seq)[:2]
+    safe_polytopes = []
+    for seq in boxseq:
+        # logging.info(seq)
+        low = L[seq]
+        high = U[seq]
+        identity = np.eye(3)
+        ineq_left = np.concatenate([identity, -identity], axis=0)
+        ineq_right = ineq_left
+        b_left = np.concatenate([high, low])
+        b_right = np.concatenate([high, low])
+        ineq_mat = np.block(
+            [
+                [ineq_left, np.zeros_like(ineq_left)],
+                [np.zeros_like(ineq_right), ineq_right],
+            ]
+        )
+        b_total = np.concatenate([b_left, b_right])
+        safe_set = np.concatenate([ineq_mat, -b_total[:, None]], axis=1)
+        safe_polytopes.append(safe_set)
+
+        # safe_polytopes.append(fpp.Polytope(low, high))
+
+    waypoints = np.array(traj)
+    waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
+    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
+    bspline, socp = blast.solve(
+        degree,
+        safe_polytopes,
+        waypoints,
+        gamma_1=0.0,
+        gamma_2=1e-6,
+        sdot_max=0.00125,
+        solver="MOSEK",
+        verbose=True,
+        osqp_settings={"verbose": True, "polish": True},
+    )
+    blast_ctrl = BLASTControl(socp, bspline)
 
     # TODO: Convert the box constraint to inequality constraints
     # TODO: Append required box constraints for attitude to the inequality constraints
     # TODO: Execute BLAST here!
 
-    # online path planning
-    T = village_side + 1  # traversal time
-    alpha = [0, 0, 0, 1]  # cost weights
-    der_init = {
-        1: np.zeros(3),
-        2: np.zeros(3),
-        3: np.zeros(3),
-    }  # initial conditions for derivatives
+    # # online path planning
+    # T = village_side + 1  # traversal time
+    # alpha = [0, 0, 0, 1]  # cost weights
+    # der_init = {
+    #     1: np.zeros(3),
+    #     2: np.zeros(3),
+    #     3: np.zeros(3),
+    # }  # initial conditions for derivatives
 
-    der_term = der_init  # final conditions for derivatives
-    p = fpp.plan(
-        S,
-        p_init,
-        p_term,
-        T,
-        alpha,
-        der_init,
-        der_term,
-        init_times=init_times,
-        verbose=True,
-    )
+    # der_term = der_init  # final conditions for derivatives
+    # p = fpp.plan(
+    #     S,
+    #     p_init,
+    #     p_term,
+    #     T,
+    #     alpha,
+    #     der_init,
+    #     der_term,
+    #     init_times=init_times,
+    #     verbose=True,
+    # )
 
-    # on-board animation of the flight
-    anim = Animation()
-    uav = village.uav("uav")
-    pdd = p.derivative().derivative()
-    t_samples = np.linspace(0, p.duration, 1000)
-    p_samples = [p(ti) for ti in t_samples]
-    pdd_samples = [pdd(ti) for ti in t_samples]
-    village.trajectory("traj", p_samples)
+    # # on-board animation of the flight
+    # anim = Animation()
+    # uav = village.uav("uav")
+    # pdd = p.derivative().derivative()
+    # t_samples = np.linspace(0, p.duration, 1000)
+    # p_samples = [p(ti) for ti in t_samples]
+    # pdd_samples = [pdd(ti) for ti in t_samples]
+    # village.trajectory("traj", p_samples)
 
-    fps = 30
-    for ti, pi, pddi in zip(t_samples, p_samples, pdd_samples, strict=False):
-        with anim.at_frame(village, ti * fps) as frame:
-            transform = differential_flatness(pi, pddi)
-            transform_inv = np.linalg.inv(transform)
-            frame.set_transform(transform_inv)
-            frame["uav"].set_transform(transform)
+    # fps = 30
+    # for ti, pi, pddi in zip(t_samples, p_samples, pdd_samples, strict=False):
+    #     with anim.at_frame(village, ti * fps) as frame:
+    #         transform = differential_flatness(pi, pddi)
+    #         transform_inv = np.linalg.inv(transform)
+    #         frame.set_transform(transform_inv)
+    #         frame["uav"].set_transform(transform)
 
-    # constructs animation
-    village.set_animation(anim, play=False)
+    # # constructs animation
+    # village.set_animation(anim, play=False)
 
     # now click the meshcat link in the top cell to see the animation
     # in the top right of the meshcat window click:

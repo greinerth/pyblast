@@ -90,9 +90,9 @@ class TimeSOCP:
         if tau_l.shape[0] != tau_u.shape[0]:
             msg = "tau_l and tau_u must have the same shape!"
             raise ValueError(msg)
-        if qd_u.shape[0] != qdd_l.shape[0] or qd_u.shape[0] != tau_l.shape[0]:
-            msg = "qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
-            raise ValueError(msg)
+        # if qd_u.shape[0] != qdd_l.shape[0] or qd_u.shape[0] != tau_l.shape[0]:
+        #     msg = "qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
+        #     raise ValueError(msg)
 
         self._k = k
         self._qd_u = qd_u

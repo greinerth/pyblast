@@ -226,12 +226,12 @@ if __name__ == "__main__":
     qdd_u = np.array([10, 10, 15, 50, 50, 15])
     axis_l = np.array([-0.7, -0.7, -np.pi])
     axis_u = -axis_l
-    degree: int = 4
+    degree: int = 3
     ncollocation: int = 256
     gamma_0: float = 1e-4
     gamma_1: float = 0.0
     gamma_2: float = 1e-6
-    sdot_max: float = 0.05
+    sdot_max: float = 0.1
     maxiter: int = 10
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
@@ -247,20 +247,24 @@ if __name__ == "__main__":
     safe_polytopes = []
     for seq in boxseq:
         # logging.info(seq)
-        low = L[seq]
-        high = U[seq]
+        low = np.array(L[seq])
+        high = np.array(U[seq])
         identity = np.eye(3)
+        # box constraints of environment
         ineq_left = np.concatenate([identity, -identity], axis=0)
+        box_ineq_constr = np.concatenate([high, -low], axis=0)
+
+        # orientation constraints
         ineq_right = ineq_left
-        b_left = np.concatenate([high, low])
-        b_right = np.concatenate([high, low])
+        orientation_ineq_constr = np.concatenate([axis_u, -axis_l], axis=0)
+
         ineq_mat = np.block(
             [
                 [ineq_left, np.zeros_like(ineq_left)],
                 [np.zeros_like(ineq_right), ineq_right],
             ]
         )
-        b_total = np.concatenate([b_left, b_right])
+        b_total = np.concatenate([box_ineq_constr, orientation_ineq_constr])
         safe_set = np.concatenate([ineq_mat, -b_total[:, None]], axis=1)
         safe_polytopes.append(safe_set)
 
@@ -310,13 +314,16 @@ if __name__ == "__main__":
     #     verbose=True,
     # )
 
-    # # on-board animation of the flight
-    anim = Animation()
+    # on-board animation of the flight
+    fps = 30
+    anim = Animation(default_framerate=fps)
     uav = village.uav("uav")
     # pdd = p.derivative().derivative()
     # t_samples = np.linspace(0, socp.time, 1000)
-    dt = socp.time / 1000
-    t_samples = np.linspace(0, 1.0, 1000)
+    dt = 1.0 / fps
+    total = socp.time
+    nsamples = int(total / dt)
+    t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:3]
     # blast_traj_dd = blast_ctrl.qdd(t_samples)[:3]
 
@@ -324,10 +331,9 @@ if __name__ == "__main__":
     # pdd_samples = [pdd(ti) for ti in t_samples]
     village.trajectory("traj", blast_traj)
 
-    fps = 30
     # for ti, pi, pddi in zip(t_samples, blast_traj, blast_traj_dd, strict=False):
     for i, ti in enumerate(t_samples):
-        with anim.at_frame(village, i * fps) as frame:
+        with anim.at_frame(village, i) as frame:
             # transform = differential_flatness(pi, pddi)
             # transform_inv = np.linalg.inv(transform)
             # frame.set_transform(transform_inv)

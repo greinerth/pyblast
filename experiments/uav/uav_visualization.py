@@ -13,8 +13,9 @@ from meshcat.geometry import Box, Cylinder, MeshLambertMaterial, Sphere
 from meshcat.transformations import rotation_matrix, translation_matrix
 
 
-def to_hex(rgb: Any) -> str:
-    return _to_hex(rgb)[1:]
+def to_hex(rgb: Any) -> int:
+    # Convert hex string to an integer (e.g., 0xFF0000)
+    return int(_to_hex(rgb)[1:], 16)
 
 
 class EnvironmentVisualizer(Visualizer):

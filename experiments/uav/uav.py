@@ -26,7 +26,7 @@ class UAVDynamics(BaseDynamics):
     def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
         omega_body = q[3:]
         rot: np.ndarray[float] = R.from_rotvec(omega_body).as_matrix()  # [:, -1]
-        topleft = self._mass * rot
+        topleft = self._mass * rot.T
         topright = np.zeros_like(topleft)
         bottom_left = np.zeros((topleft.shape[0], topleft.shape[0]))
         bottom_right = np.diag(self._inertia)
@@ -216,23 +216,21 @@ if __name__ == "__main__":
                 L += Lij
                 U += Uij
 
-    uav_dynamics = UAVDynamics(mass=0.9, diag_intertia=np.array([0.03, 0.03, 0.06]))
+    uav_dynamics = UAVDynamics(mass=1.6, diag_intertia=np.array([0.03, 0.03, 0.06]))
     tau_l = np.array([-20, -20, -18, 0.0, 0.0, 0.0])
     tau_u = np.array([20, 20, 30, 0.0, 0.0, 50.0])
-    qd_u = np.array(
-        [20.0, 20.0, 8.0, 5.0 / np.sqrt(3), 5.0 / np.sqrt(3), 2.5 / np.sqrt(3)]
-    )
+    qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
     qdd_l = np.array([-10, -10, -9, -50, -50, -15])
     qdd_u = np.array([10, 10, 15, 50, 50, 15])
     axis_l = np.array([-0.7, -0.7, -np.pi])
     axis_u = -axis_l
     degree: int = 3
-    ncollocation: int = 256
-    gamma_0: float = 1e-4
-    gamma_1: float = 0.0
-    gamma_2: float = 1e-6
-    sdot_max: float = 0.1
-    maxiter: int = 10
+    ncollocation: int = 128
+    gamma_0: float = 1e-3
+    gamma_1: float = 1e-6
+    gamma_2: float = 1e-4
+    sdot_max: float = 0.05
+    maxiter: int = 20
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
     # for the optimization of the representative points
@@ -265,13 +263,17 @@ if __name__ == "__main__":
             ]
         )
         b_total = np.concatenate([box_ineq_constr, orientation_ineq_constr])
+        # print(ineq_mat, b_total)
         safe_set = np.concatenate([ineq_mat, -b_total[:, None]], axis=1)
         safe_polytopes.append(safe_set)
 
         # safe_polytopes.append(fpp.Polytope(low, high))
 
     waypoints = np.array(traj)
-    waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
+    waypoints = np.concatenate(
+        [waypoints, np.zeros_like(waypoints)],
+        axis=1,
+    )
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
     bspline, socp = blast.solve(
         degree,
@@ -283,7 +285,7 @@ if __name__ == "__main__":
         sdot_max=sdot_max,
         solver="MOSEK",
         maxiter=maxiter,
-        # verbose=True,
+        verbose=False,
         osqp_settings={"verbose": False, "polish": True},
     )
     blast_ctrl = BLASTControl(socp, bspline)
@@ -338,7 +340,9 @@ if __name__ == "__main__":
             # transform_inv = np.linalg.inv(transform)
             # frame.set_transform(transform_inv)
             qi = blast_ctrl.q(ti)[0]
+            # print(qi[3:])
             orientation = R.from_rotvec(qi[3:]).as_matrix()
+            # print(orientation)
             position = qi[:3]
             transform = np.eye(4)
             transform[:3, :3] = orientation
@@ -347,7 +351,7 @@ if __name__ == "__main__":
             frame["uav"].set_transform(transform)
 
     # constructs animation
-    village.set_animation(anim, play=True)
+    village.set_animation(anim, play=False)
 
     # now click the meshcat link in the top cell to see the animation
     # in the top right of the meshcat window click:

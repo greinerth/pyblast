@@ -377,13 +377,17 @@ class TimeSOCP:
         :return: Total time required for traversing the original trajectory
         :rtype: float
         """
-        b = self.b
+        b = np.abs(self.b)
         b[0] = self._sdot_start_square
         b[-1] = self._sdot_final_square
         delta_s = self._s[1:] - self._s[:-1]
         bkplus1 = b[1:]
         bk = b[:-1]
-        return 2.0 * float(np.sum(delta_s / (np.sqrt(bk) + np.sqrt(bkplus1))))
+        out = np.zeros_like(delta_s)
+        denom = np.sqrt(bk) + np.sqrt(bkplus1)
+        msk = denom != 0.0
+        out[msk] = delta_s[msk] / denom[msk]
+        return 2.0 * float(np.sum(out))
 
 
 class TimeOptTrajectory(BaseTrajectory):

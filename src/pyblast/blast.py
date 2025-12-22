@@ -172,19 +172,25 @@ class BLAST:
             raise cp.SolverError(msg) from e
 
         prev_ttime = 0.0
-        prev_time_variation = np.inf
+        # prev_time_variation = np.inf
         gamma = abs(gamma_0)
         gamma_scale = abs(gamma_0_scale)
+        init: bool = False
 
         for self._iter in range(maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
             ttime = timeopt.time
-
-            time_variation = abs(ttime - prev_ttime)
+            if not init:
+                prev_ttime = ttime
+                gamma = gamma * gamma_scale
+                init = True
+                time_variation = float("inf")
+            else:
+                time_variation = ttime - prev_ttime
 
             gamma = (
                 gamma * gamma_scale
-                if time_variation > prev_time_variation
+                if time_variation > 0  # prev_time_variation
                 else gamma / gamma_scale
             )
             ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
@@ -201,13 +207,19 @@ class BLAST:
                 msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
                 raise cp.SolverError(msg) from e
 
-            self._err = time_variation
+            self._err = abs(time_variation)
 
-            msg = f"Iteration {self._iter} - error: {self._err:.4f}, - gamma: {gamma:2e}, optimal time: {ttime:.4f}"
+            msg_list = [
+                f"Iteration {self._iter}",
+                f"error: {self._err:.4f}",
+                f"gamma: {gamma:2e}",
+                f"optimal time: {ttime:.4f}",
+            ]
+            msg = " - ".join(msg_list)
             logger.info(msg)
             if self._err < time_threshold:
                 break
-            prev_time_variation = time_variation
+            # prev_time_variation = time_variation
             prev_ttime = ttime
 
         self._iter += 1
@@ -266,7 +278,7 @@ class BLASTControl:
         b_socp = self._timeopt.b
         # bk[np.isclose(bk, 0)] = 0
         # b = bk + (bkplus1 - bk) / (skplus1 - sk) * (s - sk)
-        b = np.atleast_1d(np.interp(s, s_socp, b_socp))
+        b = np.abs(np.atleast_1d(np.interp(s, s_socp, b_socp)))
         return self._ctrl(s, nu=1, extrapolate=False) * np.sqrt(b)[:, None]
 
     def qdd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:

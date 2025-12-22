@@ -115,16 +115,24 @@ class TimeSOCP:
         self._d = cp.Variable(self._k, "d")
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
-        n_joints = self._tau_l.shape[0]
-        self._inertia_ds_params = cp.Parameter((self._k, n_joints), name="inertia_ds")
-        self._coriolis_params = cp.Parameter((self._k, n_joints), name="coriolis")
-        self._gravity_params = cp.Parameter((self._k, n_joints), name="gravity")
+        # n_joints = self._tau_l.shape[0]
+        self._inertia_ds_params = cp.Parameter(
+            (self._k, self._tau_l.shape[0]), name="inertia_ds"
+        )
+        self._coriolis_params = cp.Parameter(
+            (self._k, self._tau_l.shape[0]), name="coriolis"
+        )
+        self._gravity_params = cp.Parameter(
+            (self._k, self._tau_l.shape[0]), name="gravity"
+        )
         self._q_prime_dot_q_prime_params = cp.Parameter(
             self._k, name="q_prime_dot_q_prime"
         )
-        self._q_prime_params = cp.Parameter((self._k, n_joints), name="q_prime")
+        self._q_prime_params = cp.Parameter(
+            (self._k, self._qd_u.shape[0]), name="q_prime"
+        )
         self._q_double_prime_params = cp.Parameter(
-            (self._k, n_joints), name="q_double_prime"
+            (self._k, self._qd_u.shape[0]), name="q_double_prime"
         )
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
@@ -144,13 +152,13 @@ class TimeSOCP:
     def _update_parameters(self, trajectory: BaseTrajectory) -> None:
         """Update all trajectory dependent parameters"""
         self._trajectory = trajectory
-        n_joints = self._tau_l.shape[0]
-        inertia_ds_vals = np.zeros((self._k, n_joints))
-        coriolis_vals = np.zeros((self._k, n_joints))
-        gravity_vals = np.zeros((self._k, n_joints))
+        # n_joints = self._tau_l.shape[0]
+        inertia_ds_vals = np.zeros((self._k, self._tau_l.shape[0]))
+        coriolis_vals = np.zeros((self._k, self._tau_l.shape[0]))
+        gravity_vals = np.zeros((self._k, self._tau_l.shape[0]))
         q_prime_dot_q_prime_vals = np.zeros(self._k)
-        q_prime_vals = np.zeros((self._k, n_joints))
-        q_double_prime_vals = np.zeros((self._k, n_joints))
+        q_prime_vals = np.zeros((self._k, self._qd_u.shape[0]))
+        q_double_prime_vals = np.zeros((self._k, self._qd_u.shape[0]))
 
         for i in range(self._k):
             s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2

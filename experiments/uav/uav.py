@@ -63,11 +63,11 @@ class UAVDynamics(BaseDynamics):
         # is block diagonal with the upper-left being mass * identity and the
         # lower-right being the inertia tensor in the body frame.
         # print(q)
-        upper_left = self._mass * get_rotation_matrix(q[3:]).T
+        upper_left = self._mass * (get_rotation_matrix(q[3:]) @ np.array([0, 0, 1])).T
         lower_right = np.diag(self._inertia) @ self._a(q[3:])
         return np.block(
             [
-                [upper_left, np.zeros((3, 3))],
+                [upper_left, np.zeros((3,))],
                 [np.zeros((3, 3)), lower_right],
             ]
         )
@@ -80,7 +80,7 @@ class UAVDynamics(BaseDynamics):
         # v_body = dq[:3]
         # omega_body = dq[3:]
 
-        out = np.zeros(6)
+        out = np.zeros(4)
         # Translational term: m * (omega_body x v_body)
         # out[:3] = self._mass * np.cross(omega_body, v_body)
         # Rotational term: omega_body x (I_body * omega_body)
@@ -92,7 +92,7 @@ class UAVDynamics(BaseDynamics):
                 dq[3:],
             ]
         )
-        out[3:] = j_a_dot_theta_dot + np.cross(a_theta_dot, self._inertia * a_theta_dot)
+        out[1:] = j_a_dot_theta_dot + np.cross(a_theta_dot, self._inertia * a_theta_dot)
         return out
 
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
@@ -102,8 +102,8 @@ class UAVDynamics(BaseDynamics):
         g_world = np.array([0.0, 0.0, -self._mass * 9.81])
         g_body = -rot.T @ g_world
 
-        out = np.zeros(6)
-        out[:3] = g_body
+        out = np.zeros(4)
+        out[0] = g_body[2]
         return out
 
     def _a(self, theta: np.ndarray[float]) -> np.ndarray[float]:
@@ -299,8 +299,8 @@ if __name__ == "__main__":
 
     uav_dynamics = UAVDynamics(mass=2.0, diag_intertia=np.array([0.03, 0.03, 0.06]))
     # Constraints for aggressive, time-optimal flight
-    tau_l = np.array([0.0, 0.0, 0.0, -3, -3, -1.0])
-    tau_u = np.array([0.0, 0.0, 100.0, 3, 3, 1.0])
+    tau_l = np.array([0.0, -3, -3, -1.0])
+    tau_u = np.array([50.0, 3, 3, 1.0])
     # Increased velocities for aggressive movement
     qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
     # Increased accelerations for aggressive movement
@@ -309,14 +309,14 @@ if __name__ == "__main__":
     # Loosening attitude limits to test if they are the cause of the issue.
     axis_l = np.array([-np.pi / 4.0, -np.pi / 4.0, -np.pi])
     axis_u = -axis_l
-    degree: int = 3
-    ncollocation: int = 256
+    degree: int = 4
+    ncollocation: int = 128
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
     gamma_0: float = 1e-3
     gamma_1: float = 0.0
     gamma_2: float = 1e-6
     sdot_max: float = 0.05
-    maxiter: int = 10
+    maxiter: int = 100
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
     # for the optimization of the representative points

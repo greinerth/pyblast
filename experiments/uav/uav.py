@@ -84,7 +84,12 @@ class UAVDynamics(BaseDynamics):
         # Translational term: m * (omega_body x v_body)
         # out[:3] = self._mass * np.cross(omega_body, v_body)
         # Rotational term: omega_body x (I_body * omega_body)
+        rot = get_rotation_matrix(q[3:])
+
         a_theta_dot = self._a(q[3:]) @ dq[3:]
+        v_body = rot.T @ dq[:3]
+        gyro = self._mass * np.cross(a_theta_dot, v_body)
+        out[0] = gyro[2]
         j_a_dot_theta_dot = np.linalg.multi_dot(
             [
                 np.diag(self._inertia),
@@ -304,18 +309,18 @@ if __name__ == "__main__":
     # Increased velocities for aggressive movement
     qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
     # Increased accelerations for aggressive movement
-    qdd_l = np.array([-20.0, -20.0, -18.0, -50.0, -50.0, -15.0])
-    qdd_u = np.array([20.0, 20.0, 30.0, 50.0, 50.0, 15.0])
+    qdd_l = np.array([-10.0, -10.0, -9.0, -50.0, -50.0, -15.0])
+    qdd_u = np.array([10.0, 10.0, 15.0, 50.0, 50.0, 15.0])
     # Loosening attitude limits to test if they are the cause of the issue.
-    axis_l = np.array([-np.pi / 4.0, -np.pi / 4.0, -np.pi])
-    axis_u = -axis_l
-    degree: int = 4
+    axis_l = np.array([-np.deg2rad(30), np.deg2rad(-30), -np.pi])
+    axis_u = np.array([np.deg2rad(30), np.deg2rad(10), np.pi])
+    degree: int = 3
     ncollocation: int = 128
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
     gamma_0: float = 1e-3
-    gamma_1: float = 0.0
+    gamma_1: float = 0
     gamma_2: float = 1e-6
-    sdot_max: float = 0.05
+    sdot_max: float = 0.025
     maxiter: int = 100
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
@@ -332,7 +337,10 @@ if __name__ == "__main__":
     # print(traj.shape, len(box_seq))
     safe_polytopes = []
     num_segments = len(box_seq)
-    for _, seq in enumerate(box_seq):
+    waypoints = np.array(traj)
+    waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
+
+    for i, seq in enumerate(box_seq):
         # logging.info(seq)
         low = np.array(S.B.boxes[seq].l, dtype=np.float32)
         high = np.array(S.B.boxes[seq].u, dtype=np.float32)
@@ -346,22 +354,24 @@ if __name__ == "__main__":
         ineq_left = np.concatenate([identity, -identity], axis=0)
         box_ineq_constr = np.concatenate([high, -low], axis=0)
 
-        # is_intermediate_segment = i > 0 and i < len(box_seq) - 1
-        # if is_intermediate_segment:
-        #     # Enforce forward tilt (negative pitch) for intermediate segments
-        #     # Pitch (ry) between -30 deg and -5 deg
-        #     # Roll (rx) between -30 deg and 30 deg
-        #     # Yaw (rz) unconstrained
-        #     axis_l = np.array([np.deg2rad(-10), np.deg2rad(-10), -np.pi / 2])
-        #     axis_u = np.array([np.deg2rad(10), np.deg2rad(-5), np.pi / 2])
-        # else:
-        #     # For first and last segments, allow larger range to transition
-        #     # from/to upright position.
-        #     # Pitch (ry) between -30 deg and 10 deg (slight nose up for braking)
-        #     # Roll (rx) between -30 deg and 30 deg
-        #     # Yaw (rz) unconstrained
-        #     axis_l = np.array([-np.deg2rad(30), np.deg2rad(-30), -np.pi])
-        #     axis_u = np.array([np.deg2rad(30), np.deg2rad(10), np.pi])
+        is_intermediate_segment = i > 0 and i < len(box_seq) - 1
+        if is_intermediate_segment:
+            # Enforce forward tilt (negative pitch) for intermediate segments
+            # Pitch (ry) between -30 deg and -5 deg
+            # Roll (rx) between -30 deg and 30 deg
+            # Yaw (rz) unconstrained
+            axis_l = np.array([np.deg2rad(-10), np.deg2rad(-10), -np.pi / 2])
+            axis_u = np.array([np.deg2rad(10), np.deg2rad(-5), np.pi / 2])
+            waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
+        else:
+            # For first and last segments, allow larger range to transition
+            # from/to upright position.
+            # Pitch (ry) between -30 deg and 10 deg (slight nose up for braking)
+            # Roll (rx) between -30 deg and 30 deg
+            # Yaw (rz) unconstrained
+            axis_l = np.array([-np.deg2rad(30), np.deg2rad(-30), -np.pi])
+            axis_u = np.array([np.deg2rad(30), np.deg2rad(10), np.pi])
+            waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
 
         ineq_right = ineq_left
         orientation_ineq_constr = np.concatenate([axis_u, -axis_l], axis=0)
@@ -379,46 +389,12 @@ if __name__ == "__main__":
 
         # safe_polytopes.append(fpp.Polytope(low, high))
 
-    waypoints = np.array(traj)
     # waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
-    waypoints = np.concatenate(
-        [waypoints, RNG.uniform(axis_l, axis_u, size=waypoints.shape)], axis=1
-    )
+    # waypoints = np.concatenate(
+    #     [waypoints, RNG.uniform(axis_l, axis_u, size=waypoints.shape)], axis=1
+    # )
     waypoints[0, 3:] = 0
     waypoints[-1, 3:] = 0
-    # waypoints_with_orientation = np.zeros((waypoints.shape[0], 6))
-    # waypoints_with_orientation[:, :3] = waypoints
-
-    # if waypoints.shape[0] > 2:
-    #     for i in range(1, waypoints.shape[0] - 1):
-    #         direction = waypoints[i + 1] - waypoints[i]
-    #         norm = np.linalg.norm(direction)
-    #         if norm < 1e-6:
-    #             # If waypoints are identical, keep previous orientation
-    #             waypoints_with_orientation[i, 3:] = waypoints_with_orientation[
-    #                 i - 1, 3:
-    #             ]
-    #             continue
-
-    #         x_axis = direction / norm
-
-    #         # Create a right-handed coordinate system for the orientation
-    #         # x: forward, y: left, z: up
-    #         world_up = np.array([0.0, 0.0, 1.0])
-    #         if np.abs(np.dot(x_axis, world_up)) > 0.999:
-    #             # Handle vertical or near-vertical movement to avoid gimbal lock
-    #             y_axis = np.array([0.0, 1.0, 0.0])  # Use a stable reference
-    #         else:
-    #             y_axis = np.cross(world_up, x_axis)
-    #             y_axis /= np.linalg.norm(y_axis)
-
-    #         z_axis = np.cross(x_axis, y_axis)
-
-    #         rot_mat = np.stack([x_axis, y_axis, z_axis], axis=1)
-    #         r = R.from_matrix(rot_mat)
-    #         waypoints_with_orientation[i, 3:] = r.as_euler("zyx")
-    # waypoints_with_orientation[0, 3:] = 0
-    # waypoints_with_orientation[-1, 3:] = 0
 
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
     bspline, socp = blast.solve(
@@ -431,39 +407,13 @@ if __name__ == "__main__":
         gamma_2=gamma_2,
         sdot_max=sdot_max,
         eps=1e-8,
-        solver="CLARABEL",
+        solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
         # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
     )
     blast_ctrl = BLASTControl(socp, bspline)
-
-    # TODO: Convert the box constraint to inequality constraints
-    # TODO: Append required box constraints for attitude to the inequality constraints
-    # TODO: Execute BLAST here!
-
-    # # online path planning
-    # T = village_side + 1  # traversal time
-    # alpha = [0, 0, 0, 1]  # cost weights
-    # der_init = {
-    #     1: np.zeros(3),
-    #     2: np.zeros(3),
-    #     3: np.zeros(3),
-    # }  # initial conditions for derivatives
-
-    # der_term = der_init  # final conditions for derivatives
-    # p = fpp.plan(
-    #     S,
-    #     p_init,
-    #     p_term,
-    #     T,
-    #     alpha,
-    #     der_init,
-    #     der_term,
-    #     init_times=init_times,
-    #     verbose=True,
-    # )
 
     # on-board animation of the flight
     fps = 30

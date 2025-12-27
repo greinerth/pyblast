@@ -6,6 +6,7 @@ import fastpathplanning as fpp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
+from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
 from pyblast.basedynamics import BaseDynamics
@@ -22,30 +23,7 @@ def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
     theta = q[1]
     psi = q[2]
 
-    # Pre-calculate cosines and sines for readability
-    c_phi = np.cos(phi)
-    s_phi = np.sin(phi)
-    c_theta = np.cos(theta)
-    s_theta = np.sin(theta)
-    c_psi = np.cos(psi)
-    s_psi = np.sin(psi)
-
-    # Construct the matrix row by row
-    return np.array(
-        [
-            [
-                c_phi * c_psi - c_theta * s_phi * s_psi,
-                -c_psi * s_phi - c_phi * c_theta * s_psi,
-                s_theta * s_psi,
-            ],
-            [
-                c_theta * c_psi * s_phi + c_phi * s_psi,
-                c_phi * c_theta * c_psi - s_phi * s_psi,
-                -c_psi * s_theta,
-            ],
-            [s_phi * s_theta, c_phi * s_theta, c_theta],
-        ]
-    )
+    return R.from_euler("zyx", [psi, theta, phi]).as_matrix()
 
 
 class UAVDynamics(BaseDynamics):
@@ -63,7 +41,8 @@ class UAVDynamics(BaseDynamics):
         # is block diagonal with the upper-left being mass * identity and the
         # lower-right being the inertia tensor in the body frame.
         # print(q)
-        upper_left = self._mass * (get_rotation_matrix(q[3:]) @ np.array([0, 0, 1])).T
+
+        upper_left = self._mass * get_rotation_matrix(q[3:])[:, -1]
         lower_right = np.diag(self._inertia) @ self._a(q[3:])
         return np.block(
             [
@@ -87,9 +66,9 @@ class UAVDynamics(BaseDynamics):
         rot = get_rotation_matrix(q[3:])
 
         a_theta_dot = self._a(q[3:]) @ dq[3:]
-        v_body = rot.T @ dq[:3]
-        gyro = self._mass * np.cross(a_theta_dot, v_body)
-        out[0] = gyro[2]
+        # v_body = rot.T @ dq[:3]
+        gyro = -self._mass * rot.T @ np.cross(a_theta_dot, dq[:3])
+
         j_a_dot_theta_dot = np.linalg.multi_dot(
             [
                 np.diag(self._inertia),
@@ -97,6 +76,7 @@ class UAVDynamics(BaseDynamics):
                 dq[3:],
             ]
         )
+        out[0] = gyro[2]
         out[1:] = j_a_dot_theta_dot + np.cross(a_theta_dot, self._inertia * a_theta_dot)
         return out
 
@@ -111,28 +91,39 @@ class UAVDynamics(BaseDynamics):
         out[0] = g_body[2]
         return out
 
-    def _a(self, theta: np.ndarray[float]) -> np.ndarray[float]:
+    def _a(self, q: np.ndarray[float]) -> np.ndarray[float]:
         out = np.eye(3)
-        out[0, 2] = -np.sin(theta[1])
-        out[1, 1] = np.cos(theta[0])
-        out[1, 2] = np.sin(theta[0]) * np.cos(theta[1])
-        out[2, 1] = -np.sin(theta[0])
-        out[2, 2] = np.cos(theta[1]) * np.cos(theta[0])
+        phi = q[0]
+        theta = q[1]
+        s_theta = np.sin(theta)
+        c_theta = np.cos(theta)
+        s_phi = np.sin(phi)
+        c_phi = np.cos(phi)
+
+        # psi = q[2]
+        out[0, 2] = -s_theta
+        out[1, 1] = c_phi
+        out[1, 2] = c_theta * s_phi
+        out[2, 1] = -s_phi
+        out[2, 2] = c_theta * c_phi
         return out
 
-    def _a_dot(
-        self, theta: np.ndarray[float], theta_dot: np.ndarray[float]
-    ) -> np.ndarray[float]:
+    def _a_dot(self, q: np.ndarray[float], dq: np.ndarray[float]) -> np.ndarray[float]:
+        phi = q[0]
+        theta = q[1]
+        phi_dot = dq[0]
+        theta_dot = dq[1]
+        c_theta = np.cos(theta)
+        s_theta = np.sin(theta)
+        c_phi = np.cos(phi)
+        s_phi = np.sin(phi)
+
         out = np.zeros((3, 3))
-        out[0, 2] = theta_dot[1] * np.cos(theta[1])
-        out[1, 1] = -theta_dot[0] * np.sin(theta[0])
-        out[1, 2] = theta_dot[0] * np.cos(theta[0]) * np.cos(theta[1]) - theta_dot[
-            1
-        ] * np.sin(theta[1] * np.sin(theta[0]))
-        out[2, 1] = -theta_dot[0] * np.cos(theta[0])
-        out[2, 2] = -theta_dot[1] * np.sin(theta[1]) * np.cos(theta[0]) - theta_dot[
-            0
-        ] * np.sin(theta[0]) * np.cos(theta[1])
+        out[0, 2] = theta_dot * c_theta
+        out[1, 1] = -phi_dot * s_phi
+        out[1, 2] = phi_dot * c_phi * c_theta - theta_dot * s_theta * s_phi
+        out[2, 1] = -phi_dot * c_phi
+        out[2, 2] = -theta_dot * s_theta * c_phi - phi_dot * s_phi * c_theta
         return out
 
 
@@ -305,22 +296,22 @@ if __name__ == "__main__":
     uav_dynamics = UAVDynamics(mass=2.0, diag_intertia=np.array([0.03, 0.03, 0.06]))
     # Constraints for aggressive, time-optimal flight
     tau_l = np.array([0.0, -3, -3, -1.0])
-    tau_u = np.array([50.0, 3, 3, 1.0])
+    tau_u = np.array([40.0, 3, 3, 1.0])
     # Increased velocities for aggressive movement
     qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
     # Increased accelerations for aggressive movement
     qdd_l = np.array([-10.0, -10.0, -9.0, -50.0, -50.0, -15.0])
     qdd_u = np.array([10.0, 10.0, 15.0, 50.0, 50.0, 15.0])
     # Loosening attitude limits to test if they are the cause of the issue.
-    axis_l = np.array([-np.deg2rad(30), np.deg2rad(-30), -np.pi])
-    axis_u = np.array([np.deg2rad(30), np.deg2rad(10), np.pi])
+    axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
+    axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
     degree: int = 3
     ncollocation: int = 128
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
     gamma_0: float = 1e-3
     gamma_1: float = 0
     gamma_2: float = 1e-6
-    sdot_max: float = 0.025
+    sdot_max: float = 0.05
     maxiter: int = 100
     # offline preprocessing
     # this will take a while if using Clarabel as a solver
@@ -360,8 +351,8 @@ if __name__ == "__main__":
             # Pitch (ry) between -30 deg and -5 deg
             # Roll (rx) between -30 deg and 30 deg
             # Yaw (rz) unconstrained
-            axis_l = np.array([np.deg2rad(-10), np.deg2rad(-10), -np.pi / 2])
-            axis_u = np.array([np.deg2rad(10), np.deg2rad(-5), np.pi / 2])
+            axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
+            axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
             waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
         else:
             # For first and last segments, allow larger range to transition
@@ -369,8 +360,8 @@ if __name__ == "__main__":
             # Pitch (ry) between -30 deg and 10 deg (slight nose up for braking)
             # Roll (rx) between -30 deg and 30 deg
             # Yaw (rz) unconstrained
-            axis_l = np.array([-np.deg2rad(30), np.deg2rad(-30), -np.pi])
-            axis_u = np.array([np.deg2rad(30), np.deg2rad(10), np.pi])
+            axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
+            axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
             waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
 
         ineq_right = ineq_left
@@ -439,7 +430,7 @@ if __name__ == "__main__":
             # transform_inv = np.linalg.inv(transform)
             # frame.set_transform(transform_inv)
             qi = blast_ctrl.q(ti)[0]
-            # print(qi[3:])
+            # print(blast_ctrl.qdd(ti)[0][3:])
             orientation = get_rotation_matrix(
                 qi[3:]
             )  # R.from_euler("zyz", qi[3:]).as_matrix()

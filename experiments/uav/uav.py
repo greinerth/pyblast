@@ -231,20 +231,20 @@ if __name__ == "__main__":
                 U += Uij
 
     uav_dynamics = UAVDynamics(mass=2.0)
-    tau_l = np.array([-40.0 / np.sqrt(3), -40.0 / np.sqrt(3), 0.0])
-    tau_u = np.array([40.0 / np.sqrt(3), 40.0 / np.sqrt(3), 40.0 / np.sqrt(3)])
+    tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
+    tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 8.0])
     qdd_l = np.array([-10.0, -10.0, -9.0])
     qdd_u = np.array([10.0, 10.0, 15.0])
 
     degree: int = 3
-    ncollocation: int = 128
+    ncollocation: int = 512
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
     gamma_0: float = 1e-3
     gamma_1: float = 0.0
     gamma_2: float = 1e-6
     sdot_max: float = 0.0125
-    maxiter: int = 100
+    maxiter: int = 15
 
     S = fpp.SafeSet(L, U, solver="MOSEK")
 

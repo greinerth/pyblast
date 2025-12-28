@@ -9,7 +9,6 @@ from meshcat.animation import Animation
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
-from pyblast.basedynamics import BaseDynamics
 from pyblast.blast import BLAST, BLASTControl
 
 
@@ -26,104 +25,51 @@ def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
     return R.from_euler("zyx", [psi, theta, phi]).as_matrix()
 
 
-class UAVDynamics(BaseDynamics):
-    def __init__(self, mass: float, diag_intertia: np.ndarray[float]) -> None:
-        super().__init__()
-        if diag_intertia.ndim != 1 or diag_intertia.shape[0] != 3:
+class UAVDynamics:
+    def __init__(self, mass: float, diag_inertia: np.ndarray) -> None:
+        """
+        mass: UAV mass (kg)
+        diag_inertia: Diagonal elements of the inertia tensor [Ixx, Iyy, Izz]
+        """
+        if diag_inertia.ndim != 1 or diag_inertia.shape[0] != 3:
             msg = "Expected diagonal inertia matrix of shape (3,)!"
             raise ValueError(msg)
 
-        self._inertia = np.abs(diag_intertia)
+        self._inertia = np.diag(np.abs(diag_inertia))  # 3x3 diagonal matrix
         self._mass = abs(mass)
 
-    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float, float]:
-        # The mass matrix for a 6-DOF rigid body with dq = [v_world, omega_body]
-        # is block diagonal with the upper-left being mass * identity and the
-        # lower-right being the inertia tensor in the body frame.
-        # print(q)
+    def inertia(self, q: np.ndarray) -> np.ndarray:
+        """
+        Calculates the Generalized Mass Matrix M(q) (6x6).
+        q: [x, y, z, phi, theta, psi]
+        """
+        # 1. Translational Block (World Frame)
+        # M_trans = mass * Identity(3)
+        del q
+        return self._mass * np.eye(3)
 
-        upper_left = self._mass * get_rotation_matrix(q[3:])[:, -1]
-        lower_right = np.diag(self._inertia) @ self._a(q[3:])
-        return np.block(
-            [
-                [upper_left, np.zeros((3,))],
-                [np.zeros((3, 3)), lower_right],
-            ]
-        )
+    def coriolis(self, q: np.ndarray, dq: np.ndarray) -> np.ndarray:
+        """
+        Calculates the Coriolis and Centrifugal vector C(q, dq) * dq.
+        q:  [x, y, z, phi, theta, psi]
+        dq: [vx, vy, vz, dphi, dtheta, dpsi]
+        """
+        del q
+        del dq
+        return np.zeros(3)
 
-    def coriolis(
-        self, q: np.ndarray[float], dq: np.ndarray[float]
-    ) -> np.ndarray[float]:
-        # With dq = [v_body, omega_body], the Coriolis vector has both
-        # translational and rotational components.
-        # v_body = dq[:3]
-        # omega_body = dq[3:]
-
-        out = np.zeros(4)
-        # Translational term: m * (omega_body x v_body)
-        # out[:3] = self._mass * np.cross(omega_body, v_body)
-        # Rotational term: omega_body x (I_body * omega_body)
-        rot = get_rotation_matrix(q[3:])
-
-        a_theta_dot = self._a(q[3:]) @ dq[3:]
-        # v_body = rot.T @ dq[:3]
-        gyro = -self._mass * rot.T @ np.cross(a_theta_dot, dq[:3])
-
-        j_a_dot_theta_dot = np.linalg.multi_dot(
-            [
-                np.diag(self._inertia),
-                self._a_dot(q[3:], dq[3:]),
-                dq[3:],
-            ]
-        )
-        out[0] = gyro[2]
-        out[1:] = j_a_dot_theta_dot + np.cross(a_theta_dot, self._inertia * a_theta_dot)
-        return out
-
-    def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
-        # To express the gravity force in the body frame, we must rotate the
-        # world-frame gravity vector using the current orientation.
-        rot = get_rotation_matrix(q[3:])
-        g_world = np.array([0.0, 0.0, -self._mass * 9.81])
-        g_body = -rot.T @ g_world
-
-        out = np.zeros(4)
-        out[0] = g_body[2]
-        return out
-
-    def _a(self, q: np.ndarray[float]) -> np.ndarray[float]:
-        out = np.eye(3)
-        phi = q[0]
-        theta = q[1]
-        s_theta = np.sin(theta)
-        c_theta = np.cos(theta)
-        s_phi = np.sin(phi)
-        c_phi = np.cos(phi)
-
-        # psi = q[2]
-        out[0, 2] = -s_theta
-        out[1, 1] = c_phi
-        out[1, 2] = c_theta * s_phi
-        out[2, 1] = -s_phi
-        out[2, 2] = c_theta * c_phi
-        return out
-
-    def _a_dot(self, q: np.ndarray[float], dq: np.ndarray[float]) -> np.ndarray[float]:
-        phi = q[0]
-        theta = q[1]
-        phi_dot = dq[0]
-        theta_dot = dq[1]
-        c_theta = np.cos(theta)
-        s_theta = np.sin(theta)
-        c_phi = np.cos(phi)
-        s_phi = np.sin(phi)
-
-        out = np.zeros((3, 3))
-        out[0, 2] = theta_dot * c_theta
-        out[1, 1] = -phi_dot * s_phi
-        out[1, 2] = phi_dot * c_phi * c_theta - theta_dot * s_theta * s_phi
-        out[2, 1] = -phi_dot * c_phi
-        out[2, 2] = -theta_dot * s_theta * c_phi - phi_dot * s_phi * c_theta
+    def gravity(self, q: np.ndarray) -> np.ndarray:
+        """
+        Calculates the Generalized Gravity Vector G(q).
+        Assumes Z-axis points UP (ENU convention).
+        Gravity acts in -Z direction.
+        """
+        # Translational Potential Energy U = m * g * z
+        # G = dU/dq = [0, 0, m*g, ... 0]
+        # This is the force REQUIRED to compensate gravity.
+        del q
+        out = np.zeros(3)
+        out[2] = self._mass * 9.81
         return out
 
 
@@ -208,23 +154,9 @@ def bush(village, i, j):
     return L, U
 
 
-# function that computes the initial time steps
-# given the polygonal curve C and the traversal time T
-# assumes that: i) the central segments are traveled at
-# constant speed, ii) the first and the last at
-# constant 6th derivatives, iii) the boundary conditions
-# are met, iv) the curve is cont. diff. 4 times
-def init_times(C, T):
-    c = 1.75
-    norms = np.linalg.norm(C[1:] - C[:-1], axis=1)
-    d = sum(norms[1:-1]) + c * (norms[0] + norms[-1])
-    trav_times = T * norms / d
-    trav_times[0] *= c
-    trav_times[-1] *= c
-    return trav_times
-
-
-def differential_flatness(p, pdd, yaw=np.pi / 4):
+def differential_flatness(
+    p: np.ndarray[float], pdd: np.ndarray[float], yaw=np.pi / 4
+) -> np.ndarray[float, float]:
     g = np.array([0, 0, 9.81])
     xC = np.array([np.cos(yaw), np.sin(yaw), 0])
     T = np.eye(4)
@@ -293,31 +225,22 @@ if __name__ == "__main__":
                 L += Lij
                 U += Uij
 
-    uav_dynamics = UAVDynamics(mass=2.0, diag_intertia=np.array([0.03, 0.03, 0.06]))
-    # Constraints for aggressive, time-optimal flight
-    tau_l = np.array([0.0, -3, -3, -1.0])
-    tau_u = np.array([40.0, 3, 3, 1.0])
-    # Increased velocities for aggressive movement
-    qd_u = np.array([20.0, 20.0, 8.0, 5.0, 5.0, 2.5])
-    # Increased accelerations for aggressive movement
-    qdd_l = np.array([-10.0, -10.0, -9.0, -50.0, -50.0, -15.0])
-    qdd_u = np.array([10.0, 10.0, 15.0, 50.0, 50.0, 15.0])
-    # Loosening attitude limits to test if they are the cause of the issue.
-    axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
-    axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
+    uav_dynamics = UAVDynamics(mass=2.0, diag_inertia=np.array([0.03, 0.03, 0.06]))
+    tau_l = np.array([-40.0, -40.0, 0.0])
+    tau_u = np.array([40.0, 40.0, 40.0])
+    qd_u = np.array([20.0, 20.0, 8.0])
+    qdd_l = np.array([-10.0, -10.0, -9.0])
+    qdd_u = np.array([10.0, 10.0, 15.0])
+
     degree: int = 3
     ncollocation: int = 128
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
     gamma_0: float = 1e-3
-    gamma_1: float = 0
+    gamma_1: float = 0.0
     gamma_2: float = 1e-6
-    sdot_max: float = 0.05
+    sdot_max: float = 0.0125
     maxiter: int = 100
-    # offline preprocessing
-    # this will take a while if using Clarabel as a solver
-    # for the optimization of the representative points
-    # (for better performance consider using Mosek
-    # by passing solver='MOSEK')
+
     S = fpp.SafeSet(L, U, solver="MOSEK")
 
     # TODO: Implement BLAST here!
@@ -329,63 +252,19 @@ if __name__ == "__main__":
     safe_polytopes = []
     num_segments = len(box_seq)
     waypoints = np.array(traj)
-    waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
+    # waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
 
-    for i, seq in enumerate(box_seq):
+    for _, seq in enumerate(box_seq):
         # logging.info(seq)
         low = np.array(S.B.boxes[seq].l, dtype=np.float32)
         high = np.array(S.B.boxes[seq].u, dtype=np.float32)
-
-        # low[-1] += 1e-3
-        # high[-1] -= 1e-3
-        # print(low, high)
 
         identity = np.eye(3)
         # box constraints of environment
         ineq_left = np.concatenate([identity, -identity], axis=0)
         box_ineq_constr = np.concatenate([high, -low], axis=0)
-
-        is_intermediate_segment = i > 0 and i < len(box_seq) - 1
-        if is_intermediate_segment:
-            # Enforce forward tilt (negative pitch) for intermediate segments
-            # Pitch (ry) between -30 deg and -5 deg
-            # Roll (rx) between -30 deg and 30 deg
-            # Yaw (rz) unconstrained
-            axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
-            axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
-            waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
-        else:
-            # For first and last segments, allow larger range to transition
-            # from/to upright position.
-            # Pitch (ry) between -30 deg and 10 deg (slight nose up for braking)
-            # Roll (rx) between -30 deg and 30 deg
-            # Yaw (rz) unconstrained
-            axis_l = np.array([np.deg2rad(-30), np.deg2rad(-30), -np.pi / 2])
-            axis_u = np.array([np.deg2rad(30), np.deg2rad(30), np.pi / 2])
-            waypoints[i, 3:] = RNG.uniform(axis_l, axis_u)
-
-        ineq_right = ineq_left
-        orientation_ineq_constr = np.concatenate([axis_u, -axis_l], axis=0)
-
-        ineq_mat = np.block(
-            [
-                [ineq_left, np.zeros_like(ineq_left)],
-                [np.zeros_like(ineq_right), ineq_right],
-            ]
-        )
-        b_total = np.concatenate([box_ineq_constr, orientation_ineq_constr], axis=0)
-        # print(ineq_mat, b_total)
-        safe_set = np.concatenate([ineq_mat, -b_total[:, None]], axis=1)
+        safe_set = np.concatenate([ineq_left, -box_ineq_constr[:, None]], axis=1)
         safe_polytopes.append(safe_set)
-
-        # safe_polytopes.append(fpp.Polytope(low, high))
-
-    # waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
-    # waypoints = np.concatenate(
-    #     [waypoints, RNG.uniform(axis_l, axis_u, size=waypoints.shape)], axis=1
-    # )
-    waypoints[0, 3:] = 0
-    waypoints[-1, 3:] = 0
 
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
     bspline, socp = blast.solve(
@@ -430,15 +309,10 @@ if __name__ == "__main__":
             # transform_inv = np.linalg.inv(transform)
             # frame.set_transform(transform_inv)
             qi = blast_ctrl.q(ti)[0]
-            # print(blast_ctrl.qdd(ti)[0][3:])
-            orientation = get_rotation_matrix(
-                qi[3:]
-            )  # R.from_euler("zyz", qi[3:]).as_matrix()
-            # print(orientation)
-            position = qi[:3]
-            transform = np.eye(4)
-            transform[:3, :3] = orientation
-            transform[:3, -1] = position
+            qddi = blast_ctrl.qdd(ti)[0]
+            transform = differential_flatness(qi, qddi, 0.0)
+
+            # orientation = differential_flatness()
             # print(f"At time {ti:.2f}, position: {position}, orientation:\n{orientation}")
             frame["uav"].set_transform(transform)
 

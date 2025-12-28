@@ -26,22 +26,21 @@ def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
 
 
 class UAVDynamics:
-    def __init__(self, mass: float, diag_inertia: np.ndarray) -> None:
-        """
-        mass: UAV mass (kg)
-        diag_inertia: Diagonal elements of the inertia tensor [Ixx, Iyy, Izz]
-        """
-        if diag_inertia.ndim != 1 or diag_inertia.shape[0] != 3:
-            msg = "Expected diagonal inertia matrix of shape (3,)!"
-            raise ValueError(msg)
+    def __init__(self, mass: float) -> None:
+        """Simple UAV class
 
-        self._inertia = np.diag(np.abs(diag_inertia))  # 3x3 diagonal matrix
+        :param mass: mass of the UAV
+        :type mass: float
+        """
         self._mass = abs(mass)
 
     def inertia(self, q: np.ndarray) -> np.ndarray:
-        """
-        Calculates the Generalized Mass Matrix M(q) (6x6).
-        q: [x, y, z, phi, theta, psi]
+        """Calculate inertia of UAV
+
+        :param q: Unused
+        :type q: np.ndarray
+        :return: Inertia
+        :rtype: np.ndarray
         """
         # 1. Translational Block (World Frame)
         # M_trans = mass * Identity(3)
@@ -49,20 +48,26 @@ class UAVDynamics:
         return self._mass * np.eye(3)
 
     def coriolis(self, q: np.ndarray, dq: np.ndarray) -> np.ndarray:
-        """
-        Calculates the Coriolis and Centrifugal vector C(q, dq) * dq.
-        q:  [x, y, z, phi, theta, psi]
-        dq: [vx, vy, vz, dphi, dtheta, dpsi]
+        """Calculate Coriolis/Centrifugal forces
+
+        :param q: unused
+        :type q: np.ndarray
+        :param dq: unused
+        :type dq: np.ndarray
+        :return: 3d vector of zeros
+        :rtype: np.ndarray
         """
         del q
         del dq
         return np.zeros(3)
 
     def gravity(self, q: np.ndarray) -> np.ndarray:
-        """
-        Calculates the Generalized Gravity Vector G(q).
-        Assumes Z-axis points UP (ENU convention).
-        Gravity acts in -Z direction.
+        """Calculate the gravity vector
+
+        :param q: unused
+        :type q: np.ndarray
+        :return: gravity vector
+        :rtype: np.ndarray
         """
         # Translational Potential Energy U = m * g * z
         # G = dU/dq = [0, 0, m*g, ... 0]

@@ -230,9 +230,9 @@ if __name__ == "__main__":
                 L += Lij
                 U += Uij
 
-    uav_dynamics = UAVDynamics(mass=2.0, diag_inertia=np.array([0.03, 0.03, 0.06]))
-    tau_l = np.array([-40.0, -40.0, 0.0])
-    tau_u = np.array([40.0, 40.0, 40.0])
+    uav_dynamics = UAVDynamics(mass=2.0)
+    tau_l = np.array([-40.0 / np.sqrt(3), -40.0 / np.sqrt(3), 0.0])
+    tau_u = np.array([40.0 / np.sqrt(3), 40.0 / np.sqrt(3), 40.0 / np.sqrt(3)])
     qd_u = np.array([20.0, 20.0, 8.0])
     qdd_l = np.array([-10.0, -10.0, -9.0])
     qdd_u = np.array([10.0, 10.0, 15.0])

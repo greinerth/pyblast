@@ -182,17 +182,16 @@ class BLAST:
             ttime = timeopt.time
             if not init:
                 prev_ttime = ttime
-                gamma = gamma * gamma_scale
+                # gamma = gamma * gamma_scale
                 init = True
                 time_variation = float("inf")
             else:
                 time_variation = ttime - prev_ttime
-
-            gamma = (
-                gamma * gamma_scale
-                if time_variation > 0  # prev_time_variation
-                else gamma / gamma_scale
-            )
+                gamma = (
+                    gamma * gamma_scale
+                    if time_variation > 0  # prev_time_variation
+                    else gamma / gamma_scale
+                )
             ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
             try:
                 ctrlpointopt.solve()

@@ -347,18 +347,18 @@ if __name__ == "__main__":
     uav_dynamics = UAVDynamics(mass=2.0)
     tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
     tau_u = -tau_l
-    qd_u = np.array([20.0, 20.0, 8.0])
-    qdd_l = np.array([-10.0, -10.0, -9.0])
-    qdd_u = np.array([10.0, 10.0, 15.0])
+    qd_u = np.array([20.0, 20.0, 2])
+    qdd_l = np.array([-5, -5, -9])
+    qdd_u = np.array([5, 5, 15])
 
     degree: int = 3
-    ncollocation: int = 256
+    ncollocation: int = 1024
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
-    gamma_0: float = 1e-2
-    gamma_1: float = 1.0
+    gamma_0: float = 1e-6
+    gamma_1: float = 1e-6
     gamma_2: float = 1e-6
-    sdot_max: float = 0.0125
-    maxiter: int = 5
+    sdot_max: float = 0.02
+    maxiter: int = 15
 
     S = fpp.SafeSet(L, U, solver="MOSEK")
 
@@ -373,7 +373,7 @@ if __name__ == "__main__":
     waypoints = np.array(traj)
     # waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
 
-    for _, seq in enumerate(box_seq):
+    for i, seq in enumerate(box_seq):
         # logging.info(seq)
         low = np.array(S.B.boxes[seq].l, dtype=np.float32)
         high = np.array(S.B.boxes[seq].u, dtype=np.float32)
@@ -385,6 +385,8 @@ if __name__ == "__main__":
         safe_set = np.concatenate([ineq_left, -box_ineq_constr[:, None]], axis=1)
         safe_polytopes.append(safe_set)
 
+        village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
+
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
     bspline, socp = blast.solve(
         degree,
@@ -395,14 +397,25 @@ if __name__ == "__main__":
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         sdot_max=sdot_max,
-        eps=1e-9,
-        solver="MOSEK",
+        eps=1e-6,
+        solver="CLARABEL",
         # max_iter=100,
         maxiter=maxiter,
         # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
+        time_threshold=1e-6,
     )
+
     blast_ctrl = BLASTControl(socp, bspline)
+    s = socp.s
+    b = socp.b
+    s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
+    b_k_plus_1_div_2 = b[:-1] + (b[1:] - b[:-1]) / 2.0
+    qdot = blast_ctrl.qd(s_k_plus_1_div_2)
+
+    msk = (qdot >= -qd_u[None]) & (qdot <= qd_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == qdot.shape[1], "Velocity constraints violated!"
 
     # on-board animation of the flight
     fps = 30
@@ -416,6 +429,8 @@ if __name__ == "__main__":
     # t_samples = np.linspace(0, socp.time, 1000)
     dt = 1.0 / fps
     total = socp.time
+    msg = f"BLAST total time: {total:.4f} [s]"
+    logging.info(msg)
     nsamples = int(total / dt)
     t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:, :3]

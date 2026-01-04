@@ -304,6 +304,8 @@ if __name__ == "__main__":
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
 
     logging.basicConfig(level=logging.INFO)
+    import pyvista as pv
+
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()
 
@@ -484,13 +486,13 @@ if __name__ == "__main__":
     svals = np.linspace(0.0, 1.0, n_svals)
     lines = ctrl.q(svals)
 
-    for i in range(lines.shape[0] - 1):
-        left = lines[i]
-        right = lines[i + 1]
-        mesh = pv.Line(left, right)
-        plotter.add_mesh(
-            mesh, color="white", line_width=5, render_lines_as_tubes=True, opacity=1.0
-        )
+    # for i in range(lines.shape[0] - 1):
+    #     left = lines[i]
+    #     right = lines[i + 1]
+    #     mesh = pv.Line(left, right)
+    #     plotter.add_mesh(
+    #         mesh, color="white", line_width=5, render_lines_as_tubes=True, opacity=1.0
+    #     )
     plotter.add_lines(lines, color="white", width=5)
     plotter.add_mesh(cube, opacity=0.25, show_edges=True, color="gray", line_width=5)
     # plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")

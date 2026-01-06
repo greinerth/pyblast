@@ -252,6 +252,12 @@ if __name__ == "__main__":
         help="Gamma scaling factor [default: 2.0]",
     )
     parser.add_argument(
+        "--lambda_smooth",
+        type=float,
+        default=1.0,
+        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    )
+    parser.add_argument(
         "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
 
@@ -302,6 +308,7 @@ if __name__ == "__main__":
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
+    lambda_smooth: float = abs(args.lambda_smooth)
 
     logging.basicConfig(level=logging.INFO)
     import pyvista as pv
@@ -481,6 +488,7 @@ if __name__ == "__main__":
         time_threshold=timevar,
         eps=eps,
         gamma_0_scale=gamma_scale,
+        lambda_smooth=lambda_smooth,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     svals = np.linspace(0.0, 1.0, n_svals)

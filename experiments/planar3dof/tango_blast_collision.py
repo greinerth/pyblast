@@ -71,7 +71,9 @@ def fkine(
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
-    parser = ArgumentParser("Test simple B-Spline scenario")
+    parser = ArgumentParser(
+        "Test simple B-Spline scenario with collisions in task space"
+    )
     parser.add_argument(
         "-i",
         "--maxiter",
@@ -133,6 +135,13 @@ def main() -> None:
     )
 
     parser.add_argument(
+        "--lambda_smooth",
+        type=float,
+        default=1.0,
+        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    )
+
+    parser.add_argument(
         "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
     parser.add_argument(
@@ -166,6 +175,7 @@ def main() -> None:
     gamma_tt = abs(args.gamma_tt)
     gamma_obstacle = abs(args.gamma_obst)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
+    lambda_smooth = abs(args.lambda_smooth)
 
     n_obstacles: int = 30000
     n_configs: int = 30000
@@ -469,6 +479,7 @@ def main() -> None:
         time_threshold=timevar,
         eps=eps,
         gamma_0_scale=gamma_scale,
+        lambda_smooth=lambda_smooth,
     )
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     svals = np.linspace(0.0, 1.0, n_svals)

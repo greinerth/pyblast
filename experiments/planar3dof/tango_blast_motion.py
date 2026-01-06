@@ -92,7 +92,9 @@ if __name__ == "__main__":
     robot_dynamics = Planar3DofDynamics()
 
     # robot = rtb.models.DH.Planar3()
-    gamma = 0.1
+    gamma = 1e-6
+    lambda_smooth = 1.0
+    sdot_max = 0.1
     l1 = robot_dynamics.robot.l1
     l2 = robot_dynamics.robot.l2
     l3 = robot_dynamics.robot.l3
@@ -202,12 +204,13 @@ if __name__ == "__main__":
         4,
         cvxsets_in,
         waypoints,
-        gamma_0=1e-3,
-        gamma_1=0.0,
+        gamma_0=gamma,
+        gamma_1=1e-6,
         gamma_2=1e-6,
+        lambda_smooth=lambda_smooth,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.05,
-        # verbose=True,
+        sdot_max=sdot_max,
+        # verbose=True
         solver="CLARABEL",
         maxiter=100,
         time_threshold=1e-3,

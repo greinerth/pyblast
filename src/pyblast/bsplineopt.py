@@ -449,12 +449,10 @@ class CtrlPointOpt:
         return (m1 + m3 - (m2 + m2.T)).tocsc()
 
     def _get_diff_penalty_matrix(self, n: int, m: int) -> spmatrix:
-        matl = -eye(m, format="csc")
-        matr = eye(m, format="csc")
-        mat = hstack([matl, matr], format="csc")
-        res = kron(mat, eye(n), format="csc")
-        # print(res.shape)
-        return res @ res.T
+        mat_a = -eye((n - 1) * m, n * m, k=0, format="csc")
+        mat_b = eye((n - 1) * m, n * m, k=m, format="csc")
+        res = mat_a + mat_b
+        return res.T @ res
 
     def update_problem(
         self,

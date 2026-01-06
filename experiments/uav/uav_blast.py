@@ -344,7 +344,7 @@ if __name__ == "__main__":
     # L[row, col] = _L[row, col]
     # U[row, col] = _U[row, col]
 
-    uav_dynamics = UAVDynamics(mass=2.0)
+    uav_dynamics = UAVDynamics(mass=0.95)
     tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
     tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 2])
@@ -352,12 +352,14 @@ if __name__ == "__main__":
     qdd_u = np.array([5, 5, 15])
 
     degree: int = 3
-    ncollocation: int = 1024
+    ncollocation: int = 512
     # Objective: Minimize time (gamma_0) and remove smoothness penalties.
-    gamma_0: float = 1e-6
+    gamma_0: float = 1e-2
     gamma_1: float = 1e-6
     gamma_2: float = 1e-6
     sdot_max: float = 0.02
+    lambda_smooth: float = 1e-4
+
     maxiter: int = 15
 
     S = fpp.SafeSet(L, U, solver="MOSEK")
@@ -404,6 +406,7 @@ if __name__ == "__main__":
         # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
         time_threshold=1e-6,
+        lambda_smooth=lambda_smooth,
     )
 
     blast_ctrl = BLASTControl(socp, bspline)

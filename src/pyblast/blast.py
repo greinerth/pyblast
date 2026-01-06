@@ -86,6 +86,7 @@ class BLAST:
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
         gamma_0_scale: float = 2.0,
+        lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 0.25,
@@ -121,6 +122,8 @@ class BLAST:
         :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
             'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
         :type gamma_0_scale: float, optional
+        :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
+        :type lambda_smooth: float, optional
         :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
         :type sdot_start: float, optional
         :param sdot_final: Final velocity of time optimal path, defaults to 0.0
@@ -142,6 +145,7 @@ class BLAST:
             dummy.evaluate,
             mproc=mproc,
             eps=eps,
+            lamb=lambda_smooth,
             osqp_settings=osqp_settings,
         )
         try:
@@ -192,7 +196,9 @@ class BLAST:
                     if time_variation > 0  # prev_time_variation
                     else gamma / gamma_scale
                 )
-            ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
+            ctrlpointopt.update_bfunc(
+                timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
+            )
             try:
                 ctrlpointopt.solve()
             except OSQPException as e:

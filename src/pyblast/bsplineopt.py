@@ -365,6 +365,11 @@ class CtrlPointOpt:
     :type mproc: int, optional
     :param eps: Approximation error threshold for integration, defaults to 1e-8
     :type eps: float, optional
+    :param gamma: Proximal operator parameter, which controls how far the optimization
+        is allowed to deviate from a previous solution; defaults to 1e-6
+    :type gamma: float, optional
+    :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
+    :type lamb: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
@@ -380,6 +385,7 @@ class CtrlPointOpt:
         /,
         mproc: int = 8,
         eps: float = 1e-8,
+        lamb: float = 0.5 * 1e-3,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ):
@@ -402,6 +408,7 @@ class CtrlPointOpt:
             mproc=mproc,
             eps=eps,
             x0=x0,
+            lamb=lamb,
             osqp_settings=osqp_settings,
         )
 
@@ -441,6 +448,14 @@ class CtrlPointOpt:
 
         return (m1 + m3 - (m2 + m2.T)).tocsc()
 
+    def _get_diff_penalty_matrix(self, n: int, m: int) -> spmatrix:
+        matl = -eye(m, format="csc")
+        matr = eye(m, format="csc")
+        mat = hstack([matl, matr], format="csc")
+        res = kron(mat, eye(n), format="csc")
+        # print(res.shape)
+        return res @ res.T
+
     def update_problem(
         self,
         degree: int,
@@ -450,6 +465,8 @@ class CtrlPointOpt:
         /,
         mproc: int = 8,
         eps: float = 1e-8,
+        gamma: float = 1e-6,
+        lamb: float = 1e-6,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ) -> CtrlPointOpt:
@@ -468,6 +485,11 @@ class CtrlPointOpt:
         :type mproc: int, optional
         :param eps: Approximation error threshold for integration, defaults to 1e-8
         :type eps: float, optional
+        :param gamma: Proximal operator parameter, which controls how far the optimization
+            is allowed to deviate from a previous solution; defaults to 1e-6
+        :type gamma: float, optional
+        :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
+        :type lamb: float, optional
         :param x0: Initial control points, defaults to None
         :type x0: np.ndarray[float] | None, optional
         :param osqp_settings: Additional settings for OSQP, defaults to None
@@ -565,6 +587,16 @@ class CtrlPointOpt:
             osqp_settings = {"verbose": False}
 
         self._osqp_settings = osqp_settings
+        gamma = abs(gamma)
+        lamb = abs(lamb)
+
+        if gamma >= 0:
+            pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+
+        if lamb >= 0:
+            pmat = pmat + lamb * self._get_diff_penalty_matrix(
+                self._x0.shape[0] // ctrldim, ctrldim
+            )
 
         self._problem.setup(
             P=pmat,
@@ -590,7 +622,11 @@ class CtrlPointOpt:
         return res
 
     def update_bfunc(
-        self, b_func: Callable[[float], float], eps: float = 1e-8, gamma: float = 1e-6
+        self,
+        b_func: Callable[[float], float],
+        eps: float = 1e-8,
+        gamma: float = 1e-6,
+        lamb: float = 1e-6,
     ) -> CtrlPointOpt:
         """Update bfunc which controls the time traversal of the trajectory
 
@@ -601,6 +637,8 @@ class CtrlPointOpt:
         :param gamma: Proximal operator parameter, which controls how far the optimization
             is allowed to deviate from a previous solution; defaults to 1e-6
         :type gamma: float, optional
+        :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
+        :type lamb: float, optional
         :raises ValueError: If the numerical approximation error during the integration is too high
         :return: Reference to the CtrlPointOpt object
         :rtype: CtrlPointOpt
@@ -615,10 +653,21 @@ class CtrlPointOpt:
             raise ValueError(msg)
 
         gamma = abs(gamma)
+        lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
+
+        if gamma >= 0:
+            pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+
+        if lamb >= 0:
+            pmat = pmat + lamb * self._get_diff_penalty_matrix(
+                self._x0.shape[0] // ctrldim, ctrldim
+            )
+
+        # print(pmat.shape)
         dvec = -gamma * self._x0
         self._problem.setup(
-            P=pmat + gamma * eye(pmat.shape[1], format="csc"),
+            P=pmat,
             q=dvec,
             A=self._amat,
             l=self._lb,

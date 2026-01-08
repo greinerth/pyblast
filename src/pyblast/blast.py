@@ -113,11 +113,9 @@ class BLAST:
         :type time_threshold: float, optional
         :param gamma_0: Initial tuning parameter :math:`\gamma_0`; Controls the trust in the current trajectory, defaults to 1e-6.
         :type gamma_0: float, optional
-        :param gamma_1: Tuning parameter :math:`\gamma_1`.
-        Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
+        :param gamma_1: Tuning parameter :math:`\gamma_1`. Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
         :type gamma_1: float, optional
-        :param gamma_2: Tuning parameter :math:`\gamma_2`.
-            Used for controlling smoothness of the torque, defaults to 1e-6
+        :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
         :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
             'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
@@ -271,7 +269,7 @@ class BLASTControl:
         return self._ctrl(np.atleast_1d(s), nu=0, extrapolate=False)
 
     def qd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]
+        r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]`
 
         :param s: Controlparameter which controls the traversal of the trajectory
         :type s: float | np.ndarray[float]

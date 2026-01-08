@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from argparse import ArgumentParser
 
 import fastpathplanning as fpp
 import numpy as np
@@ -107,7 +108,7 @@ def walk(m):
     return np.array(starts), np.array(ends), np.array(blocks)
 
 
-def building(village, i, j, m):
+def building(village, i, j, m, r_uav, village_height):
     starts, ends, blocks = walk(m)
     offset = np.array([i, j]) + 0.5
     starts += offset
@@ -147,7 +148,7 @@ def outer_box(bounds, x, y, r, zmin, zmax):
     return valid_L, valid_U
 
 
-def tree(village, i, j, bounds):
+def tree(village, i, j, bounds, r_uav, village_height):
     xmin, xmax, ymin, ymax = bounds
     name = f"tree_{i}_{j}"
     r = 0.5 - r_uav - 0.05  # Radius of foliage.
@@ -194,7 +195,7 @@ def tree(village, i, j, bounds):
     return L, U
 
 
-def bush(village, i, j, bounds):
+def bush(village, i, j, bounds, r_uav, village_height):
     xmin, xmax, ymin, ymax = bounds
     name = f"bush_{i}_{j}"
     r = RNG.uniform(low=0.1, high=0.35)  # Radius.
@@ -239,8 +240,87 @@ def differential_flatness(
     return T
 
 
-if __name__ == "__main__":
+def main() -> None:
+    parser = ArgumentParser("Test simple B-Spline scenario")
+    parser.add_argument(
+        "-i",
+        "--maxiter",
+        type=int,
+        default=100,
+        help="Maximum number of iterations [default: 100]",
+    )
+    parser.add_argument(
+        "-e",
+        "--eps",
+        type=float,
+        default=1e-8,
+        help="Integration error threshold [default: 1e-8]",
+    )
+    parser.add_argument(
+        "-g",
+        "--gamma",
+        type=float,
+        default=1e-6,
+        help="Initial proximal operator parameter [default: 1e-6]",
+    )
+    parser.add_argument(
+        "-t",
+        "--timevar",
+        type=float,
+        default=1e-3,
+        help="Time variation threshold [default: 1e-3]",
+    )
+    parser.add_argument(
+        "-s",
+        "--gamma_scale",
+        type=float,
+        default=2.0,
+        help="Gamma scaling factor [default: 2.0]",
+    )
+    parser.add_argument(
+        "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
+    )
+
+    parser.add_argument(
+        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
+    )
+    parser.add_argument(
+        "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
+    )
+    parser.add_argument(
+        "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+    )
+    parser.add_argument(
+        "--lambda_smooth",
+        type=float,
+        default=1.0,
+        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    )
+
+    parser.add_argument(
+        "--n_collocation",
+        type=int,
+        default=512,
+        help="Number of collocation points [default: 512]",
+    )
+
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger(__name__)
+
+    maxiter: int = min(max(args.maxiter, 1), 100)
+    eps: float = abs(args.eps)
+    gamma: float = abs(args.gamma)
+    timevar: float = abs(args.timevar)
+    gamma_scale: float = abs(args.gamma_scale)
+    degree: int = min(max(args.degree, 2), 10)
+    gamma_1: float = abs(args.gamma_1)
+    gamma_2: float = abs(args.gamma_2)
+    gamma_scale: float = abs(args.gamma_scale)
+    sdot_max: float = abs(args.sdot_max)
+    n_collocation: int = min(max(args.n_collocation, 32), 1024)
+
+    lambda_smooth = abs(args.lambda_smooth)
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
@@ -259,24 +339,20 @@ if __name__ == "__main__":
 
     # village ground
     c_ground = (0.7, 1, 0.7)  # color
-    ground = village.ground(village_side, c_ground)
+    village.ground(village_side, c_ground)
 
     # start and ending platforms
     r_platform = 0.15  # radius
     c_platform = (1, 1, 1)  # color
-    start_platform = village.platform(
-        "start_platform", *p_init[:2], r_platform, c_platform
-    )
-    goal_platform = village.platform(
-        "goal_platform", *p_term[:2], r_platform, c_platform
-    )
+    village.platform("start_platform", *p_init[:2], r_platform, c_platform)
+    village.platform("goal_platform", *p_term[:2], r_platform, c_platform)
 
     # buildings
     blocks = []
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4))
+                blocks.append(building(village, i, j, 4, r_uav, village_height))
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -320,11 +396,11 @@ if __name__ == "__main__":
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds)
+                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds)
+                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
                     L += Lij
                     U += Uij
 
@@ -351,29 +427,15 @@ if __name__ == "__main__":
     qdd_l = np.array([-5, -5, -9])
     qdd_u = np.array([5, 5, 15])
 
-    degree: int = 3
-    ncollocation: int = 512
-    # Objective: Minimize time (gamma_0) and remove smoothness penalties.
-    gamma_0: float = 1e-3
-    gamma_1: float = 0.0
-    gamma_2: float = 1e-6
-    sdot_max: float = 0.1
-    lambda_smooth: float = 1.0
-
-    maxiter: int = 15
-
     S = fpp.SafeSet(L, U, solver="MOSEK")
 
-    # TODO: Implement BLAST here!
     discrete_planner = S.G.shortest_path(p_term)[0]
     box_seq = discrete_planner(p_init)[0]
-    # traj = solve_min_distance(S.B, box_seq, p_init, p_term)[0]
+
     box_seq, traj = iterative_planner(S.B, p_init, p_term, box_seq)[:2]
-    # print(traj.shape, len(box_seq))
+
     safe_polytopes = []
-    num_segments = len(box_seq)
     waypoints = np.array(traj)
-    # waypoints = np.concatenate([waypoints, np.zeros_like(waypoints)], axis=1)
 
     for i, seq in enumerate(box_seq):
         # logging.info(seq)
@@ -389,36 +451,45 @@ if __name__ == "__main__":
 
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
-    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, ncollocation)
+    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, n_collocation)
     bspline, socp = blast.solve(
         degree,
         safe_polytopes,
         # waypoints_with_orientation,
         waypoints,
-        gamma_0=gamma_0,
+        gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         sdot_max=sdot_max,
-        eps=1e-8,
+        eps=eps,
         solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
         # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
-        time_threshold=1e-3,
+        time_threshold=timevar,
+        gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
     )
 
     blast_ctrl = BLASTControl(socp, bspline)
     s = socp.s
-    b = socp.b
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
-    b_k_plus_1_div_2 = b[:-1] + (b[1:] - b[:-1]) / 2.0
     qdot = blast_ctrl.qd(s_k_plus_1_div_2)
 
     msk = (qdot >= -qd_u[None]) & (qdot <= qd_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == qdot.shape[1], "Velocity constraints violated!"
+
+    qdotdot = blast_ctrl.qdd(s_k_plus_1_div_2)
+    msk = (qdotdot >= qdd_l[None]) & (qdotdot <= qdd_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
+
+    tau = blast_ctrl.tau(s_k_plus_1_div_2)
+    msk = (tau >= tau_l[None]) & (tau <= tau_u[None])
+    msk = np.logical_and.reduce(msk, axis=0)
+    assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
     # on-board animation of the flight
     fps = 30
@@ -433,7 +504,7 @@ if __name__ == "__main__":
     dt = 1.0 / fps
     total = socp.time
     msg = f"BLAST total time: {total:.4f} [s]"
-    logging.info(msg)
+    logger.info(msg)
     nsamples = int(total / dt)
     t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:, :3]
@@ -467,3 +538,7 @@ if __name__ == "__main__":
 
     village.open()
     input("Press Enter to exit...")
+
+
+if __name__ == "__main__":
+    main()

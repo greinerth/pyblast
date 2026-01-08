@@ -189,10 +189,6 @@ def main() -> None:
             obstacles_in.append(obstacle)
         except scp.spatial._qhull.QhullError:
             continue
-        # obstacles.append(obstacle)
-    # obstacles_in = np.array(obstacles_in, dtype=ConvexHull)
-    # idx = prune_convex_hulls(obstacles_in)
-    # obstacles_in = obstacles_in[idx]
 
     sets = np.array(
         iris_convex_sets_mp(
@@ -209,13 +205,6 @@ def main() -> None:
     idx = prune_convex_hulls(hulls, iou_thresh=0.9, intersection_thresh=0.1)
     hulls = hulls[idx]
 
-    # labels, coreidx, dens = planner.dbscan(1)
-    # outliers = np.where(labels < 0)[0]
-    # nclasses = len(set(labels[labels >= 0].tolist()))
-    # msg = f"Identified {nclasses} subgraphs and {outliers.shape[0]} outliers!"
-    # logging.info(msg)
-    # msg = f"Densities: {dens}"
-    # logging.info(msg)
     delta = ub - lb
     center = lb + 0.5 * delta
 

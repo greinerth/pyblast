@@ -214,7 +214,7 @@ class Planar3DofDynamics(BaseDynamics):
     #     return torques
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = ArgumentParser("Test simple B-Spline scenario")
     parser.add_argument(
         "-i",
@@ -291,8 +291,7 @@ if __name__ == "__main__":
         help="Number of s values for plotting [default: 256]",
     )
     args = parser.parse_args()
-
-    logger = logging.getLogger(__name__)
+    logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
     eps: float = abs(args.eps)
@@ -309,9 +308,6 @@ if __name__ == "__main__":
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
     lambda_smooth: float = abs(args.lambda_smooth)
-
-    logging.basicConfig(level=logging.INFO)
-    import pyvista as pv
 
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()
@@ -407,7 +403,7 @@ if __name__ == "__main__":
     lines, sets_order = planner.get_trajectory()
     msg = f"Convex Set order: {sets_order}"
     logging.info(msg)
-    labels, coreidx, dens = planner.dbscan(1)
+    labels, _, dens = planner.dbscan(1)
     outliers = np.where(labels < 0)[0]
     nclasses = len(set(labels[labels >= 0].tolist()))
     msg = f"Identified {nclasses} subgraphs and {outliers.shape[0]} outliers!"
@@ -433,7 +429,7 @@ if __name__ == "__main__":
         faces = np.array(faces)
         poly = pv.PolyData(hull.points, faces)
 
-        actor = plotter.add_mesh(poly, color="blue", opacity=0.125 / 4.0)
+        plotter.add_mesh(poly, color="blue", opacity=0.125 / 4.0)
 
     for hull in obstacles_in:
         faces = np.array([[len(facet), *facet] for facet in hull.simplices])
@@ -444,7 +440,7 @@ if __name__ == "__main__":
         faces = np.array(faces)
         poly = pv.PolyData(hull.points, faces)
 
-        actor = plotter.add_mesh(poly, color="red", opacity=0.25)
+        plotter.add_mesh(poly, color="red", opacity=0.25)
 
     plotter.add_points(
         source[None],
@@ -601,3 +597,7 @@ if __name__ == "__main__":
     ax[1].grid(True, which="both", linestyle="--", linewidth=0.5)
     ax[1].legend()
     plt.show()
+
+
+if __name__ == "__main__":
+    main()

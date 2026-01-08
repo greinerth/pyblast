@@ -62,6 +62,7 @@ experiments = [
   "meshcat",
   "example-robot-data",
   "pyvista",
+  "scienceplots",
   "cvxpy[mosek]==1.7.3",
   "networkx",
   "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import timeit
+from argparse import ArgumentParser
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -47,16 +48,102 @@ class Particle2D(BaseDynamics):
 
 def main() -> None:
     """Test simple B-Spline scenario"""
+    parser = ArgumentParser("Test simple B-Spline scenario")
+    parser.add_argument(
+        "-m", "--mass", type=float, default=5.0, help="Particle mass [default: 5.0]"
+    )
+    parser.add_argument(
+        "-a",
+        "--accmax",
+        type=float,
+        default=10.0,
+        help="Maximum acceleration [default: 10.0]",
+    )
+    parser.add_argument(
+        "-i",
+        "--maxiter",
+        type=int,
+        default=100,
+        help="Maximum number of iterations [default: 100]",
+    )
+    parser.add_argument(
+        "-e",
+        "--eps",
+        type=float,
+        default=1e-8,
+        help="Integration error threshold [default: 1e-8]",
+    )
+    parser.add_argument(
+        "-g",
+        "--gamma",
+        type=float,
+        default=1e-3,
+        help="Initial proximal operator parameter [default: 1e-3]",
+    )
+    parser.add_argument(
+        "-t",
+        "--timevar",
+        type=float,
+        default=1e-4,
+        help="Time variation threshold [default: 1e-4]",
+    )
+    parser.add_argument(
+        "-s",
+        "--gamma_scale",
+        type=float,
+        default=2.0,
+        help="Gamma scaling factor [default: 2.0]",
+    )
+    parser.add_argument(
+        "-d", "--degree", type=int, default=4, help="B-Spline degree [default: 4]"
+    )
+    parser.add_argument(
+        "-v",
+        "--max_vel",
+        type=float,
+        default=17.0,
+        help="Maximum velocity [default: 17.0]",
+    )
+    parser.add_argument(
+        "--sdot_max", type=float, default=0.125, help="Maximum sdot [default: 0.125]"
+    )
+    parser.add_argument(
+        "--gamma_1", type=float, default=1.0, help="Gamma 1 [default: 1.0]"
+    )
+    parser.add_argument(
+        "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+    )
+    parser.add_argument(
+        "--n_collocation",
+        type=int,
+        default=128,
+        help="Number of collocation points [default: 128]",
+    )
+    parser.add_argument(
+        "--n_svals",
+        type=int,
+        default=512,
+        help="Number of s values for plotting [default: 512]",
+    )
+    args = parser.parse_args()
+
     logger = logging.getLogger(__name__)
 
-    maxiter: int = 100  # maximum number of iterations for biconvex scheme
-    eps: float = 1e-8  # integration error threshold for OSQP
-    gamma_scale: float = 2.0  # scaling factor for proximal optimization scheme
-    # Initial proximal operator parameter, which controls how much OSQP trust current
-    # timeopt estimation
-    gamma: float = 1e-3
-    timevar: float = 1e-4
-    degree: int = 4
+    maxiter: int = min(max(args.maxiter, 1), 100)
+    eps: float = abs(args.eps)
+    gamma: float = abs(args.gamma)
+    timevar: float = abs(args.timevar)
+    gamma_scale: float = abs(args.gamma_scale)
+    degree: int = min(max(args.degree, 2), 4)
+    mass: float = abs(args.mass)
+    accmax: float = abs(args.accmax)
+    vmax: float = abs(args.max_vel)
+    gamma_1: float = abs(args.gamma_1)
+    gamma_2: float = abs(args.gamma_2)
+    gamma_scale: float = abs(args.gamma_scale)
+    sdot_max: float = abs(args.sdot_max)
+    n_collocation: int = min(max(args.n_collocation, 32), 1024)
+    n_svals = min(max(args.n_svals, 32), 1024)
 
     # Initial waypoints
     waypoints = np.array(
@@ -69,12 +156,9 @@ def main() -> None:
             [3.9, 6.5],
         ]
     )
-    # particle mass and maximum acceleration
-    mass: float = 5.0
-    accmax: float = 10.0
 
     # upper velocity bound
-    qd_u: np.ndarray[float] = np.ones((2,)) * 17.0
+    qd_u: np.ndarray[float] = np.ones((2,)) * vmax
 
     # lower and upper acceleration bounds
     qdd_l: np.ndarray[float] = -np.ones((2,)) * accmax
@@ -125,7 +209,7 @@ def main() -> None:
 
     t1 = timeit.default_timer()
     timeopt = TimeSOCP(
-        128,
+        n_collocation,
         qd_u,
         qdd_l,
         qdd_u,
@@ -133,15 +217,15 @@ def main() -> None:
         tau_u,
         dynamics,
         BSplineTrajectory(bspline),
-        gamma_1=1.0,
-        gamma_2=1e-6,
-        sdot_max=0.125,
+        gamma_1=gamma_1,
+        gamma_2=gamma_2,
+        sdot_max=sdot_max,
         # verbose=True,
     )
     timeopt.solve()
 
     ttotal += timeit.default_timer() - t1
-    s_vals = np.linspace(0, 1, 512)
+    s_vals = np.linspace(0, 1, n_svals)
 
     plt.style.use("seaborn-v0_8-darkgrid")
     # fig, ax = plt.subplots(
@@ -295,70 +379,101 @@ def main() -> None:
 
     # normalized_forces = normalized_forces[::4]
     # positions = positions[::4]
+    if np.any(msk_peaks):
+        ax[1].quiver(
+            positions[~msk_peaks, 0],
+            positions[~msk_peaks, 1],
+            normalized_forces[~msk_peaks, 0],
+            normalized_forces[~msk_peaks, 1],
+            color="crimson",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            # label="Actuation Forces",
+            alpha=0.125,
+        )
 
-    ax[1].quiver(
-        positions[~msk_peaks, 0],
-        positions[~msk_peaks, 1],
-        normalized_forces[~msk_peaks, 0],
-        normalized_forces[~msk_peaks, 1],
-        color="crimson",
-        width=0.004,
-        headwidth=3,
-        headlength=4,
-        # label="Actuation Forces",
-        alpha=0.125,
-    )
+        ax[1].quiver(
+            positions[~msk_peaks, 0],
+            positions[~msk_peaks, 1],
+            normalized_velocities[~msk_peaks, 0],
+            normalized_velocities[~msk_peaks, 1],
+            color="royalblue",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            # label="Actuation Velocities",
+            alpha=0.125,
+        )
 
-    ax[1].quiver(
-        positions[~msk_peaks, 0],
-        positions[~msk_peaks, 1],
-        normalized_velocities[~msk_peaks, 0],
-        normalized_velocities[~msk_peaks, 1],
-        color="royalblue",
-        width=0.004,
-        headwidth=3,
-        headlength=4,
-        # label="Actuation Velocities",
-        alpha=0.125,
-    )
+        ax[1].scatter(
+            positions[~msk_peaks, 0],
+            positions[~msk_peaks, 1],
+            color="black",
+            s=5,
+            alpha=0.125,
+        )
 
-    ax[1].scatter(
-        positions[~msk_peaks, 0],
-        positions[~msk_peaks, 1],
-        color="black",
-        s=5,
-        alpha=0.125,
-    )
+        ax[1].quiver(
+            positions[msk_peaks, 0],
+            positions[msk_peaks, 1],
+            normalized_forces[msk_peaks, 0],
+            normalized_forces[msk_peaks, 1],
+            color="crimson",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            label="Actuation Forces",
+            alpha=1.0,
+        )
 
-    ax[1].quiver(
-        positions[msk_peaks, 0],
-        positions[msk_peaks, 1],
-        normalized_forces[msk_peaks, 0],
-        normalized_forces[msk_peaks, 1],
-        color="crimson",
-        width=0.004,
-        headwidth=3,
-        headlength=4,
-        label="Actuation Forces",
-        alpha=1.0,
-    )
+        ax[1].quiver(
+            positions[msk_peaks, 0],
+            positions[msk_peaks, 1],
+            normalized_velocities[msk_peaks, 0],
+            normalized_velocities[msk_peaks, 1],
+            color="royalblue",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            label="Actuation Velocities",
+            alpha=1.0,
+        )
+        ax[1].scatter(
+            positions[msk_peaks, 0],
+            positions[msk_peaks, 1],
+            color="black",
+            s=5,
+            alpha=1.0,
+        )
+    else:
+        ax[1].quiver(
+            positions[:, 0],
+            positions[:, 1],
+            normalized_forces[:, 0],
+            normalized_forces[:, 1],
+            color="crimson",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            label="Actuation Forces",
+            alpha=1.0,
+        )
 
-    ax[1].quiver(
-        positions[msk_peaks, 0],
-        positions[msk_peaks, 1],
-        normalized_velocities[msk_peaks, 0],
-        normalized_velocities[msk_peaks, 1],
-        color="royalblue",
-        width=0.004,
-        headwidth=3,
-        headlength=4,
-        label="Actuation Velocities",
-        alpha=1.0,
-    )
+        ax[1].quiver(
+            positions[:, 0],
+            positions[:, 1],
+            normalized_velocities[:, 0],
+            normalized_velocities[:, 1],
+            color="royalblue",
+            width=0.004,
+            headwidth=3,
+            headlength=4,
+            label="Actuation Velocities",
+            alpha=1.0,
+        )
+        ax[1].scatter(positions[:, 0], positions[:, 1], color="black", s=5, alpha=1.0)
 
-    ax[1].scatter(
-        positions[msk_peaks, 0], positions[msk_peaks, 1], color="black", s=5, alpha=1.0
-    )
     # ax[0].quiverkey(
     #     q, X=0.3, Y=1.1, U=10, label="Quiver key, length = 10", labelpos="E"
     # )

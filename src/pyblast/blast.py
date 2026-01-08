@@ -86,6 +86,7 @@ class BLAST:
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
         gamma_0_scale: float = 2.0,
+        lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 0.25,
@@ -112,15 +113,15 @@ class BLAST:
         :type time_threshold: float, optional
         :param gamma_0: Initial tuning parameter :math:`\gamma_0`; Controls the trust in the current trajectory, defaults to 1e-6.
         :type gamma_0: float, optional
-        :param gamma_1: Tuning parameter :math:`\gamma_1`.
-        Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
+        :param gamma_1: Tuning parameter :math:`\gamma_1`. Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
         :type gamma_1: float, optional
-        :param gamma_2: Tuning parameter :math:`\gamma_2`.
-            Used for controlling smoothness of the torque, defaults to 1e-6
+        :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
         :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
             'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
         :type gamma_0_scale: float, optional
+        :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
+        :type lambda_smooth: float, optional
         :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
         :type sdot_start: float, optional
         :param sdot_final: Final velocity of time optimal path, defaults to 0.0
@@ -142,6 +143,7 @@ class BLAST:
             dummy.evaluate,
             mproc=mproc,
             eps=eps,
+            lamb=lambda_smooth,
             osqp_settings=osqp_settings,
         )
         try:
@@ -172,22 +174,29 @@ class BLAST:
             raise cp.SolverError(msg) from e
 
         prev_ttime = 0.0
-        prev_time_variation = np.inf
+        # prev_time_variation = np.inf
         gamma = abs(gamma_0)
         gamma_scale = abs(gamma_0_scale)
+        init: bool = False
 
         for self._iter in range(maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
             ttime = timeopt.time
-
-            time_variation = abs(ttime - prev_ttime)
-
-            gamma = (
-                gamma * gamma_scale
-                if time_variation > prev_time_variation
-                else gamma / gamma_scale
+            if not init:
+                prev_ttime = ttime
+                # gamma = gamma * gamma_scale
+                init = True
+                time_variation = float("inf")
+            else:
+                time_variation = ttime - prev_ttime
+                gamma = (
+                    gamma * gamma_scale
+                    if time_variation > 0  # prev_time_variation
+                    else gamma / gamma_scale
+                )
+            ctrlpointopt.update_bfunc(
+                timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
             )
-            ctrlpointopt.update_bfunc(timeopttraj.evaluate, eps=eps, gamma=gamma)
             try:
                 ctrlpointopt.solve()
             except OSQPException as e:
@@ -201,13 +210,19 @@ class BLAST:
                 msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
                 raise cp.SolverError(msg) from e
 
-            self._err = time_variation
+            self._err = abs(time_variation)
 
-            msg = f"Iteration {self._iter} - error: {self._err:.4f}, - gamma: {gamma:2e}, optimal time: {ttime:.4f}"
+            msg_list = [
+                f"Iteration {self._iter}",
+                f"error: {self._err:.4f}",
+                f"gamma: {gamma:2e}",
+                f"optimal time: {ttime:.4f}",
+            ]
+            msg = " - ".join(msg_list)
             logger.info(msg)
             if self._err < time_threshold:
                 break
-            prev_time_variation = time_variation
+            # prev_time_variation = time_variation
             prev_ttime = ttime
 
         self._iter += 1
@@ -254,7 +269,7 @@ class BLASTControl:
         return self._ctrl(np.atleast_1d(s), nu=0, extrapolate=False)
 
     def qd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]
+        r"""Get velocity :math:`\dot{q} = q'\left(s\right)\dot{s}` for :math:`s \in [0, 1]`
 
         :param s: Controlparameter which controls the traversal of the trajectory
         :type s: float | np.ndarray[float]
@@ -266,7 +281,7 @@ class BLASTControl:
         b_socp = self._timeopt.b
         # bk[np.isclose(bk, 0)] = 0
         # b = bk + (bkplus1 - bk) / (skplus1 - sk) * (s - sk)
-        b = np.atleast_1d(np.interp(s, s_socp, b_socp))
+        b = np.abs(np.atleast_1d(np.interp(s, s_socp, b_socp)))
         return self._ctrl(s, nu=1, extrapolate=False) * np.sqrt(b)[:, None]
 
     def qdd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:

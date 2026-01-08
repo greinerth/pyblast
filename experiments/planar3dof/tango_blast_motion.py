@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-import time
+import timeit
 
 import numpy as np
 import pinocchio as pin
@@ -92,7 +92,9 @@ if __name__ == "__main__":
     robot_dynamics = Planar3DofDynamics()
 
     # robot = rtb.models.DH.Planar3()
-    gamma = 0.1
+    gamma = 1e-6
+    lambda_smooth = 1.0
+    sdot_max = 0.1
     l1 = robot_dynamics.robot.l1
     l2 = robot_dynamics.robot.l2
     l3 = robot_dynamics.robot.l3
@@ -199,15 +201,16 @@ if __name__ == "__main__":
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
-        3,
+        4,
         cvxsets_in,
         waypoints,
-        gamma_0=1e-3,
-        gamma_1=0.0,
+        gamma_0=gamma,
+        gamma_1=1e-6,
         gamma_2=1e-6,
+        lambda_smooth=lambda_smooth,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.05,
-        # verbose=True,
+        sdot_max=sdot_max,
+        # verbose=True
         solver="CLARABEL",
         maxiter=100,
         time_threshold=1e-3,
@@ -240,16 +243,16 @@ if __name__ == "__main__":
 
     # PD-gains
     omega_n = np.array([10.0, 8.0, 4.0])
+    Kp = omega_n * omega_n
 
-    # Kp = w^2
-    Kp = omega_n**2
-
-    # Kd = 2 * zeta * w
-    # We can use slightly higher damping for the light joint to calm it down
-    damping_ratio = np.array([1.0, 1.0, 1.2])
+    # Kd = 2 * zeta * omega
+    damping_ratio = np.array([1.0, 1.0, 1.0])
     Kd = 2 * damping_ratio * omega_n
 
+    t0 = timeit.default_timer()
     for s in np.linspace(0.0, 1.0, nsteps):
+        # C.f. pp 330 - 331 from Robotics: Planning Motion and Control
+        # for inverse dynamics path tracking
         eq = ctrl.q(s)[0] - q
         edq = ctrl.qd(s)[0] - qd
         qdd_in = Kp * eq + Kd * edq + ctrl.qdd(s)[0]
@@ -262,5 +265,10 @@ if __name__ == "__main__":
         # euler integration
         q, qd = integrate_rk4(model, data, q, qd, tau_ctrl, dt)
 
-        viz.display(q)
-        time.sleep(dt)
+        if (t := timeit.default_timer() - t0) >= tsleep:
+            t0 = t
+            viz.display(q)
+        # time.sleep(dt)
+
+    msg = f"Desired goal: {waypoints[-1]}, final manipulator configuration: {q}"
+    logging.info(msg)

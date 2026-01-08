@@ -503,8 +503,8 @@ if __name__ == "__main__":
     #     )
     plotter.add_lines(lines, color="white", width=5)
     plotter.add_mesh(cube, opacity=0.25, show_edges=True, color="gray", line_width=5)
-    # plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")
-    # plotter.add_text("IRIS", font_size=8, position="upper_edge")
+    plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")
+    plotter.add_text("BLAST", font_size=8, position="upper_edge")
 
     plotter.show(auto_close=False)
     plotter.save_graphic("planar3dof-iris.svg")

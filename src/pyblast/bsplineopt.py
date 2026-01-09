@@ -588,17 +588,20 @@ class CtrlPointOpt:
         gamma = abs(gamma)
         lamb = abs(lamb)
 
-        if gamma >= 0:
+        if gamma > 0:
             pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+            dvec = -gamma * self._x0
+        else:
+            dvec = np.zeros(pmat.shape[1])
 
-        if lamb >= 0:
+        if lamb > 0:
             pmat = pmat + lamb * self._get_diff_penalty_matrix(
                 self._x0.shape[0] // ctrldim, ctrldim
             )
 
         self._problem.setup(
             P=pmat,
-            q=np.zeros(pmat.shape[1]),
+            q=dvec,
             A=self._amat,
             l=self._lb,
             u=self._ub,
@@ -654,16 +657,19 @@ class CtrlPointOpt:
         lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
 
-        if gamma >= 0:
+        if gamma > 0:
             pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+            dvec = -gamma * self._x0
+        else:
+            dvec = np.zeros(pmat.shape[1])
 
-        if lamb >= 0:
+        if lamb > 0:
             pmat = pmat + lamb * self._get_diff_penalty_matrix(
                 self._x0.shape[0] // ctrldim, ctrldim
             )
 
         # print(pmat.shape)
-        dvec = -gamma * self._x0
+
         self._problem.setup(
             P=pmat,
             q=dvec,

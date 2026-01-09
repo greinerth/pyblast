@@ -1,25 +1,19 @@
 from __future__ import annotations
 
 import logging
-import timeit
 from argparse import ArgumentParser
 
+import cvxpy as cp
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy as scp
+from osqp import OSQPException
 from scipy.spatial import ConvexHull
 
 from pyblast.basedynamics import BaseDynamics
-from pyblast.blast import BLASTControl
+from pyblast.blast import BLASTControl, _DummyTrajectory
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeOptTrajectory, TimeSOCP
-
-logging.basicConfig(level=logging.INFO)
-
-
-def _bfunc(s: float) -> float:
-    del s
-    return 0.125
 
 
 class Particle2D(BaseDynamics):
@@ -47,6 +41,7 @@ class Particle2D(BaseDynamics):
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO)
     """Test simple B-Spline scenario"""
     parser = ArgumentParser("Test simple B-Spline scenario")
     parser.add_argument(
@@ -114,6 +109,12 @@ def main() -> None:
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
     )
     parser.add_argument(
+        "--lambda_smooth",
+        type=float,
+        default=1e-3,
+        help="Penalty for B-Spline smoothness, [defaults to 1e-3]",
+    )
+    parser.add_argument(
         "--n_collocation",
         type=int,
         default=128,
@@ -144,6 +145,7 @@ def main() -> None:
     sdot_max: float = abs(args.sdot_max)
     n_collocation: int = min(max(args.n_collocation, 32), 1024)
     n_svals = min(max(args.n_svals, 32), 1024)
+    lambda_smooth: float = abs(args.lambda_smooth)
 
     # Initial waypoints
     waypoints = np.array(
@@ -185,29 +187,50 @@ def main() -> None:
 
     dynamics = Particle2D(mass=mass)
 
-    t0 = timeit.default_timer()
-    opt = CtrlPointBSpline(
+    # Configure matplotlib for paper-quality plots (Double Column)
+    plt.rcParams.update(
+        {
+            "font.family": "serif",
+            "font.serif": ["Times New Roman"],
+            "font.size": 8,
+            "axes.labelsize": 8,
+            "axes.titlesize": 9,
+            "xtick.labelsize": 8,
+            "ytick.labelsize": 8,
+            "legend.fontsize": 8,
+            "lines.linewidth": 1.0,
+            "figure.titlesize": 10,
+            "mathtext.fontset": "dejavuserif",
+        }
+    )
+
+    # Use a 2x2 layout which fits better in a paper format (approx 7.2 inches wide)
+    _, axs = plt.subplots(
+        2,
+        2,
+        figsize=(7.2, 8),
+        constrained_layout=True,
+        gridspec_kw={"height_ratios": [2, 1]},
+    )
+    ax = axs.flatten()
+
+    s_vals = np.linspace(0.0, 1.0, n_svals)
+    dummy = _DummyTrajectory(sdot_max)
+    ctrlpointopt = CtrlPointBSpline(
         degree,
         cvx_sets,
         waypoints,
-        _bfunc,
-        mproc=8,
+        dummy.evaluate,
+        # mproc=mproc,
         eps=eps,
+        lamb=lambda_smooth,
         osqp_settings={"verbose": False, "polish": True},
     )
-    dt0 = timeit.default_timer() - t0
-    t1 = timeit.default_timer()
-    opt.solve()
-    dt1 = timeit.default_timer() - t1
-
-    t2 = timeit.default_timer()
-    bspline = opt.get_b_spline()
-    dt2 = timeit.default_timer() - t2
-    msg = f"OSQP setup time: {dt0:.4f} [s], OSQP Optimization time: {dt1:.4f} [s], B-Spline time: {dt2:.4f} [s]"
-    logger.info(msg)
-    ttotal = dt1
-
-    t1 = timeit.default_timer()
+    try:
+        ctrlpointopt.solve()
+    except OSQPException as e:
+        msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
+        raise OSQPException(msg) from e
     timeopt = TimeSOCP(
         n_collocation,
         qd_u,
@@ -216,65 +239,61 @@ def main() -> None:
         tau_l,
         tau_u,
         dynamics,
-        BSplineTrajectory(bspline),
+        BSplineTrajectory(ctrlpointopt.get_b_spline()),
+        sdot_final=0.0,
+        sdot_start=0.0,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         sdot_max=sdot_max,
-        # verbose=True,
     )
-    timeopt.solve()
+    try:
+        timeopt.solve(solver="MOSEK")
+    except cp.SolverError as e:
+        msg = "Initial SOCP failed! Try lower values for 's_dot_max'!"
+        raise cp.SolverError(msg) from e
+    prev_ttime = 0.0
+    # prev_time_variation = np.inf
 
-    ttotal += timeit.default_timer() - t1
-    s_vals = np.linspace(0, 1, n_svals)
-
-    plt.style.use("seaborn-v0_8-darkgrid")
-    # fig, ax = plt.subplots(
-    #     1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [2, 1, 1]}
-    # )
-    fig, ax = plt.subplots(
-        1, 4, gridspec_kw={"width_ratios": [2, 2, 1, 1]}, figsize=(24, 8)
-    )
-
-    prev_totaltime = 0.0
-    prev_time_variation = np.inf
-
+    init: bool = False
     for i in range(maxiter):
-        timefunc = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
-        totaltime = timeopt.time
-        time_variation = abs(totaltime - prev_totaltime)
-        gamma = (
-            gamma * gamma_scale
-            if time_variation > prev_time_variation
-            else gamma / gamma_scale
+        timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+        ttime = timeopt.time
+        if not init:
+            prev_ttime = ttime
+            # gamma = gamma * gamma_scale
+            init = True
+            time_variation = float("inf")
+        else:
+            time_variation = ttime - prev_ttime
+            gamma = (
+                gamma * gamma_scale
+                if time_variation > 0  # prev_time_variation
+                else gamma / gamma_scale
+            )
+        ctrlpointopt.update_bfunc(
+            timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
         )
-        t0 = timeit.default_timer()
-        opt.update_bfunc(timefunc.evaluate, gamma=gamma, eps=eps)
-        opt.solve()
-        dt0 = timeit.default_timer() - t0
-        bspline = opt.get_b_spline()
-        # t1 = timeit.default_timer()
-        t1 = timeit.default_timer()
-        timeopt.update_trajectory(BSplineTrajectory(bspline))
-        t0 = timeit.default_timer()
-        timeopt.solve()
-        dt1 = timeit.default_timer() - t1
-        ttotal += dt0 + dt1
-
-        # timefunc = timeopt.get_b_spline()
-        prev_totaltime = totaltime
-
-        prev_time_variation = time_variation
-        msg = [
-            f"iteration {i}",
-            f"optimal time: {totaltime:.4f}",
-            f"gamma: {gamma:.2e}",
-            f"OSQP time: {dt0:.4f}",
-            f"SOCP time: {dt1:.4f}",
+        try:
+            ctrlpointopt.solve()
+        except OSQPException as e:
+            msg = "OSQP solver failed, increase 'gamma_0' for numerical stability!"
+            raise OSQPException(msg) from e
+        timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
+        try:
+            timeopt.solve(solver="MOSEK")
+        except cp.SolverError as e:
+            msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
+            raise cp.SolverError(msg) from e
+        err = abs(time_variation)
+        msg_list = [
+            f"Iteration {i}",
+            f"error: {err:.4f}",
+            f"gamma: {gamma:2e}",
+            f"optimal time: {ttime:.4f}",
         ]
-        logger.info(" - ".join(msg))
-
-        # Plot optimized trajectory
-        trajectory = bspline(s_vals)
+        msg = " - ".join(msg_list)
+        logger.info(msg)
+        trajectory = ctrlpointopt.get_b_spline()(s_vals)
         ax[0].plot(
             trajectory[:, 0],
             trajectory[:, 1],
@@ -282,13 +301,12 @@ def main() -> None:
             alpha=0.5,
             linewidth=1,
         )
-        if time_variation <= timevar:
+        if err < timevar:
             break
+        # prev_time_variation = time_variation
+        prev_ttime = ttime
 
-    msg = f"Iterations: {i}, Total optimization time: {ttotal:.4f} [s]"
-    logger.info(msg)
-
-    trajectory = bspline(s_vals)
+    trajectory = ctrlpointopt.get_b_spline()(s_vals)
 
     ax[0].plot(
         trajectory[:, 0],
@@ -298,7 +316,7 @@ def main() -> None:
         linewidth=2.5,
         label="Optimized Trajectory",
     )
-    blastctrl = BLASTControl(timeopt, opt)  # , dynamics)
+    blastctrl = BLASTControl(timeopt, ctrlpointopt)  # , dynamics)
 
     # a = timeopt.a
     tau = blastctrl.tau(s_vals)
@@ -318,7 +336,7 @@ def main() -> None:
     b = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate(s_vals)
     s_dot = np.sqrt(b)
 
-    msk_sdot = (s_dot >= 0) & (s_dot <= 0.125)
+    msk_sdot = (s_dot >= 0) & (s_dot <= sdot_max)
     assert np.sum(msk_sdot) == s_dot.shape[0], "Path velocity profile violated!"
 
     peak_idx, _ = scp.signal.find_peaks(-s_dot, prominence=0.0001)
@@ -337,8 +355,8 @@ def main() -> None:
         # The vertices of the hull are in rect.vertices, which are indices into rect.points
         # We need to close the polygon, so we append the first vertex at the end
         vertices = rect.points[rect.vertices]
-        polygon_1 = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
-        polygon_2 = plt.Polygon(vertices, alpha=0.3, ec="k", facecolor="silver")
+        polygon_1 = plt.Polygon(vertices, alpha=0.25, ec="k", facecolor="silver")
+        polygon_2 = plt.Polygon(vertices, alpha=0.25, ec="k", facecolor="silver")
         ax[0].add_patch(polygon_1)
         ax[1].add_patch(polygon_2)
 
@@ -354,7 +372,7 @@ def main() -> None:
     )
 
     # Plot control points
-    ctrl = opt._x0.reshape((-1, waypoints.shape[1]), order="C")
+    ctrl = ctrlpointopt._x0.reshape((-1, waypoints.shape[1]), order="C")
     ax[0].scatter(
         ctrl[:, 0],
         ctrl[:, 1],
@@ -371,7 +389,7 @@ def main() -> None:
     # normalized_forces = tau / np.maximum(
     #     np.linalg.norm(tau, axis=1, keepdims=True), 1e-6
     # )
-    bspline = opt.get_b_spline()
+    bspline = ctrlpointopt.get_b_spline()
     positions = bspline(s_vals, nu=0, extrapolate=False)
 
     max_vel = np.max(np.linalg.norm(velocities, axis=1))
@@ -479,37 +497,37 @@ def main() -> None:
     # )
 
     ax[0].set_aspect("equal", adjustable="box")
-    ax[0].legend(fontsize=12)
-    ax[0].set_title("Optimized Trajectory with Constraints", fontsize=16)
-    ax[0].set_xlabel("X position", fontsize=12)
-    ax[0].set_ylabel("Y position", fontsize=12)
+    ax[0].legend(loc="upper right")
+    ax[0].set_title("Optimized Trajectory")
+    ax[0].set_xlabel("X position [m]")
+    ax[0].set_ylabel("Y position [m]")
+    ax[0].grid(True, linestyle="--", alpha=0.5)
 
     ax[1].set_aspect("equal", adjustable="box")
-    ax[1].legend(fontsize=12)
-    ax[1].set_title("Normalized Actuation Forces and Velocities", fontsize=16)
-    ax[1].set_xlabel("X position", fontsize=12)
-    ax[1].set_ylabel("Y position", fontsize=12)
+    ax[1].legend(loc="upper right")
+    ax[1].set_title("Normalized Forces and Velocities")
+    ax[1].set_xlabel("X position [m]")
+    ax[1].set_ylabel("Y position [m]")
+    ax[1].grid(True, linestyle="--", alpha=0.5)
 
     ax[2].plot(
         s_vals,
         s_dot,
-        linewidth=2,
     )
     ax[2].scatter(s_vals[peak_idx], s_dot[peak_idx], marker="x", color="crimson")
-    ax[2].set_xlabel("Path Parameter (s)", fontsize=12)
-    ax[2].set_ylabel(r"Path Velocity ($\dot{s}$)", fontsize=12)
-    ax[2].set_title("Path Velocity Profile", fontsize=16)
+    ax[2].set_xlabel("Path Parameter $s$")
+    ax[2].set_ylabel(r"Path Velocity $\dot{s}$")
+    ax[2].set_title("Path Velocity Profile")
     ax[2].grid(True, which="both", linestyle="--", linewidth=0.5)
 
-    ax[3].plot(s_socp[idx], tau[:, 0], label="Force in x-direction", linewidth=2)
-    ax[3].plot(s_socp[idx], tau[:, 1], label="Force in y-direction", linewidth=2)
-    ax[3].set_xlabel("Path Parameter (s)", fontsize=12)
-    ax[3].set_ylabel("Actuation Force [N]", fontsize=12)
-    ax[3].set_title("Actuation Forces", fontsize=16)
+    ax[3].plot(s_socp[idx], tau[:, 0], label=r"$F_x$")
+    ax[3].plot(s_socp[idx], tau[:, 1], label=r"$F_y$")
+    ax[3].set_xlabel("Path Parameter $s$")
+    ax[3].set_ylabel("Actuation Force [N]")
+    ax[3].set_title("Actuation Forces")
     ax[3].grid(True, which="both", linestyle="--", linewidth=0.5)
-    ax[3].legend(fontsize=12)
+    ax[3].legend()
 
-    fig.tight_layout()
     plt.show()
 
 

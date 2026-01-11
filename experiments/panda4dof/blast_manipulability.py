@@ -229,7 +229,6 @@ def main() -> None:
             desc="Compute waypoints",
             total=cstart.shape[0],
         ):
-
             try:
                 simple_planner.solve_spp(
                     cstart[i, :4], cgoal[i, :4], solver="MOSEK", rounding=args.rounding
@@ -241,7 +240,7 @@ def main() -> None:
                     gcs_success_cnt += 1
                     gcs_wp, idx = simple_planner.get_trajectory()
                     gcs_wps.append(gcs_wp.shape[0])
-    
+
                     # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
                     hulls_in = []
                     for hull in simple_planner.hulls[idx]:
@@ -269,8 +268,10 @@ def main() -> None:
                             ],
                             axis=1,
                         )
-                        hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
-    
+                        hulls_in.append(
+                            np.concatenate([equation, upper, lower], axis=0)
+                        )
+
                     wp_in = np.concatenate(
                         [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)], axis=1
                     )
@@ -324,7 +325,7 @@ def main() -> None:
             )
             scatter_blast[i, 0] = t
             scatter_blast[i, 1] = gcs_metric
-        
+
         output_path = Path(args.output_dir)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         output_path = output_path / timestamp

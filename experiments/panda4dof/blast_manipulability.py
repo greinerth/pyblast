@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import argparse
+import logging
+import pickle
+from datetime import datetime
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+import pinocchio as pin
+from cottgcspy import SimplePlanner
+from cottgcspy.metrics import riemannian_metric
+from numba import njit
+from robot.panda_robot import PandaRobot
+from tqdm import tqdm
+
+from pyblast import BLAST, BLASTControl
+from pyblast.basedynamics import BaseDynamics
+
+logging.basicConfig(level=logging.INFO)
+
+
+@njit
+def euclid(
+    x: np.ndarray, y: np.ndarray, lb: np.ndarray[float], ub: np.ndarray[float]
+) -> float:
+    delta = ub - lb
+    diff = x - y
+    dist = (diff + np.pi) % (2.0 * np.pi) - np.pi
+    distnorm = dist / delta
+    return np.sqrt(np.sum(np.square(distnorm)))
+
+
+class PandaDynamics(BaseDynamics):
+    def __init__(
+        self,
+        robot: PandaRobot,
+        lock_joints: np.ndarray[int] | None = None,
+        lock_angles: np.ndarray[float] | None = None,
+    ):
+        super().__init__()
+        self._robot = robot
+        self._lock_angles = (
+            np.array([0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+            if lock_angles is None
+            else lock_angles
+        )
+
+        self._locked = np.array([4, 5, 6, 7, 8]) if lock_joints is None else lock_joints
+        if (
+            self._locked.ndim != 1
+            or self._lock_angles.ndim != 1
+            or self._locked.shape[0] != self._lock_angles.shape[0]
+            or self._lock_angles.shape[0] >= self._robot.joint_limits_lower.shape[0]
+            or self._locked.shape[0] >= self._robot.joint_limits_upper.shape[0]
+        ):
+            msg = "Invalid dimension(s) for locked joints/lock_angles!"
+            raise ValueError(msg)
+
+    def coriolis(
+        self, q: np.ndarray[float], dq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        # pin.computeCoriolisMatrix(self._robot.model, self._robot.data, _q, _qd)
+        # return self._robot.data.C
+        corriolis_plus_gravity = pin.rnea(
+            self._robot.model, self._robot.data, q, dq, np.zeros_like(q)
+        )  # [msk]
+        return corriolis_plus_gravity - self.gravity(q)
+        # return np.zeros_like(q)
+
+    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float]:
+        out = np.zeros((q.shape[0], q.shape[0]), dtype=float)
+
+        for j in range(out.shape[1]):
+            qin = np.zeros_like(q)
+            qin[j] = 1.0
+            out[:, j] = pin.rnea(
+                self._robot.model, self._robot.data, q, np.zeros_like(q), qin
+            )  # [msk]
+
+        return out
+
+    def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
+        return pin.rnea(
+            self._robot.model,
+            self._robot.data,
+            q,
+            np.zeros_like(q),
+            np.zeros_like(q),
+        )
+        # return np.zeros_like(q)
+
+
+def main() -> None:
+    rng = np.random.default_rng()
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--planner-path",
+        type=str,
+        help="Path to the planner object stored as .pkl file",
+    )
+    parser.add_argument(
+        "--n_configs",
+        type=int,
+        default=1000,
+        help="Number ofconfigs. These will be generated randomly, self-collisions will be removed. Defaults to 1000",
+    )
+
+    parser.add_argument(
+        "--n_farthest",
+        type=int,
+        default=100,
+        help="Number of farthest configurations. Defaults to 100",
+    )
+
+    parser.add_argument(
+        "--sdot_max",
+        type=float,
+        default=0.1,
+        help="Maximum path velocity, defaults to 0.1",
+    )
+
+    parser.add_argument(
+        "--n_points",
+        type=int,
+        default=100,
+        help="Maximum points for evaluating the trajectory, defaults to 100",
+    )
+
+    parser.add_argument(
+        "-k",
+        type=float,
+        default=4.0,
+        help="Parameter for optimal ellipsoid volume used by Riemannian metric, defaults to 4.0",
+    )
+
+    parser.add_argument(
+        "-d", "--degree", type=int, default=3, help="B-Spline degree, defaults to 3"
+    )
+    parser.add_argument(
+        "--lambda_smooth",
+        type=float,
+        default=1e-3,
+        help="Smoothness weight, defaults to 1e-3",
+    )
+    parser.add_argument(
+        "--gamma_tr",
+        type=float,
+        default=0.1,
+        help="Trust region parameter, defaults to 0.1",
+    )
+    parser.add_argument(
+        "--gamma_tr_scale",
+        type=float,
+        default=2.0,
+        help="Trust region scaling factor, defaults to 2.0",
+    )
+    parser.add_argument(
+        "--blast_maxiter",
+        type=int,
+        default=10,
+        help="Maximum number of BLAST iterations, defaults to 10",
+    )
+
+    parser.add_argument(
+        "--gamma_tt",
+        type=float,
+        default=0.1,
+        help="Parameter for calculating the score to closeness to optimal manipulability volume, defaults to 0.1",
+    )
+
+    parser.add_argument(
+        "--rounding",
+        action="store_true",
+        help="Use rounding instead of using MICP. Defaults to False",
+    )
+
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default="results",
+        help="Directory to store the output arrays. Defaults to 'results'",
+    )
+
+    args = parser.parse_args()
+
+    output_path = Path(args.output_dir)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_path = output_path / timestamp
+    output_path.mkdir(parents=True, exist_ok=True)
+    with Path.open(args.planner_path, "rb") as f:
+        # blast = BLAST(robot)
+        robot = PandaRobot()
+        robot_dynamics = PandaDynamics(robot)
+
+        simple_planner: SimplePlanner = pickle.load(f)
+
+        configs = rng.uniform(
+            robot.joint_limits_lower[:4],
+            robot.joint_limits_upper[:4],
+            size=(args.n_configs, 4),
+        )
+
+        pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+        _configs = np.concatenate(
+            [configs, np.repeat(pad[None], configs.shape[0], axis=0)], axis=1
+        )
+
+        msk = np.full(configs.shape[0], True, dtype=bool)
+        for i in range(configs.shape[0]):
+            msk[i] = robot.check_self_collision(_configs[i])
+        configs = configs[~msk, :]
+        res = np.zeros((configs.shape[0] * (configs.shape[0] - 1)) // 2, dtype=tuple)
+        vals = np.zeros(res.shape[0], dtype=float)
+
+        for i, (j, k) in enumerate(
+            tqdm(
+                combinations(range(configs.shape[0]), 2),
+                total=res.shape[0],
+                desc="Compute distances",
+                leave=False,
+            )
+        ):
+            res[i] = (j, k)
+            vals[i] = euclid(
+                configs[j],
+                configs[k],
+                robot.joint_limits_lower[:4],
+                robot.joint_limits_upper[:4],
+            )
+
+        idx = np.argsort(vals)
+        res = np.array(res)[idx[-args.n_farthest :]]
+
+        cstart: list[np.ndarray[float]] = []
+        cgoal: list[np.ndarray[float]] = []
+
+        for i, j in res:
+            cstart.append(configs[None, i])
+            cgoal.append(configs[None, j])
+
+        cgoal = np.concatenate(cgoal, axis=0)
+        cstart = np.concatenate(cstart, axis=0)
+
+        blast_trajectory = []
+        gcs_wps = []
+        t_traj = []
+
+        gcs_success_cnt: int = 0
+
+        for i in tqdm(
+            range(cstart.shape[0]),
+            desc="Compute waypoints",
+            total=cstart.shape[0],
+        ):
+            gcs_solved: bool = False
+
+            try:
+                simple_planner.solve_spp(
+                    cstart[i, :4], cgoal[i, :4], solver="MOSEK", rounding=args.rounding
+                )
+            except ValueError as e:
+                logging.info(e)
+            else:
+                if simple_planner.gcs.status == "optimal":
+                    gcs_solved = True
+                    gcs_success_cnt += 1
+
+            if gcs_solved:
+                gcs_wp, idx = simple_planner.get_trajectory()
+                gcs_wps.append(gcs_wp.shape[0])
+
+                # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
+                hulls_in = []
+                for hull in simple_planner.hulls[idx]:
+                    _amat = hull.equations[:, :-1]
+                    bvec = hull.equations[:, -1]
+                    right = np.zeros(
+                        (
+                            _amat.shape[0],
+                            robot.joint_limits_lower.shape[0] - _amat.shape[1],
+                        )
+                    )
+                    amat = np.concatenate([_amat, right], axis=1)
+                    equation = np.concatenate([amat, bvec[:, None]], axis=1)
+                    upper = np.concatenate(
+                        [
+                            np.eye(robot.joint_limits_upper.shape[0]),
+                            -robot.joint_limits_upper[:, None],
+                        ],
+                        axis=1,
+                    )
+                    lower = np.concatenate(
+                        [
+                            -np.eye(robot.joint_limits_lower.shape[0]),
+                            robot.joint_limits_lower[:, None],
+                        ],
+                        axis=1,
+                    )
+                    hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
+
+                wp_in = np.concatenate(
+                    [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)], axis=1
+                )
+                blast = BLAST(
+                    robot_dynamics,
+                    robot.joint_velocity_limits,
+                    -robot.joint_acceleration_limits,
+                    robot.joint_acceleration_limits,
+                    robot.torque_limits_lower,
+                    robot.torque_limits_upper,
+                )
+                spp_opt, topt = blast.solve(
+                    args.degree,
+                    len(hulls_in) * 8,
+                    hulls_in,
+                    wp_in,
+                    maxiter=args.blast_maxiter,
+                    gamma_0=args.gamma_tr,
+                    gamma_0_scale=args.gamma_tr_scale,
+                    gamma_1=0,
+                    lambda_smooth=args.lambda_smooth,
+                    sdot_max=args.sdot_max,
+                    solver="MOSEK",
+                    verbose=False,
+                    osqp_settings={"verbose": False, "polish": True},
+                )
+                blast_ctrl = BLASTControl(topt, spp_opt)
+                blast_trajectory.append(
+                    blast_ctrl.q(np.linspace(0, 1.0, args.n_points))[:, :4]
+                )
+                t_traj.append(topt.time)
+                # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
+
+        msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}\n"
+        logging.info(msg)
+
+        scatter_blast = np.zeros((len(blast_trajectory), 2), dtype=float)
+
+        gcs_wps = np.array(gcs_wps)
+
+        for i, (t, blast_traj) in enumerate(zip(t_traj, blast_trajectory, strict=True)):
+            jacs = np.zeros((blast_traj.shape[0], 3, 7))
+            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+            for j in range(blast_traj.shape[0]):
+                config_in = np.concatenate([blast_traj[j], pad])
+                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
+            # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
+
+            gcs_metric = np.min(
+                np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
+            )
+            scatter_blast[i, 0] = t
+            scatter_blast[i, 1] = gcs_metric
+
+        np.save(output_path / "scatter_blast.npy", scatter_blast)
+        np.save(output_path / "gcs_wp.npy", gcs_wps)
+
+        np.save(
+            output_path / "gcs_trajectory.npy",
+            np.array(blast_trajectory, dtype=object),
+        )
+        msg = f"Saved data to {output_path}"
+        logging.info(msg)
+
+
+if __name__ == "__main__":
+    main()

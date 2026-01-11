@@ -164,10 +164,6 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    output_path = Path(args.output_dir)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_path = output_path / timestamp
-    output_path.mkdir(parents=True, exist_ok=True)
     with Path.open(args.planner_path, "rb") as f:
         # blast = BLAST(robot)
         robot = PandaRobot()
@@ -233,7 +229,6 @@ def main() -> None:
             desc="Compute waypoints",
             total=cstart.shape[0],
         ):
-            gcs_solved: bool = False
 
             try:
                 simple_planner.solve_spp(
@@ -243,74 +238,71 @@ def main() -> None:
                 logging.info(e)
             else:
                 if simple_planner.gcs.status == "optimal":
-                    gcs_solved = True
                     gcs_success_cnt += 1
-
-            if gcs_solved:
-                gcs_wp, idx = simple_planner.get_trajectory()
-                gcs_wps.append(gcs_wp.shape[0])
-
-                # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
-                hulls_in = []
-                for hull in simple_planner.hulls[idx]:
-                    _amat = hull.equations[:, :-1]
-                    bvec = hull.equations[:, -1]
-                    right = np.zeros(
-                        (
-                            _amat.shape[0],
-                            robot.joint_limits_lower.shape[0] - _amat.shape[1],
+                    gcs_wp, idx = simple_planner.get_trajectory()
+                    gcs_wps.append(gcs_wp.shape[0])
+    
+                    # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
+                    hulls_in = []
+                    for hull in simple_planner.hulls[idx]:
+                        _amat = hull.equations[:, :-1]
+                        bvec = hull.equations[:, -1]
+                        right = np.zeros(
+                            (
+                                _amat.shape[0],
+                                robot.joint_limits_lower.shape[0] - _amat.shape[1],
+                            )
                         )
+                        amat = np.concatenate([_amat, right], axis=1)
+                        equation = np.concatenate([amat, bvec[:, None]], axis=1)
+                        upper = np.concatenate(
+                            [
+                                np.eye(robot.joint_limits_upper.shape[0]),
+                                -robot.joint_limits_upper[:, None],
+                            ],
+                            axis=1,
+                        )
+                        lower = np.concatenate(
+                            [
+                                -np.eye(robot.joint_limits_lower.shape[0]),
+                                robot.joint_limits_lower[:, None],
+                            ],
+                            axis=1,
+                        )
+                        hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
+    
+                    wp_in = np.concatenate(
+                        [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)], axis=1
                     )
-                    amat = np.concatenate([_amat, right], axis=1)
-                    equation = np.concatenate([amat, bvec[:, None]], axis=1)
-                    upper = np.concatenate(
-                        [
-                            np.eye(robot.joint_limits_upper.shape[0]),
-                            -robot.joint_limits_upper[:, None],
-                        ],
-                        axis=1,
+                    blast = BLAST(
+                        robot_dynamics,
+                        robot.joint_velocity_limits,
+                        -robot.joint_acceleration_limits,
+                        robot.joint_acceleration_limits,
+                        robot.torque_limits_lower,
+                        robot.torque_limits_upper,
                     )
-                    lower = np.concatenate(
-                        [
-                            -np.eye(robot.joint_limits_lower.shape[0]),
-                            robot.joint_limits_lower[:, None],
-                        ],
-                        axis=1,
+                    spp_opt, topt = blast.solve(
+                        args.degree,
+                        len(hulls_in) * 8,
+                        hulls_in,
+                        wp_in,
+                        maxiter=args.blast_maxiter,
+                        gamma_0=args.gamma_tr,
+                        gamma_0_scale=args.gamma_tr_scale,
+                        gamma_1=0,
+                        lambda_smooth=args.lambda_smooth,
+                        sdot_max=args.sdot_max,
+                        solver="MOSEK",
+                        verbose=False,
+                        osqp_settings={"verbose": False, "polish": True},
                     )
-                    hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
-
-                wp_in = np.concatenate(
-                    [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)], axis=1
-                )
-                blast = BLAST(
-                    robot_dynamics,
-                    robot.joint_velocity_limits,
-                    -robot.joint_acceleration_limits,
-                    robot.joint_acceleration_limits,
-                    robot.torque_limits_lower,
-                    robot.torque_limits_upper,
-                )
-                spp_opt, topt = blast.solve(
-                    args.degree,
-                    len(hulls_in) * 8,
-                    hulls_in,
-                    wp_in,
-                    maxiter=args.blast_maxiter,
-                    gamma_0=args.gamma_tr,
-                    gamma_0_scale=args.gamma_tr_scale,
-                    gamma_1=0,
-                    lambda_smooth=args.lambda_smooth,
-                    sdot_max=args.sdot_max,
-                    solver="MOSEK",
-                    verbose=False,
-                    osqp_settings={"verbose": False, "polish": True},
-                )
-                blast_ctrl = BLASTControl(topt, spp_opt)
-                blast_trajectory.append(
-                    blast_ctrl.q(np.linspace(0, 1.0, args.n_points))[:, :4]
-                )
-                t_traj.append(topt.time)
-                # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
+                    blast_ctrl = BLASTControl(topt, spp_opt)
+                    blast_trajectory.append(
+                        blast_ctrl.q(np.linspace(0, 1.0, args.n_points))[:, :4]
+                    )
+                    t_traj.append(topt.time)
+                    # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
 
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}\n"
         logging.info(msg)
@@ -332,9 +324,14 @@ def main() -> None:
             )
             scatter_blast[i, 0] = t
             scatter_blast[i, 1] = gcs_metric
+        
+        output_path = Path(args.output_dir)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_path = output_path / timestamp
+        output_path.mkdir(parents=True, exist_ok=True)
 
         np.save(output_path / "scatter_blast.npy", scatter_blast)
-        np.save(output_path / "gcs_wp.npy", gcs_wps)
+        np.save(output_path / "blast_wp.npy", gcs_wps)
 
         np.save(
             output_path / "blast_trajectory.npy",

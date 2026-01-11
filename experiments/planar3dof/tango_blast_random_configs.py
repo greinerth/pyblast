@@ -67,7 +67,7 @@ def main() -> None:
         help="Gamma scaling factor [default: 2.0]",
     )
     parser.add_argument(
-        "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
+        "-d", "--degree", type=int, default=4, help="B-Spline degree [default: 4]"
     )
 
     parser.add_argument(
@@ -93,12 +93,7 @@ def main() -> None:
     parser.add_argument(
         "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
-    parser.add_argument(
-        "--n_collocation",
-        type=int,
-        default=256,
-        help="Number of collocation points [default: 256]",
-    )
+
     parser.add_argument(
         "--n_svals",
         type=int,
@@ -120,7 +115,6 @@ def main() -> None:
     gamma_2: float = abs(args.gamma_2)
     gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
-    n_collocation: int = min(max(args.n_collocation, 32), 1024)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
@@ -221,7 +215,7 @@ def main() -> None:
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        n_collocation,
+        # n_collocation,
     )
 
     planner = SimplePlanner(hulls)
@@ -256,6 +250,7 @@ def main() -> None:
             cvxsets_in = [hull.equations for hull in hulls[idx]]
             ctrlpointopt, timeopt = blast.solve(
                 degree,
+                len(cvxsets_in) * 8,
                 cvxsets_in,
                 waypoints,
                 gamma_0=gamma,

@@ -47,8 +47,6 @@ class BLAST:
     :type tau_l: np.ndarray[float]
     :param tau_u: Upper force/torque bound
     :type tau_u: np.ndarray
-    :param k: Number of collocation points for trajectory traversal (SOCP)
-    :type k: int
     """
 
     def __init__(
@@ -59,7 +57,7 @@ class BLAST:
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
         tau_u: np.ndarray[float],
-        k: int,
+        # k: int,
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
@@ -68,13 +66,14 @@ class BLAST:
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
         self._tau_u: np.ndarray[float] = tau_u
-        self._k: int = k
+        # self._k: int = k
         self._iter: int = 0
         self._err: float = 0.0
 
     def solve(
         self,
         degree: int,
+        k_collocation: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         /,
@@ -97,6 +96,8 @@ class BLAST:
 
         :param degree: Polynomial degree of B-Spline, representing the trajectory
         :type degree: int
+        :param k_collocation: Number of collocation points for timeoptimal trajectory optimization
+        :type k_collocation: int
         :param cvx_polytopes: Safe convex sets represented as polytopes
         :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
         :param waypoints: Waypoints describing an initial path of shape [N, M], where
@@ -153,7 +154,7 @@ class BLAST:
             raise OSQPException(msg) from e
 
         timeopt = TimeSOCP(
-            self._k,
+            k_collocation,
             self._qd_u,
             self._qdd_l,
             self._qdd_u,

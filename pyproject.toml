@@ -59,6 +59,8 @@ experiments = [
   "matplotlib",
   "pin",
   "numba",
+  "example-robot-data",
+  "example-robot-data-loaders",
   "meshcat",
   "example-robot-data",
   "pyvista",

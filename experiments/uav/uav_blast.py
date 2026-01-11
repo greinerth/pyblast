@@ -297,13 +297,6 @@ def main() -> None:
         help="Smoothness weight for B-Spline optimization [default: 1.0]",
     )
 
-    parser.add_argument(
-        "--n_collocation",
-        type=int,
-        default=512,
-        help="Number of collocation points [default: 512]",
-    )
-
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger(__name__)
@@ -318,7 +311,6 @@ def main() -> None:
     gamma_2: float = abs(args.gamma_2)
     gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
-    n_collocation: int = min(max(args.n_collocation, 32), 1024)
 
     lambda_smooth = abs(args.lambda_smooth)
 
@@ -451,9 +443,10 @@ def main() -> None:
 
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
-    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, n_collocation)
+    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
     bspline, socp = blast.solve(
         degree,
+        len(safe_polytopes) * 8,
         safe_polytopes,
         # waypoints_with_orientation,
         waypoints,

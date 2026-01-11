@@ -181,7 +181,7 @@ def main() -> None:
     n_configs: int = 30000
     n_obstacles_best: int = 20000
     n_configs_best: int = 20000
-    mproc: int = 16
+    mproc: int = 8
 
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()

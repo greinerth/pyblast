@@ -331,6 +331,20 @@ def main() -> None:
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
+        blast_settings = np.array(
+            [
+                args.degree,
+                args.lambda_smooth,
+                args.sdot_max,
+                args.blast_maxiter,
+                args.gamma_tr,
+                args.gamma_tr_scale,
+                args.rounding,
+            ],
+            dtype=object,
+        )
+
+        np.save(output_path / "blast_settings.npy", blast_settings)
         np.save(output_path / "scatter_blast.npy", scatter_blast)
         np.save(output_path / "blast_wp.npy", gcs_wps)
 

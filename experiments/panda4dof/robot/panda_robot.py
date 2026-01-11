@@ -27,6 +27,7 @@ class PandaRobot:
         self.data = self.robot.data
         self.geom_model = self.robot.collision_model
         self.geom_data = self.robot.collision_data
+        self.visual_model = self.robot.visual_model
 
         # Get the frame ID for the end-effector
         self.end_effector_frame_id = self.model.getFrameId("panda_link8")

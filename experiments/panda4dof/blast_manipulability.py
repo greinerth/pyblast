@@ -36,38 +36,17 @@ class PandaDynamics(BaseDynamics):
     def __init__(
         self,
         robot: PandaRobot,
-        lock_joints: np.ndarray[int] | None = None,
-        lock_angles: np.ndarray[float] | None = None,
     ):
         super().__init__()
         self._robot = robot
-        self._lock_angles = (
-            np.array([0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
-            if lock_angles is None
-            else lock_angles
-        )
-
-        self._locked = np.array([4, 5, 6, 7, 8]) if lock_joints is None else lock_joints
-        if (
-            self._locked.ndim != 1
-            or self._lock_angles.ndim != 1
-            or self._locked.shape[0] != self._lock_angles.shape[0]
-            or self._lock_angles.shape[0] >= self._robot.joint_limits_lower.shape[0]
-            or self._locked.shape[0] >= self._robot.joint_limits_upper.shape[0]
-        ):
-            msg = "Invalid dimension(s) for locked joints/lock_angles!"
-            raise ValueError(msg)
 
     def coriolis(
         self, q: np.ndarray[float], dq: np.ndarray[float]
     ) -> np.ndarray[float]:
-        # pin.computeCoriolisMatrix(self._robot.model, self._robot.data, _q, _qd)
-        # return self._robot.data.C
         corriolis_plus_gravity = pin.rnea(
             self._robot.model, self._robot.data, q, dq, np.zeros_like(q)
-        )  # [msk]
+        )
         return corriolis_plus_gravity - self.gravity(q)
-        # return np.zeros_like(q)
 
     def inertia(self, q: np.ndarray[float]) -> np.ndarray[float]:
         out = np.zeros((q.shape[0], q.shape[0]), dtype=float)
@@ -89,7 +68,6 @@ class PandaDynamics(BaseDynamics):
             np.zeros_like(q),
             np.zeros_like(q),
         )
-        # return np.zeros_like(q)
 
 
 def main() -> None:
@@ -359,7 +337,7 @@ def main() -> None:
         np.save(output_path / "gcs_wp.npy", gcs_wps)
 
         np.save(
-            output_path / "gcs_trajectory.npy",
+            output_path / "blast_trajectory.npy",
             np.array(blast_trajectory, dtype=object),
         )
         msg = f"Saved data to {output_path}"

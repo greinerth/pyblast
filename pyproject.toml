@@ -68,7 +68,7 @@ experiments = [
   "cvxpy[mosek]==1.7.3",
   "networkx",
   "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph",
-  "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning"
+  "scsplanning @ git+https://github.com/greinerth/scsplanning.git@fix/domain-split"
   ]
 
 

@@ -291,7 +291,7 @@ def main() -> None:
                         maxiter=args.blast_maxiter,
                         gamma_0=args.gamma_tr,
                         gamma_0_scale=args.gamma_tr_scale,
-                        gamma_1=0,
+                        gamma_1=0.0,
                         lambda_smooth=args.lambda_smooth,
                         sdot_max=args.sdot_max,
                         solver="MOSEK",

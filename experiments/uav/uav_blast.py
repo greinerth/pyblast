@@ -10,7 +10,7 @@ from meshcat.animation import Animation
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
-from pyblast.blast import BLAST, BLASTControl
+from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
 
 
 def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
@@ -299,7 +299,6 @@ def main() -> None:
 
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    logger = logging.getLogger(__name__)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
     eps: float = abs(args.eps)
@@ -465,6 +464,11 @@ def main() -> None:
         lambda_smooth=lambda_smooth,
     )
 
+    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
+    energy = bspline.compute_path_energy(timeopt.evaluate)
+    msg = f"Path engergy: {energy:e}"
+    logging.info(msg)
+
     blast_ctrl = BLASTControl(socp, bspline)
     s = socp.s
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
@@ -497,7 +501,7 @@ def main() -> None:
     dt = 1.0 / fps
     total = socp.time
     msg = f"BLAST total time: {total:.4f} [s]"
-    logger.info(msg)
+    logging.info(msg)
     nsamples = int(total / dt)
     t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:, :3]

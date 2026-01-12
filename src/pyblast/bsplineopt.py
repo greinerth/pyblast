@@ -719,6 +719,36 @@ class CtrlPointBSpline(CtrlPointOpt):
         ctrlpoints = np.reshape(self._x0, (-1, self._waypoints.shape[1]), "C")
         return BSpline(self._knotvector, ctrlpoints, self._degree)
 
+    def compute_path_energy(
+        self, b_func: Callable[[float], float], eps: float = 1e-8
+    ) -> float:
+        r"""Compute path energy given the latest `b_func`
+
+        :param b_func: Function, which controls the time traversal of the trajectory
+        :type b_func: Callable[[float], float]
+        :param eps: Integration error threshold, defaults to 1e-8
+        :type eps: float, optional
+        :raises ValueError: If optimization was not performed at least once
+        :raises ValueError: If integration error :math:`\epsilon` is too high
+        :return: Path energys
+        :rtype: float
+        """
+        if self._x0 is None:
+            msg = "Optimization not performed yet!"
+            raise ValueError(msg)
+
+        ctrldim = self._waypoints.shape[1]
+        ymat, err = get_y_matrix(
+            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc, eps=eps
+        )
+
+        if err > abs(eps):
+            msg = "Numerical approximation error of integration too high!"
+            raise ValueError(msg)
+
+        pmat = self._get_p_matrix(ymat, ctrldim)
+        return float(np.sum(self._x0 * (pmat @ self._x0)))
+
 
 class BSplineTrajectory(BaseTrajectory):
     r"""Trajectory parametrized as B-Spline within interval: :math:`s \in [0, 1]`

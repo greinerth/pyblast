@@ -5,235 +5,11 @@ import logging
 import fastpathplanning as fpp
 import numpy as np
 from meshcat.animation import Animation
-from scipy.spatial.transform import Rotation as R
+from scipy.integrate import quad
+from uav_blast import building, bush, differential_flatness, tree
 from uav_visualization import Village
 
-
-def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
-    """
-    Creates a rotation matrix based on the provided image.
-    Inputs: phi, theta, psi in radians.
-    """
-
-    phi = q[0]
-    theta = q[1]
-    psi = q[2]
-
-    return R.from_euler("zyx", [psi, theta, phi]).as_matrix()
-
-
-class UAVDynamics:
-    def __init__(self, mass: float) -> None:
-        """Simple UAV class
-
-        :param mass: mass of the UAV
-        :type mass: float
-        """
-        self._mass = abs(mass)
-
-    def inertia(self, q: np.ndarray) -> np.ndarray:
-        """Calculate inertia of UAV
-
-        :param q: Unused
-        :type q: np.ndarray
-        :return: Inertia
-        :rtype: np.ndarray
-        """
-        # 1. Translational Block (World Frame)
-        # M_trans = mass * Identity(3)
-        del q
-        return self._mass * np.eye(3)
-
-    def coriolis(self, q: np.ndarray, dq: np.ndarray) -> np.ndarray:
-        """Calculate Coriolis/Centrifugal forces
-
-        :param q: unused
-        :type q: np.ndarray
-        :param dq: unused
-        :type dq: np.ndarray
-        :return: 3d vector of zeros
-        :rtype: np.ndarray
-        """
-        del q
-        del dq
-        return np.zeros(3)
-
-    def gravity(self, q: np.ndarray) -> np.ndarray:
-        """Calculate the gravity vector
-
-        :param q: unused
-        :type q: np.ndarray
-        :return: gravity vector
-        :rtype: np.ndarray
-        """
-        # Translational Potential Energy U = m * g * z
-        # G = dU/dq = [0, 0, m*g, ... 0]
-        # This is the force REQUIRED to compensate gravity.
-        del q
-        out = np.zeros(3)
-        out[2] = self._mass * 9.81
-        return out
-
-
 RNG = np.random.default_rng(1)
-
-
-# helper functions for construction of village
-
-
-def direction():
-    identity = np.eye(2)
-    directions = np.vstack((identity, -identity))
-    return directions[RNG.integers(0, 4)]
-
-
-def walk(m):
-    d1 = direction()
-    starts = [np.zeros(2)]
-    ends = [d1]
-    blocks = [np.zeros(2), d1]
-    for _ in range(m):
-        d2 = direction()
-        blocks.append(blocks[-1] + d2)
-        if all(d2 == d1):
-            ends[-1] += d1
-        else:
-            starts.append(ends[-1])
-            ends.append(starts[-1] + d2)
-            d1 = d2
-    return np.array(starts), np.array(ends), np.array(blocks)
-
-
-def building(village, i, j, m):
-    starts, ends, blocks = walk(m)
-    offset = np.array([i, j]) + 0.5
-    starts += offset
-    ends += offset
-    blocks += [i, j]
-    for k, (s, e) in enumerate(zip(starts, ends, strict=False)):
-        c = (s + e) / 2
-        d = np.abs(e - s) + 1
-        r = [*list(0.5 * d - r_uav), village_height / 2]
-        n = [*list(d), village_height]
-        village.building(f"building_{i}_{j}_{k}", c, r, n)
-    return blocks
-
-
-def outer_box(bounds, x, y, r, zmin, zmax):
-    xmin, xmax, ymin, ymax = bounds
-    r += 1e-5
-    L = [
-        [xmin, ymin, zmin],
-        [x + r, ymin, zmin],
-        [xmin, y + r, zmin],
-        [xmin, ymin, zmin],
-    ]
-    U = [
-        [x - r, ymax, zmax],
-        [xmax, ymax, zmax],
-        [xmax, ymax, zmax],
-        [xmax, y - r, zmax],
-    ]
-    # Filter out invalid boxes
-    valid_L = [
-        _l for _l, u in zip(L, U, strict=True) if all(u[k] > _l[k] for k in range(3))
-    ]
-    valid_U = [
-        u for _l, u in zip(L, U, strict=True) if all(u[k] > _l[k] for k in range(3))
-    ]
-    return valid_L, valid_U
-
-
-def tree(village, i, j, bounds):
-    xmin, xmax, ymin, ymax = bounds
-    name = f"tree_{i}_{j}"
-    r = 0.5 - r_uav - 0.05  # Radius of foliage.
-    r_trunk = 0.1
-    low = [i + 0.5, j + 0.5, 1]
-    high = [i + 0.5, j + 0.5, village_height - 0.5]
-    c = RNG.uniform(low, high)
-    village.tree(name, c, r, r_trunk)
-
-    # 1. Trunk section
-    z_trunk_top = c[2] - r - r_uav
-    L, U = outer_box(bounds, c[0], c[1], r_trunk + r_uav, 0, z_trunk_top)
-
-    # 2. Foliage section
-    z_foliage_top = c[2] + r + r_uav
-    Lf, Uf = outer_box(bounds, c[0], c[1], r + r_uav, z_trunk_top, z_foliage_top)
-    L += Lf
-    U += Uf
-
-    # 3. Above section
-    if z_foliage_top < village_height:
-        L.append([xmin, ymin, z_foliage_top])  # Above the tree.
-        U.append([xmax, ymax, village_height])  # Above the tree.
-
-    # Visualize exclusion zone for trunk
-    # r_ex_trunk = r_trunk + r_uav
-    # village.box(
-    #     f"ex_tree_trunk_{i}_{j}",
-    #     [c[0] - r_ex_trunk, c[1] - r_ex_trunk, 0],
-    #     [c[0] + r_ex_trunk, c[1] + r_ex_trunk, z_trunk_top],
-    #     color=(1, 0, 0),
-    #     opacity=0.2,
-    # )
-
-    # # Visualize exclusion zone for foliage
-    # r_ex_foliage = r + r_uav
-    # village.box(
-    #     f"ex_tree_foliage_{i}_{j}",
-    #     [c[0] - r_ex_foliage, c[1] - r_ex_foliage, z_trunk_top],
-    #     [c[0] + r_ex_foliage, c[1] + r_ex_foliage, z_foliage_top],
-    #     color=(1, 0, 0),
-    #     opacity=0.2,
-    # )
-    return L, U
-
-
-def bush(village, i, j, bounds):
-    xmin, xmax, ymin, ymax = bounds
-    name = f"bush_{i}_{j}"
-    r = RNG.uniform(low=0.1, high=0.35)  # Radius.
-    h = 4 * r  # Height.
-    c = np.array([i + 0.5, j + 0.5])
-    village.bush(name, c, r, h)
-
-    z_bush_top = h + r_uav
-    L, U = outer_box(bounds, c[0], c[1], r + r_uav, 0, z_bush_top)  # Bush.
-
-    # Visualize exclusion zone for bush
-    # r_ex = r + r_uav
-    # village.box(
-    #     f"ex_bush_{i}_{j}",
-    #     [c[0] - r_ex, c[1] - r_ex, 0],
-    #     [c[0] + r_ex, c[1] + r_ex, z_bush_top],
-    #     color=(1, 0, 0),
-    #     opacity=0.2,
-    # )
-
-    if z_bush_top < village_height:
-        L.append([xmin, ymin, z_bush_top])  # Above the bush.
-        U.append([xmax, ymax, village_height])  # Above the bush.
-    return L, U
-
-
-def differential_flatness(
-    p: np.ndarray[float], pdd: np.ndarray[float], yaw=np.pi / 4
-) -> np.ndarray[float, float]:
-    g = np.array([0, 0, 9.81])
-    xC = np.array([np.cos(yaw), np.sin(yaw), 0])
-    T = np.eye(4)
-    T[:3, 3] = p
-    z = g + pdd
-    z /= np.linalg.norm(z)
-    T[:3, 2] = z
-    y = np.cross(z, xC)
-    y /= np.linalg.norm(y)
-    T[:3, 1] = y
-    x = np.cross(y, z)
-    T[:3, 0] = x
-    return T
 
 
 def init_times(C, T):
@@ -251,6 +27,8 @@ if __name__ == "__main__":
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
+    # initializes 3d environment (run this notebook to the end, and
+    # then go to the link below to see the animation of the uav flight)
     village = Village()
 
     # numerical parameters
@@ -266,24 +44,20 @@ if __name__ == "__main__":
 
     # village ground
     c_ground = (0.7, 1, 0.7)  # color
-    ground = village.ground(village_side, c_ground)
+    village.ground(village_side, c_ground)
 
     # start and ending platforms
     r_platform = 0.15  # radius
     c_platform = (1, 1, 1)  # color
-    start_platform = village.platform(
-        "start_platform", *p_init[:2], r_platform, c_platform
-    )
-    goal_platform = village.platform(
-        "goal_platform", *p_term[:2], r_platform, c_platform
-    )
+    village.platform("start_platform", *p_init[:2], r_platform, c_platform)
+    village.platform("goal_platform", *p_term[:2], r_platform, c_platform)
 
     # buildings
     blocks = []
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4))
+                blocks.append(building(village, i, j, 4, r_uav, village_height))
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -327,11 +101,11 @@ if __name__ == "__main__":
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds)
+                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds)
+                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
                     L += Lij
                     U += Uij
 
@@ -350,22 +124,6 @@ if __name__ == "__main__":
     # row, col = np.where(_U - _L > 0)
     # L[row, col] = _L[row, col]
     # U[row, col] = _U[row, col]
-
-    uav_dynamics = UAVDynamics(mass=2.0)
-    tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
-    tau_u = -tau_l
-    qd_u = np.array([20.0, 20.0, 8.0])
-    qdd_l = np.array([-10.0, -10.0, -9.0])
-    qdd_u = np.array([10.0, 10.0, 15.0])
-
-    degree: int = 3
-    ncollocation: int = 256
-    # Objective: Minimize time (gamma_0) and remove smoothness penalties.
-    gamma_0: float = 1e-2
-    gamma_1: float = 1.0
-    gamma_2: float = 1e-6
-    sdot_max: float = 0.0125
-    maxiter: int = 5
 
     S = fpp.SafeSet(L, U, solver="MOSEK")
     T = village_side + 1  # traversal time
@@ -404,9 +162,14 @@ if __name__ == "__main__":
     logging.info(msg)
 
     nsamples = int(total / dt)
-    pdd = p.derivative().derivative()
+    pd = p.derivative()
+    pdd = pd.derivative()
     t_samples = np.linspace(0, total, nsamples)
     p_samples = np.array([p(ti) for ti in t_samples])
+
+    energy = quad(lambda t: np.sum(np.square(pd(t))), 0.0, p.duration)[0]
+    msg = f"Path energy: {energy:e}"
+    logging.info(msg)
 
     # blast_traj_dd = blast_ctrl.qdd(t_samples)[:3]
 

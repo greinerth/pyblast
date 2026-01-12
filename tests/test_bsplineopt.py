@@ -10,7 +10,7 @@ from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstac
 from scipy.spatial import ConvexHull
 
 from pyblast.bsplineopt import (
-    CtrlPointOpt,
+    CtrlPointBSpline,
     _compute_gradient,
     _construct_constraints,
     _get_constr_block,
@@ -404,7 +404,7 @@ def test_optimizer() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, mproc=8)
+    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _bfunc, mproc=8)
     res = opt.solve()
     assert isinstance(res, SimpleNamespace), "Expected result of type SimpleNamespace!"
     # assert res.success, res.message
@@ -418,3 +418,5 @@ def test_optimizer() -> None:
     ctrl = np.reshape(res.x, (2, -1), "F").T
     np.testing.assert_almost_equal(ctrl[0], waypoints[0], decimal=6)
     np.testing.assert_almost_equal(ctrl[-1], waypoints[-1], decimal=6)
+
+    assert opt.compute_path_energy(b_func=_bfunc) > 0.0

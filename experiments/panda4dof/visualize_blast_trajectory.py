@@ -64,7 +64,7 @@ def _patch_meshcat_for_resolution():
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser("Render a BLAST trajectory in Meshcat")
-    parser.add_argument("--trajectory-path", type=str, help="Location to .npy file")
+
     parser.add_argument(
         "--planner-path", type=str, help="Location to planner .pkl file"
     )

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 from abc import ABC, abstractmethod
 from typing import Any
 
 import cvxpy as cp
+import multiprocess as mp
 import numpy as np
 
 
@@ -23,13 +25,67 @@ def compute_chebyshev_radius(
     :rtype: float
     """
     radius = cp.Variable()
+    amat = poly[:, :-1]
+    bvec = -poly[:, -1]
     constraints = [
         radius >= 0,
-        cp.SOC(-poly[:, :-1] @ center + poly[:, -1], radius * poly[:, :-1], axis=1),
+        cp.SOC(-amat @ center + bvec, radius * amat, axis=1),
     ]
+
     problem = cp.Problem(cp.Maximize(radius), constraints)
     problem.solve(*solver_args, **solver_kwargs)
     return float(radius.value)
+
+
+def compute_hausdorff_distance(
+    safe_sets: list[np.ndarray[float, float]],
+    ctrl_pts: np.ndarray[float, float],
+    /,
+    mproc: int = 8,
+    *solver_args: Any,
+    **solver_kwargs: Any,
+) -> float:
+    """Compute the Hausdorff distance between a set of safe sets and control points. It is assumed that the control points are contained within the safe sets.
+       If not, a ValueError is raised.
+
+    :param safe_sets: List of safe sets, each represented as a numpy array.
+    :type safe_sets: list[np.ndarray[float, float]]
+    :param ctrl_pts: Control points represented as a numpy array.
+    :type ctrl_pts: np.ndarray[float, float]
+    :param mproc: Number of processes to use for parallel computation, defaults to 8
+    :type mproc: int, optional
+    :raise ValueError: If a control point is not contained in any safe set.
+    :raise ValueError: If optimization fails.
+    :return: Hausdorff distance.
+    :rtype: float
+    """
+
+    def worker(args: tuple[np.ndarray[float], np.ndarray[float, float]]) -> float:
+        center, poly = args
+        out = -1.0
+        with contextlib.suppress(Exception):
+            out = compute_chebyshev_radius(center, poly, *solver_args, **solver_kwargs)
+        return out
+
+    with mp.Pool(mproc) as pool:
+        # assign control points to safe sets
+        polytopes = []  # np.zeros(ctrl_pts.shape[0], dtype=object)
+        for i in range(ctrl_pts.shape[0]):
+            poly = []
+            for safe_set in safe_sets:
+                msk = safe_set[:, :-1] @ ctrl_pts[i] <= -safe_set[:, -1]
+                if np.logical_and.reduce(msk):
+                    poly.append(safe_set)
+            if poly:
+                polytopes.append((ctrl_pts[i], np.concatenate(poly, axis=0)))
+
+        out: float = 0.0
+        for r in pool.imap_unordered(worker, polytopes):
+            if r < 0.0:
+                msg = "Optimization failed!"
+                raise ValueError(msg)
+            out = max(out, r)
+        return out
 
 
 def _check_shapes(

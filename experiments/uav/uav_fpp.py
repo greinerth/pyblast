@@ -4,10 +4,13 @@ import logging
 
 import fastpathplanning as fpp
 import numpy as np
+from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
 from scipy.integrate import quad
 from uav_blast import building, bush, differential_flatness, tree
 from uav_visualization import Village
+
+from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
 
@@ -167,8 +170,35 @@ if __name__ == "__main__":
     t_samples = np.linspace(0, total, nsamples)
     p_samples = np.array([p(ti) for ti in t_samples])
 
+    discrete_planner = S.G.shortest_path(p_term)[0]
+    box_seq = discrete_planner(p_init)[0]
+    box_seq, traj = iterative_planner(S.B, p_init, p_term, box_seq)[:2]
+    safe_polytopes = []
+
+    for i, seq in enumerate(box_seq):
+        # logging.info(seq)
+        low = np.array(S.B.boxes[seq].l, dtype=np.float32)
+        high = np.array(S.B.boxes[seq].u, dtype=np.float32)
+
+        identity = np.eye(3)
+        # box constraints of environment
+        ineq_left = np.concatenate([identity, -identity], axis=0)
+        box_ineq_constr = np.concatenate([high, -low], axis=0)
+        safe_set = np.concatenate([ineq_left, -box_ineq_constr[:, None]], axis=1)
+        safe_polytopes.append(safe_set)
+
+        village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
+
+    ctrl_pts = np.concatenate([curve.points for curve in p.beziers], axis=0)
+    hausdorff_radius = compute_hausdorff_distance(
+        safe_polytopes,
+        ctrl_pts,
+        solver="MOSEK",
+    )
     energy = quad(lambda t: np.sum(np.square(pd(t))), 0.0, p.duration)[0]
-    msg = f"Path energy: {energy:e}"
+    msg = f"FPP Path-energy: {energy:e}"
+    logging.info(msg)
+    msg = f"FPP Hausdorff-distance : {hausdorff_radius:e}"
     logging.info(msg)
 
     # blast_traj_dd = blast_ctrl.qdd(t_samples)[:3]

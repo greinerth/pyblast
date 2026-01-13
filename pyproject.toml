@@ -62,7 +62,6 @@ experiments = [
   "example-robot-data",
   "example-robot-data-loaders",
   "meshcat",
-  "example-robot-data",
   "pyvista",
   "scienceplots",
   "cvxpy[mosek]==1.7.3",

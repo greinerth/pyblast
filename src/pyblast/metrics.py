@@ -1,8 +1,35 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 
+import cvxpy as cp
 import numpy as np
+
+
+def compute_chebyshev_radius(
+    center: np.ndarray[float],
+    poly: np.ndarray[float, float],
+    *solver_args: Any,
+    **solver_kwargs: Any,
+) -> float:
+    """Compute the radius of a (Hyper-) Ball contained within a polyhedron given a center point.
+
+    :param center: Center of the ball
+    :type center: np.ndarray[float]
+    :param poly: Polyhedron which contains the center point of the ball
+    :type poly: np.ndarray[float, float]
+    :return: Radius of the ball
+    :rtype: float
+    """
+    radius = cp.Variable()
+    constraints = [
+        radius >= 0,
+        cp.SOC(-poly[:, :-1] @ center + poly[:, -1], radius * poly[:, :-1], axis=1),
+    ]
+    problem = cp.Problem(cp.Maximize(radius), constraints)
+    problem.solve(*solver_args, **solver_kwargs)
+    return float(radius.value)
 
 
 def _check_shapes(

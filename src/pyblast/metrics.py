@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import contextlib
+import multiprocessing as mp
 from abc import ABC, abstractmethod
 from typing import Any
 
 import cvxpy as cp
-import multiprocess as mp
 import numpy as np
 
 
@@ -37,6 +37,21 @@ def compute_chebyshev_radius(
     return float(radius.value)
 
 
+def _hausdorff_worker(
+    args: tuple[
+        np.ndarray[float],
+        np.ndarray[float, float],
+        tuple[Any, ...],
+        dict[str, Any],
+    ],
+) -> float:
+    center, poly, solver_args, solver_kwargs = args
+    out = -1.0
+    with contextlib.suppress(Exception):
+        out = compute_chebyshev_radius(center, poly, *solver_args, **solver_kwargs)
+    return out
+
+
 def compute_hausdorff_distance(
     safe_sets: list[np.ndarray[float, float]],
     ctrl_pts: np.ndarray[float, float],
@@ -60,13 +75,6 @@ def compute_hausdorff_distance(
     :rtype: float
     """
 
-    def worker(args: tuple[np.ndarray[float], np.ndarray[float, float]]) -> float:
-        center, poly = args
-        out = -1.0
-        with contextlib.suppress(Exception):
-            out = compute_chebyshev_radius(center, poly, *solver_args, **solver_kwargs)
-        return out
-
     with mp.Pool(mproc) as pool:
         # assign control points to safe sets
         polytopes = []  # np.zeros(ctrl_pts.shape[0], dtype=object)
@@ -77,10 +85,17 @@ def compute_hausdorff_distance(
                 if np.logical_and.reduce(msk):
                     poly.append(safe_set)
             if poly:
-                polytopes.append((ctrl_pts[i], np.concatenate(poly, axis=0)))
+                polytopes.append(
+                    (
+                        ctrl_pts[i],
+                        np.concatenate(poly, axis=0),
+                        solver_args,
+                        solver_kwargs,
+                    )
+                )
 
         out: float = 0.0
-        for r in pool.imap_unordered(worker, polytopes):
+        for r in pool.imap_unordered(_hausdorff_worker, polytopes):
             if r < 0.0:
                 msg = "Optimization failed!"
                 raise ValueError(msg)

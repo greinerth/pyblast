@@ -45,6 +45,6 @@ def test_hausdorff() -> None:
         ctrl_pts,
         solver="CLARABEL",
         # verbose=True,
-        # mproc=1
+        mproc=1,
     )
     assert np.isclose(radius, 1.0), "Hausdorff distance computation failed!"

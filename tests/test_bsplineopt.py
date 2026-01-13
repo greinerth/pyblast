@@ -420,3 +420,6 @@ def test_optimizer() -> None:
     np.testing.assert_almost_equal(ctrl[-1], waypoints[-1], decimal=6)
 
     assert opt.compute_path_energy(b_func=_bfunc) > 0.0
+
+    np.testing.assert_almost_equal(opt.control_points[0], waypoints[0], decimal=6)
+    np.testing.assert_almost_equal(opt.control_points[-1], waypoints[-1], decimal=6)

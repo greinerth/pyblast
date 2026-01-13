@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
 from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+from pyblast.metrics import compute_hausdorff_distance
 
 
 def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
@@ -466,7 +467,14 @@ def main() -> None:
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
     energy = bspline.compute_path_energy(timeopt.evaluate)
-    msg = f"Path engergy: {energy:e}"
+    msg = f"BLAST Path-energy: {energy:e}"
+    logging.info(msg)
+    hausdorff_radius = compute_hausdorff_distance(
+        safe_polytopes,
+        bspline.control_points,
+        solver="MOSEK",
+    )
+    msg = f"BLAST Hausdorff-distance : {hausdorff_radius:e}"
     logging.info(msg)
 
     blast_ctrl = BLASTControl(socp, bspline)

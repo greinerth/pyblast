@@ -749,6 +749,16 @@ class CtrlPointBSpline(CtrlPointOpt):
         pmat = self._get_p_matrix(ymat, ctrldim)
         return float(np.sum(self._x0 * (pmat @ self._x0)))
 
+    @property
+    def control_points(self) -> np.ndarray[float, float]:
+        """Get the optimized control points
+
+        :return: Control points of shape [n, m], where n denotes the number of control points,
+            and m denotes the dimension of the control points
+        :rtype: np.ndarray[float, float]
+        """
+        return np.reshape(self._x0.copy(), (-1, self._waypoints.shape[1]), "C")
+
 
 class BSplineTrajectory(BaseTrajectory):
     r"""Trajectory parametrized as B-Spline within interval: :math:`s \in [0, 1]`

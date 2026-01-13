@@ -96,10 +96,11 @@ def compute_hausdorff_distance(
 
         out: float = 0.0
         for r in pool.imap_unordered(_hausdorff_worker, polytopes):
-            if r < 0.0:
-                msg = "Optimization failed!"
-                raise ValueError(msg)
-            out = max(out, r)
+            if r != -1.0:
+                out = max(out, abs(r))
+            else:
+                err_msg = "Hausdorff distance computation failed!"
+                raise ValueError(err_msg)
         return out
 
 

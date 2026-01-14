@@ -64,6 +64,7 @@ experiments = [
   "meshcat",
   "pyvista",
   "drake",
+  "h5py",
   "scienceplots",
   "cvxpy[mosek]==1.7.3",
   "networkx",

@@ -7,6 +7,7 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 
+import h5py as h5
 import numpy as np
 import pinocchio as pin
 from cottgcspy import SimplePlanner
@@ -224,287 +225,311 @@ def main() -> None:
         cgoal = np.concatenate(cgoal, axis=0)
         cstart = np.concatenate(cstart, axis=0)
 
-        blast_trajectory = []
-        gcs_wps = []
-        blast_t_traj = []
-        blast_hausdorff = []
-        blast_path_energy = []
-        blast_experiment_number = []
-
-        scp_trajectory = []
-        scp_t_traj = []
-        scp_hausdorff = []
-        scp_path_energy = []
-        scp_experiment_number = []
-
-        gcs_success_cnt: int = 0
-
-        for i in tqdm(
-            range(cstart.shape[0]),
-            desc="Compute waypoints",
-            total=cstart.shape[0],
-        ):
-            try:
-                simple_planner.solve_spp(
-                    cstart[i, :4], cgoal[i, :4], solver="MOSEK", rounding=args.rounding
-                )
-            except ValueError as e:
-                logging.info(e)
-            else:
-                if simple_planner.gcs.status == "optimal":
-                    gcs_success_cnt += 1
-                    gcs_wp, idx = simple_planner.get_trajectory()
-                    gcs_wps.append(gcs_wp.shape[0])
-
-                    # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
-                    hulls_in = []
-                    for hull in simple_planner.hulls[idx]:
-                        _amat = hull.equations[:, :-1]
-                        bvec = hull.equations[:, -1]
-                        right = np.zeros(
-                            (
-                                _amat.shape[0],
-                                robot.joint_limits_lower.shape[0] - _amat.shape[1],
-                            )
-                        )
-                        amat = np.concatenate([_amat, right], axis=1)
-                        equation = np.concatenate([amat, bvec[:, None]], axis=1)
-                        upper = np.concatenate(
-                            [
-                                np.eye(robot.joint_limits_upper.shape[0]),
-                                -robot.joint_limits_upper[:, None],
-                            ],
-                            axis=1,
-                        )
-                        lower = np.concatenate(
-                            [
-                                -np.eye(robot.joint_limits_lower.shape[0]),
-                                robot.joint_limits_lower[:, None],
-                            ],
-                            axis=1,
-                        )
-                        hulls_in.append(
-                            np.concatenate([equation, upper, lower], axis=0)
-                        )
-
-                    wp_in = np.concatenate(
-                        [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)], axis=1
-                    )
-                    blast = BLAST(
-                        robot_dynamics,
-                        robot.joint_velocity_limits,
-                        -robot.joint_acceleration_limits,
-                        robot.joint_acceleration_limits,
-                        robot.torque_limits_lower,
-                        robot.torque_limits_upper,
-                    )
-                    try:
-                        spp_opt, topt = blast.solve(
-                            args.bspline_degree,
-                            len(hulls_in) * 8,
-                            hulls_in,
-                            wp_in,
-                            maxiter=args.blast_maxiter,
-                            gamma_0=args.gamma_tr,
-                            gamma_0_scale=args.gamma_tr_scale,
-                            gamma_1=0.0,
-                            lambda_smooth=args.lambda_smooth,
-                            sdot_max=args.sdot_max,
-                            solver="MOSEK",
-                            verbose=False,
-                            osqp_settings={"verbose": False, "polish": True},
-                        )
-                    except Exception as e:
-                        logging.info(e)
-                    else:
-                        blast_ctrl = BLASTControl(topt, spp_opt)
-                        blast_trajectory.append(
-                            blast_ctrl.q(np.linspace(0, 1.0, args.n_points))[:, :4]
-                        )
-                        blast_t_traj.append(topt.time)
-
-                        blast_hausdorff.append(
-                            compute_hausdorff_distance(
-                                hulls_in, spp_opt.control_points, solver="MOSEK"
-                            )
-                        )
-                        blast_path_energy.append(
-                            spp_opt.compute_path_energy(
-                                TimeOptTrajectory(topt.b, topt.a, topt.s).evaluate
-                            )
-                        )
-                        blast_experiment_number.append(i)
-
-                    # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
-
-                    cvx_sets_drake = [
-                        HPolyhedron(
-                            np.ascontiguousarray(hull.equations[:, :-1]),
-                            np.ascontiguousarray(-hull.equations[:, -1]),
-                        )
-                        for hull in simple_planner.hulls[idx]
-                    ]
-                    amat_upper = np.eye(4)
-                    amat_lower = -np.eye(4)
-                    vel_upper = robot.joint_velocity_limits[:4]
-                    vel_lower = -vel_upper
-                    b_vec_lower = -vel_lower
-                    b_vec_upper = vel_upper
-
-                    amat_vel = np.ascontiguousarray(
-                        np.concatenate([amat_lower, amat_upper], axis=0)
-                    )
-                    b_vec_vel = np.ascontiguousarray(
-                        np.concatenate([b_vec_lower, b_vec_upper], axis=0)
-                    )
-                    vel_poly = HPolyhedron(amat_vel, b_vec_vel)
-
-                    acc_upper = robot.joint_acceleration_limits[:4]
-                    acc_lower = -acc_upper
-                    b_vec_lower = -acc_lower
-                    b_vec_upper = acc_upper
-
-                    amat_acc = np.ascontiguousarray(
-                        np.concatenate([amat_lower, amat_upper], axis=0)
-                    )
-                    b_vec_acc = np.ascontiguousarray(
-                        np.concatenate([b_vec_lower, b_vec_upper], axis=0)
-                    )
-                    acc_poly = HPolyhedron(amat_acc, b_vec_acc)
-
-                    try:
-                        bezier = biconvex(
-                            gcs_wp[0],
-                            gcs_wp[-1],
-                            cvx_sets_drake,
-                            vel_poly,
-                            acc_poly,
-                            args.bezier_degree,
-                            0.001,
-                        )
-                    except Exception as e:
-                        logging.info(e)
-                    else:
-                        times = np.linspace(
-                            bezier.initial_time, bezier.final_time, args.n_points
-                        )
-                        _bezier_traj = [
-                            np.array(bezier(times[i]))[None]
-                            for i in range(times.shape[0])
-                        ]
-
-                        bezier_traj = np.asarray(
-                            np.concatenate(_bezier_traj, axis=0), dtype=float
-                        )
-                        bezier_time = bezier.final_time - bezier.initial_time
-                        scp_trajectory.append(bezier_traj)
-                        scp_t_traj.append(bezier_time)
-                        ctrl_points = [curve.points for curve in bezier.curves]
-                        ctrl_points = np.concatenate(ctrl_points, axis=0)
-                        scp_hausdorff.append(
-                            compute_hausdorff_distance(
-                                [hull.equations for hull in simple_planner.hulls[idx]],
-                                ctrl_points,
-                                solver="MOSEK",
-                            )
-                        )
-                        scp_path_energy.append(bezier.squared_l2_norm())
-                        scp_experiment_number.append(i)
-
-        msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"
-        logging.info(msg)
-
-        msg = f"BLAST success rate: {len(blast_trajectory) / cstart.shape[0]:.4f}"
-        logging.info(msg)
-
-        msg = f"SCP success rate: {len(scp_trajectory) / cstart.shape[0]:.4f}"
-        logging.info(msg)
-
-        blast_manipulability = np.zeros((len(blast_trajectory),), dtype=float)
-        scp_manipulability = np.zeros((len(scp_trajectory),), dtype=float)
-
-        gcs_wps = np.array(gcs_wps)
-
-        for i, blast_traj in enumerate(blast_trajectory):
-            jacs = np.zeros((blast_traj.shape[0], 3, 7))
-            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
-            for j in range(blast_traj.shape[0]):
-                config_in = np.concatenate([blast_traj[j], pad])
-                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
-            # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
-
-            gcs_metric = np.min(
-                np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
-            )
-            blast_manipulability[i] = gcs_metric
-
-        for i, scp_traj in enumerate(scp_trajectory):
-            jacs = np.zeros((scp_traj.shape[0], 3, 7))
-            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
-            for j in range(scp_traj.shape[0]):
-                config_in = np.concatenate([scp_traj[j], pad])
-                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
-            # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
-
-            gcs_metric = np.min(
-                np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
-            )
-
-            scp_manipulability[i] = gcs_metric
-
-        blast_hausdorff = np.array(blast_hausdorff)
-        blast_path_energy = np.array(blast_path_energy)
-        blast_t_traj = np.array(blast_t_traj)
-        blast_experiment_number = np.array(blast_experiment_number)
-
-        scp_hausdorff = np.array(scp_hausdorff)
-        scp_path_energy = np.array(scp_path_energy)
-        scp_t_traj = np.array(scp_t_traj)
-        scp_experiment_number = np.array(scp_experiment_number)
-
         output_path = Path(args.output_dir)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
-        blast_settings = np.array(
-            [
-                cstart.shape[0],
-                args.bspline_degree,
-                args.bezier_degree,
-                args.lambda_smooth,
-                args.sdot_max,
-                args.blast_maxiter,
-                args.gamma_tr,
-                args.gamma_tr_scale,
-                args.rounding,
-            ],
-            dtype=object,
-        )
+        # blast_trajectory = []
+        # gcs_wps = []
+        # blast_t_traj = []
+        # blast_hausdorff = []
+        # blast_path_energy = []
+        # blast_experiment_number = []
+        # blast_actuation_profile = []
 
-        np.save(output_path / "experiment_settings.npy", blast_settings)
-        np.save(output_path / "blast_manipulability.npy", blast_manipulability)
-        np.save(output_path / "blast_experiment_number.npy", blast_experiment_number)
-        np.save(output_path / "scp_experiment_number.npy", scp_experiment_number)
-        np.save(output_path / "scp_manipulability.npy", scp_manipulability)
-        np.save(output_path / "blast_hausdorff.npy", blast_hausdorff)
-        np.save(output_path / "blast_path_energy.npy", blast_path_energy)
-        np.save(output_path / "scp_hausdorff.npy", scp_hausdorff)
-        np.save(output_path / "scp_path_energy.npy", scp_path_energy)
-        np.save(output_path / "blast_time.npy", blast_t_traj)
-        np.save(output_path / "scp_time.npy", scp_t_traj)
-        np.save(output_path / "gcs_wp.npy", gcs_wps)
+        # scp_trajectory = []
+        # scp_t_traj = []
+        # scp_hausdorff = []
+        # scp_path_energy = []
+        # scp_experiment_number = []
+        # scp_actuation_profile = []
 
-        np.save(
-            output_path / "blast_trajectory.npy",
-            np.array(blast_trajectory, dtype=object),
-        )
-        np.save(
-            output_path / "scp_trajectory.npy",
-            np.array(scp_trajectory, dtype=object),
-        )
+        gcs_success_cnt: int = 0
 
-        msg = f"Saved data to {output_path}"
+        with h5.File(output_path / "experiment_data.h5", "a") as h5f:
+            h5f.create_dataset("n_trials", data=cstart.shape[0], dtype=int)
+            h5f.create_dataset("bspline_degree", data=args.bspline_degree, dtype=int)
+            h5f.create_dataset("bezier_degree", data=args.bezier_degree, dtype=int)
+            h5f.create_dataset("lambda_smooth", data=args.lambda_smooth, dtype=float)
+            h5f.create_dataset("sdot_max", data=args.sdot_max, dtype=float)
+            h5f.create_dataset("blast_maxiter", data=args.blast_maxiter, dtype=int)
+            h5f.create_dataset("gamma_tr", data=args.gamma_tr, dtype=float)
+            h5f.create_dataset("gamma_tr_scale", data=args.gamma_tr_scale, dtype=float)
+            h5f.create_dataset("rounding", data=args.rounding, dtype=bool)
+
+            for i in tqdm(
+                range(cstart.shape[0]),
+                desc="Compute waypoints",
+                total=cstart.shape[0],
+            ):
+                try:
+                    simple_planner.solve_spp(
+                        cstart[i, :4],
+                        cgoal[i, :4],
+                        solver="MOSEK",
+                        rounding=args.rounding,
+                    )
+                except ValueError as e:
+                    logging.info(e)
+                else:
+                    if simple_planner.gcs.status == "optimal":
+                        gcs_success_cnt += 1
+                        gcs_wp, idx = simple_planner.get_trajectory()
+                        grp = h5f.create_group(f"trial_{i}")
+                        grp.attrs["trial_number"] = i
+                        grp.create_dataset("gcs_waypoint", data=gcs_wp)
+
+                        # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
+                        hulls_in = []
+                        for hull in simple_planner.hulls[idx]:
+                            _amat = hull.equations[:, :-1]
+                            bvec = hull.equations[:, -1]
+                            right = np.zeros(
+                                (
+                                    _amat.shape[0],
+                                    robot.joint_limits_lower.shape[0] - _amat.shape[1],
+                                )
+                            )
+                            amat = np.concatenate([_amat, right], axis=1)
+                            equation = np.concatenate([amat, bvec[:, None]], axis=1)
+                            upper = np.concatenate(
+                                [
+                                    np.eye(robot.joint_limits_upper.shape[0]),
+                                    -robot.joint_limits_upper[:, None],
+                                ],
+                                axis=1,
+                            )
+                            lower = np.concatenate(
+                                [
+                                    -np.eye(robot.joint_limits_lower.shape[0]),
+                                    robot.joint_limits_lower[:, None],
+                                ],
+                                axis=1,
+                            )
+                            hulls_in.append(
+                                np.concatenate([equation, upper, lower], axis=0)
+                            )
+
+                        wp_in = np.concatenate(
+                            [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)],
+                            axis=1,
+                        )
+                        blast = BLAST(
+                            robot_dynamics,
+                            robot.joint_velocity_limits,
+                            -robot.joint_acceleration_limits,
+                            robot.joint_acceleration_limits,
+                            robot.torque_limits_lower,
+                            robot.torque_limits_upper,
+                        )
+                        try:
+                            spp_opt, topt = blast.solve(
+                                args.bspline_degree,
+                                len(hulls_in) * 8,
+                                hulls_in,
+                                wp_in,
+                                maxiter=args.blast_maxiter,
+                                gamma_0=args.gamma_tr,
+                                gamma_0_scale=args.gamma_tr_scale,
+                                gamma_1=0.0,
+                                lambda_smooth=args.lambda_smooth,
+                                sdot_max=args.sdot_max,
+                                solver="MOSEK",
+                                verbose=False,
+                                osqp_settings={"verbose": False, "polish": True},
+                            )
+                        except Exception as e:
+                            logging.info(e)
+                        else:
+                            blast_ctrl = BLASTControl(topt, spp_opt)
+
+                            blast_trajectory = blast_ctrl.q(
+                                np.linspace(0, 1.0, args.n_points)
+                            )[:, :4]
+                            t_blast = topt.time
+                            blast_hausdorff = compute_hausdorff_distance(
+                                hulls_in, spp_opt.control_points, solver="MOSEK"
+                            )
+
+                            blast_t_opt_trajectory = TimeOptTrajectory(
+                                topt.b, topt.a, topt.s
+                            )
+                            blast_path_energy = spp_opt.compute_path_energy(
+                                blast_t_opt_trajectory.evaluate
+                            )
+
+                            blast_actuation = np.concatenate(
+                                [
+                                    pin.rnea(
+                                        robot.model,
+                                        robot.data,
+                                        blast_ctrl.q(s)[0],
+                                        blast_ctrl.qd(s)[0],
+                                        blast_ctrl.qdd(s)[0],
+                                    )[None]
+                                    for s in np.linspace(0, 1.0, args.n_points)
+                                ],
+                                axis=0,
+                            )
+
+                            blast_desired_actuation = blast_ctrl.tau(
+                                np.linspace(0, 1.0, args.n_points)
+                            )
+                            jacs = np.zeros((blast_trajectory.shape[0], 3, 7))
+                            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+                            for j in range(blast_trajectory.shape[0]):
+                                config_in = np.concatenate([blast_trajectory[j], pad])
+                                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
+                            # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
+
+                            blast_riemannian_metric = np.min(
+                                np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
+                            )
+                            grp.create_dataset(
+                                "blast_trajectory", data=blast_trajectory
+                            )
+                            grp.create_dataset("blast_time", data=t_blast)
+                            grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
+                            grp.create_dataset(
+                                "blast_path_energy", data=blast_path_energy
+                            )
+                            grp.create_dataset("blast_actuation", data=blast_actuation)
+                            grp.create_dataset(
+                                "blast_desired_actuation", data=blast_desired_actuation
+                            )
+                            grp.create_dataset(
+                                "blast_riemannian_metric", data=blast_riemannian_metric
+                            )
+                            grp.create_dataset(
+                                "blast_s_dot",
+                                data=np.sqrt(
+                                    blast_t_opt_trajectory.evaluate(
+                                        np.linspace(0, 1.0, args.n_points)
+                                    )
+                                ),
+                            )
+
+                        # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
+
+                        cvx_sets_drake = [
+                            HPolyhedron(
+                                np.ascontiguousarray(hull.equations[:, :-1]),
+                                np.ascontiguousarray(-hull.equations[:, -1]),
+                            )
+                            for hull in simple_planner.hulls[idx]
+                        ]
+                        amat_upper = np.eye(4)
+                        amat_lower = -np.eye(4)
+                        vel_upper = robot.joint_velocity_limits[:4]
+                        vel_lower = -vel_upper
+                        b_vec_lower = -vel_lower
+                        b_vec_upper = vel_upper
+
+                        amat_vel = np.ascontiguousarray(
+                            np.concatenate([amat_lower, amat_upper], axis=0)
+                        )
+                        b_vec_vel = np.ascontiguousarray(
+                            np.concatenate([b_vec_lower, b_vec_upper], axis=0)
+                        )
+                        vel_poly = HPolyhedron(amat_vel, b_vec_vel)
+
+                        acc_upper = robot.joint_acceleration_limits[:4]
+                        acc_lower = -acc_upper
+                        b_vec_lower = -acc_lower
+                        b_vec_upper = acc_upper
+
+                        amat_acc = np.ascontiguousarray(
+                            np.concatenate([amat_lower, amat_upper], axis=0)
+                        )
+                        b_vec_acc = np.ascontiguousarray(
+                            np.concatenate([b_vec_lower, b_vec_upper], axis=0)
+                        )
+                        acc_poly = HPolyhedron(amat_acc, b_vec_acc)
+
+                        try:
+                            bezier = biconvex(
+                                gcs_wp[0],
+                                gcs_wp[-1],
+                                cvx_sets_drake,
+                                vel_poly,
+                                acc_poly,
+                                args.bezier_degree,
+                                0.001,
+                            )
+                        except Exception as e:
+                            logging.info(e)
+                        else:
+                            times = np.linspace(
+                                bezier.initial_time, bezier.final_time, args.n_points
+                            )
+                            _bezier_traj = [
+                                np.array(bezier(times[i]))[None]
+                                for i in range(times.shape[0])
+                            ]
+
+                            bezier_traj = np.asarray(
+                                np.concatenate(_bezier_traj, axis=0), dtype=float
+                            )
+                            bezier_time = bezier.final_time - bezier.initial_time
+
+                            ctrl_points = [curve.points for curve in bezier.curves]
+                            ctrl_points = np.concatenate(ctrl_points, axis=0)
+                            scp_hausdorff = compute_hausdorff_distance(
+                                [hull.equations for hull in simple_planner.hulls[idx]],
+                                ctrl_points,
+                                solver="MOSEK",
+                            )
+
+                            scp_path_energy = bezier.squared_l2_norm()
+                            qd = bezier.derivative()
+                            qdd = qd.derivative()
+
+                            scp_actuation = []
+                            for s in np.linspace(
+                                bezier.initial_time, bezier.final_time, args.n_points
+                            ):
+                                q_s = np.concatenate(
+                                    [np.array(bezier(s), dtype=float).reshape(-1), pad]
+                                )
+                                qd_s = np.concatenate(
+                                    [
+                                        np.array(qd(s), dtype=float).reshape(-1),
+                                        np.zeros_like(pad),
+                                    ]
+                                )
+                                qdd_s = np.concatenate(
+                                    [
+                                        np.array(qdd(s), dtype=float).reshape(-1),
+                                        np.zeros_like(pad),
+                                    ]
+                                )
+                                scp_actuation.append(
+                                    pin.rnea(robot.model, robot.data, q_s, qd_s, qdd_s)
+                                )
+                            scp_actuation = np.array(scp_actuation)
+
+                            jacs = np.zeros((bezier_traj.shape[0], 3, 7))
+                            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+                            for j in range(bezier_traj.shape[0]):
+                                config_in = np.concatenate([blast_trajectory[j], pad])
+                                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
+                            # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
+
+                            scp_riemannian_metric = np.min(
+                                np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
+                            )
+
+                            grp.create_dataset("scp_trajectory", data=bezier_traj)
+                            grp.create_dataset("scp_time", data=bezier_time)
+                            grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
+                            grp.create_dataset("scp_path_energy", data=scp_path_energy)
+                            grp.create_dataset("scp_actuation", data=scp_actuation)
+                            grp.create_dataset(
+                                "scp_riemannian_metric", data=scp_riemannian_metric
+                            )
+
+        msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"
         logging.info(msg)
 
 

@@ -63,6 +63,7 @@ experiments = [
   "example-robot-data-loaders",
   "meshcat",
   "pyvista",
+  "drake",
   "scienceplots",
   "cvxpy[mosek]==1.7.3",
   "networkx",

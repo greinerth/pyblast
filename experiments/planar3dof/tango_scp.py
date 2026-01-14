@@ -28,6 +28,7 @@ from tango_blast import (
 )
 
 from pyblast import BLAST, BLASTControl
+from pyblast.metrics import compute_hausdorff_distance
 from pyblast.socp import TimeOptTrajectory
 
 
@@ -302,8 +303,15 @@ def main() -> None:
     path_energy = ctrlpointopt.compute_path_energy(
         TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate
     )
-    msg = f"BLAST Path-Energy: {path_energy:e}, Trajectory Execution Time: {timeopt.time:.4} [s]"
-    logging.info(msg)
+    hausdorff_distance = compute_hausdorff_distance(
+        cvxsets_in, ctrlpointopt.control_points, solver="MOSEK"
+    )
+    msg = [
+        f"BLAST Path-Energy: {path_energy:e}",
+        f"Trajectory Execution Time: {timeopt.time:.4} [s]",
+        f"Hausdorff-distance : {hausdorff_distance:e}",
+    ]
+    logging.info(", ".join(msg))
 
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     svals = np.linspace(0.0, 1.0, n_svals)
@@ -334,20 +342,28 @@ def main() -> None:
 
     amat_acc = np.ascontiguousarray(np.concatenate([amat_lower, amat_upper], axis=0))
     b_vec_acc = np.ascontiguousarray(np.concatenate([b_vec_lower, b_vec_upper], axis=0))
-    vel_acc = HPolyhedron(amat_acc, b_vec_acc)
+    acc_poly = HPolyhedron(amat_acc, b_vec_acc)
     bezier = biconvex(
-        waypoints[0], waypoints[-1], cvx_sets_drake, vel_poly, vel_acc, bezier_degree
+        waypoints[0], waypoints[-1], cvx_sets_drake, vel_poly, acc_poly, bezier_degree
     )
     times = np.linspace(bezier.initial_time, bezier.final_time, n_svals)
     _bezier_lines = [np.array(bezier(times[i]))[None] for i in range(times.shape[0])]
 
     bezier_lines = np.asarray(np.concatenate(_bezier_lines, axis=0), dtype=float)
     bezier_time = bezier.final_time - bezier.initial_time
-    energy = bezier.squared_l2_norm()
-    msg = (
-        f"SCP Path-Energy: {energy:e}, Trajectory Execution Time: {bezier_time:.4} [s]"
+    path_energy = bezier.squared_l2_norm()
+    ctrl_points = [curve.points for curve in bezier.curves]
+    ctrl_points = np.concatenate(ctrl_points, axis=0)
+    hausdorff_distance = compute_hausdorff_distance(
+        cvxsets_in, ctrl_points, solver="MOSEK"
     )
-    logging.info(msg)
+
+    msg = [
+        f"SCP Path-Energy: {path_energy:e}",
+        f"Trajectory Execution Time: {bezier_time:.4} [s]",
+        f"Hausdorff-distance : {hausdorff_distance:e}",
+    ]
+    logging.info(", ".join(msg))
 
     # for i in range(lines.shape[0] - 1):
     #     left = lines[i]

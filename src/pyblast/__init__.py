@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .blast import BLAST, BLASTControl
 from .bsplineopt import CtrlPointBSpline
-from .socp import TimeSOCP
+from .socp import TimeOptTrajectory, TimeSOCP
 
 __version__ = "0.1.0"
 
@@ -16,6 +16,7 @@ __all__ = [
     "BLAST",
     "BLASTControl",
     "CtrlPointBSpline",
+    "TimeOptTrajectory",
     "TimeSOCP",
     "__version__",
 ]

@@ -27,10 +27,11 @@ class PandaRobot:
         self.data = self.robot.data
         self.geom_model = self.robot.collision_model
         self.geom_data = self.robot.collision_data
-        self.visual_model = self.robot.visual_model
 
         # Get the frame ID for the end-effector
-        self.end_effector_frame_id = self.model.getFrameId("panda_link8")
+        # self.end_effector_frame_id = self.model.getFrameId("panda_link8")
+        # for frame in self.robot.model.frames:
+        #     print(frame.name)
 
     @property
     def joint_limits_lower(self) -> np.ndarray:
@@ -48,16 +49,6 @@ class PandaRobot:
         return self.model.velocityLimit
 
     @property
-    def torque_limits_lower(self) -> np.ndarray:
-        """Return the lower torque limits."""
-        return -self.model.effortLimit
-
-    @property
-    def torque_limits_upper(self) -> np.ndarray:
-        """Return the upper torque limits."""
-        return self.model.effortLimit
-
-    @property
     def joint_acceleration_limits(self) -> np.ndarray:
         """Return the joint acceleration limits.
 
@@ -67,20 +58,32 @@ class PandaRobot:
         """
         return np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0, 20.0, 20.0])
 
-    def compute_jacobian(self, q: np.ndarray) -> np.ndarray:
+    @property
+    def torque_limits_lower(self) -> np.ndarray:
+        """Return the lower torque limits."""
+        return -self.model.effortLimit
+
+    @property
+    def torque_limits_upper(self) -> np.ndarray:
+        """Return the upper torque limits."""
+        return self.model.effortLimit
+
+    def compute_jacobian(self, q: np.ndarray, frame: str = "panda_hand") -> np.ndarray:
         """
         Computes the end-effector Jacobian for a given joint configuration.
 
         :param q: The joint configuration of the robot.
         :return: The 6xN Jacobian matrix of the end-effector.
         """
-        pinocchio.framesForwardKinematics(self.model, self.data, q)
-        pinocchio.computeJointJacobians(self.model, self.data, q)
+
+        pinocchio.forwardKinematics(self.robot.model, self.robot.data, q)
+
+        pinocchio.computeJointJacobians(self.robot.model, self.robot.data, q)
         return pinocchio.getFrameJacobian(
             self.model,
             self.data,
-            self.robot.model.getFrameId(self.robot.model.frames[-1].name),
-            pinocchio.ReferenceFrame.WORLD,
+            self.robot.model.getFrameId(frame),
+            pinocchio.ReferenceFrame.LOCAL_WORLD_ALIGNED,
         )
 
     def check_self_collision(self, q: np.ndarray) -> bool:

@@ -409,6 +409,18 @@ def main() -> None:
                                     )
                                 ),
                             )
+                            blast_manipulator_energy = np.zeros(args.n_points)
+                            for j, s in enumerate(np.linspace(0, 1.0, args.n_points)):
+                                qdot = blast_ctrl.qd(s)[0]
+                                inertia = robot_dynamics.inertia(blast_ctrl.q(s)[0])
+                                blast_manipulator_energy[j] = 0.5 * np.sum(
+                                    qdot * (inertia @ qdot)
+                                )
+
+                            grp.create_dataset(
+                                "blast_manipulator_energy",
+                                data=blast_manipulator_energy,
+                            )
 
                         # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
 
@@ -490,7 +502,10 @@ def main() -> None:
                                 bezier.initial_time, bezier.final_time, args.n_points
                             ):
                                 q_s = np.concatenate(
-                                    [np.array(bezier(s), dtype=float).reshape(-1), pad]
+                                    [
+                                        np.array(bezier(s), dtype=float).reshape(-1),
+                                        pad,
+                                    ]
                                 )
                                 qd_s = np.concatenate(
                                     [
@@ -520,6 +535,32 @@ def main() -> None:
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
 
+                            scp_manipulator_energy = np.zeros(args.n_points)
+                            for j, s in enumerate(
+                                np.linspace(
+                                    bezier.initial_time,
+                                    bezier.final_time,
+                                    args.n_points,
+                                )
+                            ):
+                                q = np.concatenate(
+                                    [
+                                        np.array(bezier(s), dtype=float).reshape(-1),
+                                        pad,
+                                    ]
+                                )
+                                qdot = np.concatenate(
+                                    [
+                                        np.array(qd(s), dtype=float).reshape(-1),
+                                        np.zeros_like(pad),
+                                    ]
+                                )
+
+                                inertia = robot_dynamics.inertia(q)
+                                scp_manipulator_energy[j] = 0.5 * np.sum(
+                                    qdot * (inertia @ qdot)
+                                )
+
                             grp.create_dataset("scp_trajectory", data=bezier_traj)
                             grp.create_dataset("scp_time", data=bezier_time)
                             grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
@@ -527,6 +568,10 @@ def main() -> None:
                             grp.create_dataset("scp_actuation", data=scp_actuation)
                             grp.create_dataset(
                                 "scp_riemannian_metric", data=scp_riemannian_metric
+                            )
+                            grp.create_dataset(
+                                "scp_manipulator_energy",
+                                data=scp_manipulator_energy,
                             )
 
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"

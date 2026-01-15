@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 import logging
-from pathlib import Path
 
+import h5py as h5
 import matplotlib.pyplot as plt
 import numpy as np
 import scienceplots  # noqa: F401
@@ -15,21 +15,27 @@ rng = np.random.default_rng()
 
 
 def plot_statistics_boxplots(
-    # rrt_data: np.ndarray,
-    blast_data: np.ndarray,
-    # rrt_wps: np.ndarray,
-    blast_wps: np.ndarray,
+    blast_time: np.ndarray,
+    blast_hausdorff: np.ndarray,
+    blast_path_energy: np.ndarray,
+    scp_time: np.ndarray,
+    scp_hausdorff: np.ndarray,
+    scp_path_energy: np.ndarray,
 ) -> None:
-    """Generate box plots for execution time, path metric, and number of waypoints.
+    """Generate box plots according to trajectory execution times, the path energy and the Hausdorff distance
 
-    :param rrt_data: Array with RRT time and metric.
-    :type rrt_data: np.ndarray
-    :param gcs_data: Array with GCS time and metric.
-    :type gcs_data: np.ndarray
-    :param rrt_wps: Array with RRT waypoints.
-    :type rrt_wps: np.ndarray
-    :param gcs_wps: Array with GCS waypoints.
-    :type gcs_wps: np.ndarray
+    :param blast_time: BLAST trajectrory execution time
+    :type blast_time: np.ndarray
+    :param blast_hausdorff: BLAST Hausdorff distance
+    :type blast_hausdorff: np.ndarray
+    :param blast_path_energy: BLAST path energy
+    :type blast_path_energy: np.ndarray
+    :param scp_time: SCP trajectory execution time
+    :type scp_time: np.ndarray
+    :param scp_hausdorff: SCP Hausdorff distance
+    :type scp_hausdorff: np.ndarray
+    :param scp_path_energy: SCP path energy
+    :type scp_path_energy: np.ndarray
     """
 
     fig, axes = plt.subplots(1, 3, figsize=(11, 4))
@@ -41,19 +47,19 @@ def plot_statistics_boxplots(
     #     "Number of Waypoints": [[rrt_wps], [gcs_wps]],
     # }
     samples_by_metric = {
-        "Execution Time": [[blast_data[:, 0]]],
-        "Path Metric": [[blast_data[:, 1]]],
-        "Number of Waypoints": [[blast_wps]],
+        "Execution Time": [[scp_time], [blast_time]],
+        "Path Metric": [[scp_path_energy], [blast_path_energy]],
+        "Distance": [[scp_hausdorff], [blast_hausdorff]],
     }
 
     groups = ["Panda Robot"]
     # series = ["RRT", "TANGO"]
-    series = ["TANGO+BLAST"]
+    series = ["SCP", "BLAST"]
 
     panels = [
         ("Execution Time", "Execution Time", "Time [s]"),
-        ("Path Metric", "Path Metric", "PDF Score"),
-        ("Number of Waypoints", "Number of Waypoints", "Waypoints"),
+        ("Path Metric", "Path Metric", "Path Energy"),
+        ("Distance", "Distance", "Hausdorff Distance"),
     ]
     # panels = [
     #     ("Execution Time", "Time [s]"),
@@ -124,9 +130,9 @@ def plot_statistics_boxplots(
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    parser = argparse.ArgumentParser("Visualize BLAST results from .npy files")
+    parser = argparse.ArgumentParser("Visualize SCP/BLAST results from .h5 files")
     parser.add_argument(
-        "--results-dir", type=str, help="Directory to read results from"
+        "--results-file", type=str, help="Directory to read results from"
     )
     # parser.add_argument("--rrt-file", type=str, help="Location to RRT .npy file")
 
@@ -138,63 +144,53 @@ def main() -> None:
     #     msg = f"Mismatching timestamps in filenames: {timestamps}"
     #     raise ValueError(msg)
 
-    blast_data = np.load(
-        str(Path(args.results_dir) / "scatter_blast.npy"), allow_pickle=True
-    )
-    blast_wps = np.load(str(Path(args.results_dir) / "blast_wp.npy"), allow_pickle=True)
+    with h5.File(args.results_file, "r") as h5f:
+        blast_times = []
+        scp_times = []
+        blast_path_energies = []
+        scp_path_energies = []
+        blast_hausdorff = []
+        scp_hausdorff = []
 
-    num_rows = blast_data.shape[0]
-    if not all(arr.shape[0] == num_rows for arr in [blast_data, blast_wps]):
-        shapes = [
-            blast_data.shape[0],
-            blast_wps.shape[0],
-        ]
-        msg = f"Mismatching number of rows in data files: {shapes}"
-        raise ValueError(msg)
+        for key in h5f:
+            if key.startswith("trial_"):
+                if "blast_time" in h5f[key]:
+                    blast_times.append(h5f[key]["blast_time"][()])
+                if "scp_time" in h5f[key]:
+                    scp_times.append(h5f[key]["scp_time"][()])
+                if "blast_path_energy" in h5f[key]:
+                    blast_path_energies.append(h5f[key]["blast_path_energy"][()])
+                if "scp_path_energy" in h5f[key]:
+                    scp_path_energies.append(h5f[key]["scp_path_energy"][()])
+                if "blast_hausdorff" in h5f[key]:
+                    blast_hausdorff.append(h5f[key]["blast_hausdorff"][()])
+                if "scp_hausdorff" in h5f[key]:
+                    scp_hausdorff.append(h5f[key]["scp_hausdorff"][()])
 
-    # get the best run time for blast
-    idx = np.argsort(blast_data[:, 0])
-    blast_data = blast_data[idx]
-    blast_wps = blast_wps[idx]
-    msg = f"Best BLAST index at: {idx[0]}"
-    logging.info(msg)
+        blast_times = np.array(blast_times)
+        scp_times = np.array(scp_times)
+        blast_path_energies = np.array(blast_path_energies)
+        scp_path_energies = np.array(scp_path_energies)
+        blast_hausdorff = np.array(blast_hausdorff)
+        scp_hausdorff = np.array(scp_hausdorff)
 
-    plot_statistics_boxplots(blast_data, blast_wps)
+        n_trials = h5f["n_trials"][()]
+        msg = f"Number of trials: {n_trials}"
+        logging.info(msg)
+        msg = f"BLAST-Success rate: {blast_times.shape[0] / n_trials:.4f}"
+        logging.info(msg)
+        msg = f"SCP-Success rate: {scp_times.shape[0] / n_trials:.4f}"
+        logging.info(msg)
 
-    _, ax = plt.subplots(1, 2, sharey=True)
+        plot_statistics_boxplots(
+            blast_times,
+            blast_hausdorff,
+            blast_path_energies,
+            scp_times,
+            scp_hausdorff,
+            scp_path_energies,
+        )
 
-    # fig.suptitle("RRT+TANGO", fontsize=16)
-    ax[0].scatter(
-        blast_data[1:, 0],
-        blast_data[1:, 1],
-        marker="x",
-        color="red",
-        label="BLAST",
-        # alpha=0.25,
-    )
-    ax[1].scatter(
-        blast_wps[1:],
-        blast_data[1:, 1],
-        marker="+",
-        color="blue",
-        label="BLAST",
-        # alpha=0.25
-    )
-
-    ax[0].set_xlabel("Time [s]")
-    ax[0].set_ylabel("PDF Score")
-    ax[0].legend()
-    ax[0].grid()
-
-    ax[1].set_xlabel("Time [s]")
-    ax[1].set_ylabel("PDF Score")
-    # ax[0].legend()
-    # ax[1].grid()
-    ax[1].set_xlabel("Number of Waypoints")
-    # ax[1].set_ylabel("Riemmanian Metric")git
-    ax[1].legend()
-    ax[1].grid()
-    # ax[1].grid()
     plt.show()
 
 

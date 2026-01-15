@@ -576,6 +576,8 @@ def main() -> None:
 
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"
         logging.info(msg)
+        msg = f"Results written to {output_path / 'experiment_data.h5'}"
+        logging.info(msg)
 
 
 if __name__ == "__main__":

@@ -13,8 +13,10 @@ import pinocchio as pin
 from cottgcspy import SimplePlanner
 from cottgcspy.metrics import riemannian_metric
 from numba import njit
+from pybezier import CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from robot.panda_robot import PandaRobot
+from scipy.integrate import quad_vec
 from scsplanning.biconvex import biconvex
 from tqdm import tqdm
 
@@ -23,6 +25,8 @@ from pyblast.basedynamics import BaseDynamics
 from pyblast.metrics import compute_hausdorff_distance
 
 logging.basicConfig(level=logging.INFO)
+
+PAD = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
 
 
 @njit
@@ -47,9 +51,7 @@ class PandaDynamics(BaseDynamics):
     def coriolis(
         self, q: np.ndarray[float], dq: np.ndarray[float]
     ) -> np.ndarray[float]:
-        corriolis_plus_gravity = pin.rnea(
-            self._robot.model, self._robot.data, q, dq, np.zeros_like(q)
-        )
+        corriolis_plus_gravity = self.tau(q, dq, np.zeros_like(q))
         return corriolis_plus_gravity - self.gravity(q)
 
     def inertia(self, q: np.ndarray[float]) -> np.ndarray[float]:
@@ -58,20 +60,68 @@ class PandaDynamics(BaseDynamics):
         for j in range(out.shape[1]):
             qin = np.zeros_like(q)
             qin[j] = 1.0
-            out[:, j] = pin.rnea(
-                self._robot.model, self._robot.data, q, np.zeros_like(q), qin
-            )  # [msk]
+            out[:, j] = self.tau(q, np.zeros_like(q), qin)  # [msk]
 
         return out
 
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
-        return pin.rnea(
-            self._robot.model,
-            self._robot.data,
+        return self.tau(
             q,
             np.zeros_like(q),
             np.zeros_like(q),
         )
+
+    def tau(
+        self, q: np.ndarray[float], qd: np.ndarray[float], qdd: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        return pin.rnea(
+            self._robot.model,
+            self._robot.data,
+            q,
+            qd,
+            qdd,
+        )
+
+
+def blast_power(
+    t: float, blast_ctrl: BLASTControl, dynamics: PandaDynamics
+) -> np.ndarray[float]:
+    _q = blast_ctrl.q(t)[0]
+    _qd = blast_ctrl.qd(t)[0]
+    _qdd = blast_ctrl.qdd(t)[0]
+    tau = dynamics.tau(_q, _qd, _qdd)
+    return np.abs(_qd * tau)
+
+
+def scp_power(
+    t: float, bezier: CompositeBezierCurve, dynamics: PandaDynamics
+) -> np.ndarray[float]:
+    _qd = bezier.derivative()
+    _qdd = _qd.derivative()
+
+    _q_in = np.concatenate(
+        [
+            np.array(bezier(t), dtype=float).reshape(-1),
+            PAD,
+        ]
+    )
+
+    _qd_in = np.concatenate(
+        [
+            np.array(_qd(t), dtype=float).reshape(-1),
+            np.zeros_like(PAD),
+        ]
+    )
+
+    _qdd_in = np.concatenate(
+        [
+            np.array(_qdd(t), dtype=float).reshape(-1),
+            np.zeros_like(PAD),
+        ]
+    )
+
+    tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
+    return np.abs(_qd_in * tau)
 
 
 def main() -> None:
@@ -184,9 +234,8 @@ def main() -> None:
             size=(args.n_configs, 4),
         )
 
-        pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
         _configs = np.concatenate(
-            [configs, np.repeat(pad[None], configs.shape[0], axis=0)], axis=1
+            [configs, np.repeat(PAD[None], configs.shape[0], axis=0)], axis=1
         )
 
         msk = np.full(configs.shape[0], True, dtype=bool)
@@ -312,7 +361,7 @@ def main() -> None:
                             )
 
                         wp_in = np.concatenate(
-                            [gcs_wp, np.repeat(pad[None], gcs_wp.shape[0], axis=0)],
+                            [gcs_wp, np.repeat(PAD[None], gcs_wp.shape[0], axis=0)],
                             axis=1,
                         )
                         blast = BLAST(
@@ -361,9 +410,7 @@ def main() -> None:
 
                             blast_actuation = np.concatenate(
                                 [
-                                    pin.rnea(
-                                        robot.model,
-                                        robot.data,
+                                    robot_dynamics.tau(
                                         blast_ctrl.q(s)[0],
                                         blast_ctrl.qd(s)[0],
                                         blast_ctrl.qdd(s)[0],
@@ -377,9 +424,9 @@ def main() -> None:
                                 np.linspace(0, 1.0, args.n_points)
                             )
                             jacs = np.zeros((blast_trajectory.shape[0], 3, 7))
-                            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+
                             for j in range(blast_trajectory.shape[0]):
-                                config_in = np.concatenate([blast_trajectory[j], pad])
+                                config_in = np.concatenate([blast_trajectory[j], PAD])
                                 jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
@@ -409,17 +456,18 @@ def main() -> None:
                                     )
                                 ),
                             )
-                            blast_manipulator_energy = np.zeros(args.n_points)
-                            for j, s in enumerate(np.linspace(0, 1.0, args.n_points)):
-                                qdot = blast_ctrl.qd(s)[0]
-                                inertia = robot_dynamics.inertia(blast_ctrl.q(s)[0])
-                                blast_manipulator_energy[j] = 0.5 * np.sum(
-                                    qdot * (inertia @ qdot)
-                                )
+                            blast_actuation_energy = np.sum(
+                                quad_vec(
+                                    blast_power,
+                                    0.0,
+                                    1.0,
+                                    args=(blast_ctrl, robot_dynamics),
+                                )[0]
+                            )
 
                             grp.create_dataset(
-                                "blast_manipulator_energy",
-                                data=blast_manipulator_energy,
+                                "blast_actuation_energy",
+                                data=blast_actuation_energy,
                             )
 
                         # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
@@ -460,7 +508,7 @@ def main() -> None:
                         acc_poly = HPolyhedron(amat_acc, b_vec_acc)
 
                         try:
-                            bezier = biconvex(
+                            scp = biconvex(
                                 gcs_wp[0],
                                 gcs_wp[-1],
                                 cvx_sets_drake,
@@ -473,19 +521,19 @@ def main() -> None:
                             logging.info(e)
                         else:
                             times = np.linspace(
-                                bezier.initial_time, bezier.final_time, args.n_points
+                                scp.initial_time, scp.final_time, args.n_points
                             )
                             _bezier_traj = [
-                                np.array(bezier(times[i]))[None]
+                                np.array(scp(times[i]))[None]
                                 for i in range(times.shape[0])
                             ]
 
                             bezier_traj = np.asarray(
                                 np.concatenate(_bezier_traj, axis=0), dtype=float
                             )
-                            bezier_time = bezier.final_time - bezier.initial_time
+                            bezier_time = scp.final_time - scp.initial_time
 
-                            ctrl_points = [curve.points for curve in bezier.curves]
+                            ctrl_points = [curve.points for curve in scp.curves]
                             ctrl_points = np.concatenate(ctrl_points, axis=0)
                             scp_hausdorff = compute_hausdorff_distance(
                                 [hull.equations for hull in simple_planner.hulls[idx]],
@@ -493,73 +541,55 @@ def main() -> None:
                                 solver="MOSEK",
                             )
 
-                            scp_path_energy = bezier.squared_l2_norm()
-                            qd = bezier.derivative()
+                            scp_path_energy = scp.squared_l2_norm()
+                            qd = scp.derivative()
                             qdd = qd.derivative()
 
                             scp_actuation = []
                             for s in np.linspace(
-                                bezier.initial_time, bezier.final_time, args.n_points
+                                scp.initial_time, scp.final_time, args.n_points
                             ):
                                 q_s = np.concatenate(
                                     [
-                                        np.array(bezier(s), dtype=float).reshape(-1),
-                                        pad,
+                                        np.array(scp(s), dtype=float).reshape(-1),
+                                        PAD,
                                     ]
                                 )
                                 qd_s = np.concatenate(
                                     [
                                         np.array(qd(s), dtype=float).reshape(-1),
-                                        np.zeros_like(pad),
+                                        np.zeros_like(PAD),
                                     ]
                                 )
                                 qdd_s = np.concatenate(
                                     [
                                         np.array(qdd(s), dtype=float).reshape(-1),
-                                        np.zeros_like(pad),
+                                        np.zeros_like(PAD),
                                     ]
                                 )
                                 scp_actuation.append(
-                                    pin.rnea(robot.model, robot.data, q_s, qd_s, qdd_s)
+                                    robot_dynamics.tau(q_s, qd_s, qdd_s)
                                 )
                             scp_actuation = np.array(scp_actuation)
 
                             jacs = np.zeros((bezier_traj.shape[0], 3, 7))
-                            pad = np.array([0.0, np.pi / 2.0, np.pi / 4.0, 0.0, 0.0])
+
                             for j in range(bezier_traj.shape[0]):
-                                config_in = np.concatenate([blast_trajectory[j], pad])
+                                config_in = np.concatenate([blast_trajectory[j], PAD])
                                 jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             scp_riemannian_metric = np.min(
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
-
-                            scp_manipulator_energy = np.zeros(args.n_points)
-                            for j, s in enumerate(
-                                np.linspace(
-                                    bezier.initial_time,
-                                    bezier.final_time,
-                                    args.n_points,
-                                )
-                            ):
-                                q = np.concatenate(
-                                    [
-                                        np.array(bezier(s), dtype=float).reshape(-1),
-                                        pad,
-                                    ]
-                                )
-                                qdot = np.concatenate(
-                                    [
-                                        np.array(qd(s), dtype=float).reshape(-1),
-                                        np.zeros_like(pad),
-                                    ]
-                                )
-
-                                inertia = robot_dynamics.inertia(q)
-                                scp_manipulator_energy[j] = 0.5 * np.sum(
-                                    qdot * (inertia @ qdot)
-                                )
+                            scp_actuation_energy = np.sum(
+                                quad_vec(
+                                    scp_power,
+                                    scp.initial_time,
+                                    scp.final_time,
+                                    args=(scp, robot_dynamics),
+                                )[0]
+                            )
 
                             grp.create_dataset("scp_trajectory", data=bezier_traj)
                             grp.create_dataset("scp_time", data=bezier_time)
@@ -570,8 +600,8 @@ def main() -> None:
                                 "scp_riemannian_metric", data=scp_riemannian_metric
                             )
                             grp.create_dataset(
-                                "scp_manipulator_energy",
-                                data=scp_manipulator_energy,
+                                "scp_actuation_energy",
+                                data=scp_actuation_energy,
                             )
 
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"

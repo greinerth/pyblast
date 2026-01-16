@@ -13,12 +13,12 @@ import meshcat.commands
 import meshcat.visualizer
 import numpy as np
 import umsgpack
-from blast_manipulability import PandaDynamics
 from cottgcspy import SimplePlanner
 from PIL import Image
 from pinocchio.visualize import MeshcatVisualizer
 from robot.panda_robot import PandaRobot
 
+from experiments.panda4dof.scp_vs_blast import PandaDynamics
 from pyblast import BLAST, BLASTControl
 
 
@@ -48,7 +48,11 @@ def _patch_meshcat_for_resolution():
         cmd = meshcat.commands.CaptureImage(width, height)
         cmd_data = cmd.lower()
         self.zmq_socket.send_multipart(
-            [cmd_data["type"].encode("utf-8"), b"", umsgpack.packb(cmd_data)]
+            [
+                cmd_data["type"].encode("utf-8"),
+                b"",
+                umsgpack.packb(cmd_data),
+            ]
         )
         img_bytes = self.zmq_socket.recv()
         return Image.open(io.BytesIO(img_bytes))

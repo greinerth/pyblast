@@ -131,8 +131,8 @@ class BLAST:
         :type sdot_max: float, optional
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
-        :return: Latest CtrlPointBSpline and TimeSOCPBSpline objects
-        :rtype: tuple[CtrlPointBSpline, TimeSOCPBSpline]
+        :return: Latest CtrlPointBSpline and TimeSOCP objects
+        :rtype: tuple[CtrlPointBSpline, TimeSOCP]
         """
         self._iter = 0
         time_threshold = abs(time_threshold)

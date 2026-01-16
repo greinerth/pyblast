@@ -15,12 +15,14 @@ rng = np.random.default_rng()
 
 
 def plot_statistics_boxplots(
-    blast_time: np.ndarray,
-    blast_hausdorff: np.ndarray,
-    blast_path_energy: np.ndarray,
-    scp_time: np.ndarray,
-    scp_hausdorff: np.ndarray,
-    scp_path_energy: np.ndarray,
+    blast_time: np.ndarray[float],
+    blast_hausdorff: np.ndarray[float],
+    blast_path_energy: np.ndarray[float],
+    blast_actuation_energy: np.ndarray[float],
+    scp_time: np.ndarray[float],
+    scp_hausdorff: np.ndarray[float],
+    scp_path_energy: np.ndarray[float],
+    scp_actuation_energy: np.ndarray[float],
 ) -> None:
     """Generate box plots according to trajectory execution times, the path energy and the Hausdorff distance
 
@@ -38,7 +40,7 @@ def plot_statistics_boxplots(
     :type scp_path_energy: np.ndarray
     """
 
-    fig, axes = plt.subplots(1, 3, figsize=(11, 4))
+    fig, axes = plt.subplots(1, 4, figsize=(14, 4))
 
     # Data structured for grouped plotting
     # samples_by_metric = {
@@ -46,10 +48,12 @@ def plot_statistics_boxplots(
     #     "Path Metric": [[rrt_data[:, 1]], [gcs_data[:, 1]]],
     #     "Number of Waypoints": [[rrt_wps], [gcs_wps]],
     # }
+
     samples_by_metric = {
         "Execution Time": [[scp_time], [blast_time]],
         "Path Metric": [[scp_path_energy], [blast_path_energy]],
         "Distance": [[scp_hausdorff], [blast_hausdorff]],
+        "Energy": [[scp_actuation_energy], [blast_actuation_energy]],
     }
 
     groups = ["Panda Robot"]
@@ -60,6 +64,7 @@ def plot_statistics_boxplots(
         ("Execution Time", "Execution Time", "Time [s]"),
         ("Path Metric", "Path Metric", "Path Energy"),
         ("Distance", "Distance", "Hausdorff Distance"),
+        ("Energy", "Energy", "Actuation Energy"),
     ]
     # panels = [
     #     ("Execution Time", "Time [s]"),
@@ -151,6 +156,8 @@ def main() -> None:
         scp_path_energies = []
         blast_hausdorff = []
         scp_hausdorff = []
+        blast_actuation_energy = []
+        scp_actuation_energy = []
 
         for key in h5f:
             if key.startswith("trial_"):
@@ -166,13 +173,20 @@ def main() -> None:
                     blast_hausdorff.append(h5f[key]["blast_hausdorff"][()])
                 if "scp_hausdorff" in h5f[key]:
                     scp_hausdorff.append(h5f[key]["scp_hausdorff"][()])
-
+                if "blast_actuation_energy" in h5f[key]:
+                    blast_actuation_energy.append(
+                        h5f[key]["blast_actuation_energy"][()]
+                    )
+                if "scp_actuation_energy" in h5f[key]:
+                    scp_actuation_energy.append(h5f[key]["scp_actuation_energy"][()])
         blast_times = np.array(blast_times)
         scp_times = np.array(scp_times)
         blast_path_energies = np.array(blast_path_energies)
         scp_path_energies = np.array(scp_path_energies)
         blast_hausdorff = np.array(blast_hausdorff)
         scp_hausdorff = np.array(scp_hausdorff)
+        blast_actuation_energy = np.array(blast_actuation_energy)
+        scp_actuation_energy = np.array(scp_actuation_energy)
 
         n_trials = h5f["n_trials"][()]
         msg = f"Number of trials: {n_trials}"
@@ -186,9 +200,11 @@ def main() -> None:
             blast_times,
             blast_hausdorff,
             blast_path_energies,
+            blast_actuation_energy,
             scp_times,
             scp_hausdorff,
             scp_path_energies,
+            scp_actuation_energy,
         )
 
     plt.show()

@@ -177,7 +177,7 @@ def main() -> None:
         lambda_smooth=1.0,
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.05,
+        sdot_max=0.03,
     )
 
     blast_ctrl = BLASTControl(topt, spp_opt)
@@ -208,11 +208,11 @@ def main() -> None:
         blast_mesh, render_lines_as_tubes=True, line_width=5.0, color="white"
     )
     plotter.add_points(
-        wps[None, -1], point_size=15, render_points_as_spheres=True, color="red"
+        wps[None, 0], point_size=15, render_points_as_spheres=True, color="red"
     )
 
     plotter.add_points(
-        wps[None, 0], point_size=15, render_points_as_spheres=True, color="green"
+        wps[None, -1], point_size=15, render_points_as_spheres=True, color="green"
     )
 
     msg = f"SCP Path Energy: {scp_path_energy:e}, SCP Hausdorff: {scp_hausdorff:e}"

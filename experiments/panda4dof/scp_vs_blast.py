@@ -82,6 +82,10 @@ class PandaDynamics(BaseDynamics):
             qdd,
         )
 
+    @property
+    def robot(self) -> PandaRobot:
+        return self._robot
+
 
 def blast_power(
     t: float, blast_ctrl: BLASTControl, dynamics: PandaDynamics
@@ -279,20 +283,16 @@ def main() -> None:
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
-        # blast_trajectory = []
-        # gcs_wps = []
-        # blast_t_traj = []
-        # blast_hausdorff = []
-        # blast_path_energy = []
-        # blast_experiment_number = []
-        # blast_actuation_profile = []
-
-        # scp_trajectory = []
-        # scp_t_traj = []
-        # scp_hausdorff = []
-        # scp_path_energy = []
-        # scp_experiment_number = []
-        # scp_actuation_profile = []
+        qd_u = robot.joint_velocity_limits
+        qdd_l = -robot.joint_acceleration_limits
+        qdd_u = robot.joint_acceleration_limits
+        tau_l = robot.torque_limits_lower
+        tau_u = robot.torque_limits_upper
+        qd_u[5:] = 0
+        qdd_l[5:] = 0
+        qdd_u[5:] = 0
+        # tau_l[5:] = 0
+        # tau_u[5:] = 0
 
         gcs_success_cnt: int = 0
 
@@ -366,11 +366,11 @@ def main() -> None:
                         )
                         blast = BLAST(
                             robot_dynamics,
-                            robot.joint_velocity_limits,
-                            -robot.joint_acceleration_limits,
-                            robot.joint_acceleration_limits,
-                            robot.torque_limits_lower,
-                            robot.torque_limits_upper,
+                            qd_u,
+                            qdd_l,
+                            qdd_u,
+                            tau_l,
+                            tau_u,
                         )
                         try:
                             spp_opt, topt = blast.solve(
@@ -575,7 +575,7 @@ def main() -> None:
                             jacs = np.zeros((bezier_traj.shape[0], 3, 7))
 
                             for j in range(bezier_traj.shape[0]):
-                                config_in = np.concatenate([blast_trajectory[j], PAD])
+                                config_in = np.concatenate([bezier_traj[j], PAD])
                                 jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 

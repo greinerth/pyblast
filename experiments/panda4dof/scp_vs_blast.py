@@ -135,6 +135,7 @@ def main() -> None:
     parser.add_argument(
         "--planner-path",
         type=str,
+        required=True,
         help="Path to the planner object stored as .pkl file",
     )
     parser.add_argument(

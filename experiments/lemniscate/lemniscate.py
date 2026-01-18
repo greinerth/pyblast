@@ -174,10 +174,10 @@ def main() -> None:
         safe_sets,
         wps,
         maxiter=10,
-        lambda_smooth=1.0,
+        lambda_smooth=5.0,
         gamma_1=0.0,
-        osqp_settings={"verbose": False, "polish": True},
-        sdot_max=0.03,
+        osqp_settings={"verbose": False, "polishing": True},
+        sdot_max=0.3,
     )
 
     blast_ctrl = BLASTControl(topt, spp_opt)
@@ -215,9 +215,9 @@ def main() -> None:
         wps[None, -1], point_size=15, render_points_as_spheres=True, color="green"
     )
 
-    msg = f"SCP Path Energy: {scp_path_energy:e}, SCP Hausdorff: {scp_hausdorff:e}"
+    msg = f"SCP - Path Energy: {scp_path_energy:e}, Hausdorff: {scp_hausdorff:e}, Time: {scp.final_time - scp.initial_time:.4f}"
     logging.info(msg)
-    msg = f"BLAST Path Energy: {blast_path_energy:e}, BLAST Hausdorff: {blast_hausdorff:e}"
+    msg = f"BLAST - Path Energy: {blast_path_energy:e}, Hausdorff: {blast_hausdorff:e}, Time: {topt.time:.4f}"
     logging.info(msg)
 
     plotter.show()

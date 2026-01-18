@@ -68,6 +68,8 @@ experiments = [
   "scienceplots",
   "cvxpy[mosek]==1.7.3",
   "networkx",
+  "mujoco",
+  "robot_description",
   "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph",
   "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning.git"
   ]

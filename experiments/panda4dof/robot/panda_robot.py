@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+import hppfcl
 import numpy as np
 import pinocchio
 from example_robot_data import load
@@ -27,6 +28,24 @@ class PandaRobot:
         self.data = self.robot.data
         self.geom_model = self.robot.collision_model
         self.geom_data = self.robot.collision_data
+
+        # Add desk collision object
+        desk_shape = hppfcl.Box(2.0, 2.0, 0.1)
+        desk_pose = pinocchio.SE3.Identity()
+        desk_pose.translation = np.array([0.0, 0.0, -0.05])
+        desk_obj = pinocchio.GeometryObject("desk", 0, desk_pose, desk_shape)
+        desk_obj.meshColor = np.array([0.8, 0.8, 0.8, 1.0])
+        self.geom_model.addGeometryObject(desk_obj)
+
+        desk_id = self.geom_model.getGeometryId("desk")
+        for i in range(len(self.geom_model.geometryObjects)):
+            if (
+                i != desk_id
+                and "panda_link0" not in self.geom_model.geometryObjects[i].name
+            ):
+                self.geom_model.addCollisionPair(pinocchio.CollisionPair(desk_id, i))
+
+        self.geom_data = pinocchio.GeometryData(self.geom_model)
 
         # Get the frame ID for the end-effector
         # self.end_effector_frame_id = self.model.getFrameId("panda_link8")
@@ -75,9 +94,15 @@ class PandaRobot:
         :param q: The joint configuration of the robot.
         :return: The 6xN Jacobian matrix of the end-effector.
         """
-
+        # pinocchio.framesForwardKinematics(self.model, self.data, q)
+        # pinocchio.computeJointJacobians(self.model, self.data, q)
+        # 1. Update all joint positions
         pinocchio.forwardKinematics(self.robot.model, self.robot.data, q)
 
+        # 2. Update all frame positions (Critical for Panda's extra frames)
+        pinocchio.updateFramePlacements(self.robot.model, self.robot.data)
+
+        # 3. Compute the Jacobians
         pinocchio.computeJointJacobians(self.robot.model, self.robot.data, q)
         return pinocchio.getFrameJacobian(
             self.model,

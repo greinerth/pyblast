@@ -6,36 +6,16 @@ import pickle
 from pathlib import Path
 from timeit import default_timer
 
-import dm_robotics
 import h5py as h5
 import mujoco
 import mujoco.viewer
 import numpy as np
 from cottgcspy import SimplePlanner
-from dm_env import specs
 from robot.panda_robot import PandaRobot
 from robot_descriptions.loaders.mujoco import load_robot_description
 from scp_vs_blast import PAD, PandaDynamics
 
 from pyblast import BLAST, BLASTControl
-
-
-class BLASTAgent:
-    def __init__(
-        self, ttotal: float, blast_ctrl: BLASTControl, spec: specs.BoundedArray
-    ):
-        self._ttotal: float = ttotal
-        self._ctrl: BLASTControl = blast_ctrl
-        self._spec: specs.BoundedArray = spec
-
-    def step(self, timestep: dm_robotics.Timestep) -> np.ndarray[float]:
-        time = timestep.observation["time"][0]
-        frac = time / self._ttotal
-        qd = self._ctrl.qd(frac)[0]
-        qd[8] = 0
-        if frac <= 1:
-            return qd[:8]
-        return np.zeros(8)
 
 
 def main() -> None:
@@ -79,6 +59,7 @@ def main() -> None:
     ):
         ttotal = -1.0
         gcs_wp = None
+        hull_idx = None
 
         for key in h5f:
             if key.startswith("trial_"):
@@ -86,14 +67,13 @@ def main() -> None:
                 if number == args.experiment_number and "blast_time" in h5f[key]:
                     ttotal = h5f[key]["blast_time"][()]
                     gcs_wp = h5f[key]["gcs_waypoint"][()]
+                    hull_idx = h5f[key]["hull_idx"][()]
                     break
 
         if ttotal < 0:
             msg = f"Trial {args.experiment_number} not found!"
             raise ValueError(msg)
 
-        start = gcs_wp[0]
-        goal = gcs_wp[-1]
         planner: SimplePlanner = pickle.load(f)
 
         rounding = h5f["rounding"][()]
@@ -104,6 +84,7 @@ def main() -> None:
         max_iter = h5f["blast_maxiter"][()]
         lambda_smooth = h5f["lambda_smooth"][()]
 
+        logging.info("Convex Sets: %s", hull_idx)
         logging.info("rounding: %s", rounding)
         logging.info("ttotal: %s", ttotal)
         logging.info("sdot_max: %s", sdot_max)
@@ -111,14 +92,11 @@ def main() -> None:
         logging.info("gamma_tr: %s", gamma_tr)
         logging.info("gamma_tr_scale: %s", gamma_tr_scale)
         logging.info("bspline_degree: %s", bspline_degree)
-        logging.info("lambda_smooth: %s", lambda_smooth)
+        logging.info("lambda_smooth: %s\n", lambda_smooth)
 
-        wp, idx = planner.solve_spp(
-            start, goal, rounding=rounding, solver="MOSEK"
-        ).get_trajectory()
-        np.testing.assert_allclose(wp, gcs_wp, err_msg="Waypoints do not match!")
         hulls_in = []
-        for hull in planner.hulls[idx]:
+
+        for hull in planner.hulls[hull_idx]:
             _amat = hull.equations[:, :-1]
             bvec = hull.equations[:, -1]
             right = np.zeros(
@@ -151,7 +129,9 @@ def main() -> None:
             bspline_degree,
             len(hulls_in) * 8,
             hulls_in,
-            np.concatenate([wp, np.repeat(PAD[None], wp.shape[0], axis=0)], axis=1),
+            np.concatenate(
+                [gcs_wp, np.repeat(PAD[None], gcs_wp.shape[0], axis=0)], axis=1
+            ),
             maxiter=max_iter,
             gamma_0=gamma_tr,
             gamma_0_scale=gamma_tr_scale,

@@ -298,14 +298,14 @@ def main() -> None:
         gcs_success_cnt: int = 0
 
         with h5.File(output_path / "experiment_data.h5", "a") as h5f:
-            h5f.create_dataset("n_trials", data=cstart.shape[0], dtype=int)
-            h5f.create_dataset("bspline_degree", data=args.bspline_degree, dtype=int)
-            h5f.create_dataset("bezier_degree", data=args.bezier_degree, dtype=int)
-            h5f.create_dataset("lambda_smooth", data=args.lambda_smooth, dtype=float)
-            h5f.create_dataset("sdot_max", data=args.sdot_max, dtype=float)
-            h5f.create_dataset("blast_maxiter", data=args.blast_maxiter, dtype=int)
-            h5f.create_dataset("gamma_tr", data=args.gamma_tr, dtype=float)
-            h5f.create_dataset("gamma_tr_scale", data=args.gamma_tr_scale, dtype=float)
+            h5f.create_dataset("n_trials", data=cstart.shape[0])
+            h5f.create_dataset("bspline_degree", data=args.bspline_degree)
+            h5f.create_dataset("bezier_degree", data=args.bezier_degree)
+            h5f.create_dataset("lambda_smooth", data=args.lambda_smooth)
+            h5f.create_dataset("sdot_max", data=args.sdot_max)
+            h5f.create_dataset("blast_maxiter", data=args.blast_maxiter)
+            h5f.create_dataset("gamma_tr", data=args.gamma_tr)
+            h5f.create_dataset("gamma_tr_scale", data=args.gamma_tr_scale)
             h5f.create_dataset("rounding", data=args.rounding, dtype=bool)
 
             for i in tqdm(
@@ -325,14 +325,17 @@ def main() -> None:
                 else:
                     if simple_planner.gcs.status == "optimal":
                         gcs_success_cnt += 1
-                        gcs_wp, idx = simple_planner.get_trajectory()
+                        gcs_wp, gcs_idx = simple_planner.get_trajectory()
                         grp = h5f.create_group(f"trial_{i}")
                         grp.attrs["trial_number"] = i
-                        grp.create_dataset("gcs_waypoint", data=gcs_wp)
+                        grp.create_dataset(
+                            "gcs_waypoint", data=gcs_wp, dtype=np.float64
+                        )
+                        grp.create_dataset("hull_idx", data=gcs_idx, dtype=np.int64)
 
                         # hulls_in = [hull.equations for hull in simple_planner.hulls[idx]]
                         hulls_in = []
-                        for hull in simple_planner.hulls[idx]:
+                        for hull in simple_planner.hulls[gcs_idx]:
                             _amat = hull.equations[:, :-1]
                             bvec = hull.equations[:, -1]
                             right = np.zeros(
@@ -435,19 +438,29 @@ def main() -> None:
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
                             grp.create_dataset(
-                                "blast_trajectory", data=blast_trajectory
+                                "blast_trajectory",
+                                data=blast_trajectory,
                             )
                             grp.create_dataset("blast_time", data=t_blast)
-                            grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
                             grp.create_dataset(
-                                "blast_path_energy", data=blast_path_energy
-                            )
-                            grp.create_dataset("blast_actuation", data=blast_actuation)
-                            grp.create_dataset(
-                                "blast_desired_actuation", data=blast_desired_actuation
+                                "blast_hausdorff",
+                                data=blast_hausdorff,
                             )
                             grp.create_dataset(
-                                "blast_riemannian_metric", data=blast_riemannian_metric
+                                "blast_path_energy",
+                                data=blast_path_energy,
+                            )
+                            grp.create_dataset(
+                                "blast_actuation",
+                                data=blast_actuation,
+                            )
+                            grp.create_dataset(
+                                "blast_desired_actuation",
+                                data=blast_desired_actuation,
+                            )
+                            grp.create_dataset(
+                                "blast_riemannian_metric",
+                                data=blast_riemannian_metric,
                             )
                             grp.create_dataset(
                                 "blast_s_dot",
@@ -478,7 +491,7 @@ def main() -> None:
                                 np.ascontiguousarray(hull.equations[:, :-1]),
                                 np.ascontiguousarray(-hull.equations[:, -1]),
                             )
-                            for hull in simple_planner.hulls[idx]
+                            for hull in simple_planner.hulls[gcs_idx]
                         ]
                         amat_upper = np.eye(4)
                         amat_lower = -np.eye(4)
@@ -530,14 +543,17 @@ def main() -> None:
                             ]
 
                             bezier_traj = np.asarray(
-                                np.concatenate(_bezier_traj, axis=0), dtype=float
+                                np.concatenate(_bezier_traj, axis=0), dtype=np.float64
                             )
                             bezier_time = scp.final_time - scp.initial_time
 
                             ctrl_points = [curve.points for curve in scp.curves]
                             ctrl_points = np.concatenate(ctrl_points, axis=0)
                             scp_hausdorff = compute_hausdorff_distance(
-                                [hull.equations for hull in simple_planner.hulls[idx]],
+                                [
+                                    hull.equations
+                                    for hull in simple_planner.hulls[gcs_idx]
+                                ],
                                 ctrl_points,
                                 solver="MOSEK",
                             )
@@ -576,8 +592,15 @@ def main() -> None:
                             jacs = np.zeros((bezier_traj.shape[0], 3, 7))
 
                             for j in range(bezier_traj.shape[0]):
-                                config_in = np.concatenate([bezier_traj[j], PAD])
-                                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
+                                config_in = np.concatenate(
+                                    [
+                                        bezier_traj[j],
+                                        PAD,
+                                    ]
+                                )
+                                jacs[j] = robot.compute_jacobian(config_in.reshape(-1))[
+                                    :3, :7
+                                ]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             scp_riemannian_metric = np.min(
@@ -595,16 +618,20 @@ def main() -> None:
                             grp.create_dataset("scp_trajectory", data=bezier_traj)
                             grp.create_dataset("scp_time", data=bezier_time)
                             grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
-                            grp.create_dataset("scp_path_energy", data=scp_path_energy)
+                            grp.create_dataset(
+                                "scp_path_energy",
+                                data=scp_path_energy,
+                            )
                             grp.create_dataset("scp_actuation", data=scp_actuation)
                             grp.create_dataset(
-                                "scp_riemannian_metric", data=scp_riemannian_metric
+                                "scp_riemannian_metric",
+                                data=scp_riemannian_metric,
                             )
                             grp.create_dataset(
                                 "scp_actuation_energy",
                                 data=scp_actuation_energy,
                             )
-
+            h5f.create_dataset("gcs_trials", data=gcs_success_cnt, dtype=np.uint32)
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"
         logging.info(msg)
         msg = f"Results written to {output_path / 'experiment_data.h5'}"

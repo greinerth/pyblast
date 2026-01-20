@@ -158,13 +158,17 @@ def main() -> None:
         scp_hausdorff = []
         blast_actuation_energy = []
         scp_actuation_energy = []
+        blast_trial = []
+        scp_trial = []
 
         for key in h5f:
             if key.startswith("trial_"):
                 if "blast_time" in h5f[key]:
                     blast_times.append(h5f[key]["blast_time"][()])
+                    blast_trial.append(h5f[key].attrs["trial_number"])
                 if "scp_time" in h5f[key]:
                     scp_times.append(h5f[key]["scp_time"][()])
+                    scp_trial.append(h5f[key].attrs["trial_number"])
                 if "blast_path_energy" in h5f[key]:
                     blast_path_energies.append(h5f[key]["blast_path_energy"][()])
                 if "scp_path_energy" in h5f[key]:
@@ -187,13 +191,46 @@ def main() -> None:
         scp_hausdorff = np.array(scp_hausdorff)
         blast_actuation_energy = np.array(blast_actuation_energy)
         scp_actuation_energy = np.array(scp_actuation_energy)
+        blast_trial = np.array(blast_trial)
+        scp_trial = np.array(scp_trial)
 
         n_trials = h5f["n_trials"][()]
         msg = f"Number of trials: {n_trials}"
         logging.info(msg)
-        msg = f"BLAST-Success rate: {blast_times.shape[0] / n_trials:.4f}"
+        gcs_success_rate = h5f["gcs_trials"] / n_trials
+        msg = f"GCS-Success rate: {gcs_success_rate:.4f}"
         logging.info(msg)
-        msg = f"SCP-Success rate: {scp_times.shape[0] / n_trials:.4f}"
+        blast_success_rate = h5f["blast_trials"] / n_trials
+        msg = f"BLAST-Success rate: {blast_success_rate:.4f}"
+        logging.info(msg)
+        scp_success_rate = h5f["scp_trials"] / n_trials
+        msg = f"SCP-Success rate: {scp_success_rate:.4f}\n"
+        logging.info(msg)
+
+        msg = f"BLAST - Best Path Energy (trial): {blast_trial[np.argmin(blast_path_energies)]}"
+        logging.info(msg)
+        msg = f"BLAST - Best Actuaction Energy (trial): {blast_trial[np.argmin(blast_actuation_energy)]}"
+        logging.info(msg)
+        msg = f"BLAST - Shortest Hausdorff (trial): {blast_trial[np.argmin(blast_hausdorff)]}"
+        logging.info(msg)
+        msg = f"BLAST - Shortest runtime (trial): {blast_trial[np.argmin(blast_times)]}"
+        logging.info(msg)
+        msg = (
+            f"BLAST - Longest runtime (trial): {blast_trial[np.argmax(blast_times)]}\n"
+        )
+        logging.info(msg)
+
+        msg = (
+            f"SCP - Best Path Energy (trial): {scp_trial[np.argmin(scp_path_energies)]}"
+        )
+        logging.info(msg)
+        msg = f"SCP - Best Actuaction Energy (trial): {scp_trial[np.argmin(scp_actuation_energy)]}"
+        logging.info(msg)
+        msg = f"SCP - Shortest Hausdorff (trial): {scp_trial[np.argmin(scp_hausdorff)]}"
+        logging.info(msg)
+        msg = f"SCP - Shortest runtime (trial): {scp_trial[np.argmin(scp_times)]}"
+        logging.info(msg)
+        msg = f"SCP - Longest runtime (trial): {scp_trial[np.argmax(scp_times)]}"
         logging.info(msg)
 
         plot_statistics_boxplots(

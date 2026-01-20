@@ -97,6 +97,7 @@ class PandaRobot:
         # pinocchio.framesForwardKinematics(self.model, self.data, q)
         # pinocchio.computeJointJacobians(self.model, self.data, q)
         # 1. Update all joint positions
+        q = np.ascontiguousarray(q, dtype=np.float64)
         pinocchio.forwardKinematics(self.robot.model, self.robot.data, q)
 
         # 2. Update all frame positions (Critical for Panda's extra frames)

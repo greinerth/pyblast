@@ -200,10 +200,10 @@ def main() -> None:
         gcs_success_rate = h5f["gcs_trials"] / n_trials
         msg = f"GCS-Success rate: {gcs_success_rate:.4f}"
         logging.info(msg)
-        blast_success_rate = h5f["blast_trials"] / n_trials
+        blast_success_rate = blast_trial.shape[0] / n_trials
         msg = f"BLAST-Success rate: {blast_success_rate:.4f}"
         logging.info(msg)
-        scp_success_rate = h5f["scp_trials"] / n_trials
+        scp_success_rate = scp_trial.shape[0] / n_trials
         msg = f"SCP-Success rate: {scp_success_rate:.4f}\n"
         logging.info(msg)
 

@@ -56,7 +56,7 @@ def compute_hausdorff_distance(
     safe_sets: list[np.ndarray[float, float]],
     ctrl_pts: np.ndarray[float, float],
     /,
-    mproc: int = 8,
+    # mproc: int = 8,
     *solver_args: Any,
     **solver_kwargs: Any,
 ) -> float:
@@ -74,7 +74,7 @@ def compute_hausdorff_distance(
     :return: Hausdorff distance.
     :rtype: float
     """
-
+    mproc = abs(solver_kwargs.pop("mproc", 8))
     with mp.Pool(mproc) as pool:
         # assign control points to safe sets
         polytopes = []  # np.zeros(ctrl_pts.shape[0], dtype=object)

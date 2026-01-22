@@ -17,12 +17,16 @@ rng = np.random.default_rng()
 def plot_statistics_boxplots(
     blast_time: np.ndarray[float],
     blast_hausdorff: np.ndarray[float],
+    blast_path_length: np.ndarray[float],
     blast_path_energy: np.ndarray[float],
     blast_actuation_energy: np.ndarray[float],
+    blast_computation_time: np.ndarray[float],
     scp_time: np.ndarray[float],
     scp_hausdorff: np.ndarray[float],
+    scp_path_length: np.ndarray[float],
     scp_path_energy: np.ndarray[float],
     scp_actuation_energy: np.ndarray[float],
+    scp_computation_time: np.ndarray[float],
 ) -> None:
     """Generate box plots according to trajectory execution times, the path energy and the Hausdorff distance
 
@@ -40,7 +44,7 @@ def plot_statistics_boxplots(
     :type scp_path_energy: np.ndarray
     """
 
-    fig, axes = plt.subplots(1, 4, figsize=(14, 4))
+    fig, axes = plt.subplots(2, 3, figsize=(14, 4))
 
     # Data structured for grouped plotting
     # samples_by_metric = {
@@ -52,6 +56,8 @@ def plot_statistics_boxplots(
     samples_by_metric = {
         "Execution Time": [[scp_time], [blast_time]],
         "Path Metric": [[scp_path_energy], [blast_path_energy]],
+        "Path Length": [[scp_path_length], [blast_path_length]],
+        "Computation Time": [[scp_computation_time], [blast_computation_time]],
         "Distance": [[scp_hausdorff], [blast_hausdorff]],
         "Energy": [[scp_actuation_energy], [blast_actuation_energy]],
     }
@@ -63,6 +69,8 @@ def plot_statistics_boxplots(
     panels = [
         ("Execution Time", "Execution Time", "Time [s]"),
         ("Path Metric", "Path Metric", "Path Energy"),
+        ("Path Length", "Path Length", "Path Length"),
+        ("Computation Time", "Computation Time [s]", "Computation Time [s]"),
         ("Distance", "Distance", "Hausdorff Distance"),
         ("Energy", "Energy", "Actuation Energy"),
     ]
@@ -81,7 +89,7 @@ def plot_statistics_boxplots(
     jitter = 0.04
     whisker_percentiles = (5.0, 95.0)
 
-    for ax, (metric_key, title, ylabel) in zip(axes, panels, strict=False):
+    for ax, (metric_key, title, ylabel) in zip(axes.reshape(-1), panels, strict=False):
         ax.set_title(title)
         for gi, _ in enumerate(groups):
             for si, _ in enumerate(series):
@@ -154,6 +162,10 @@ def main() -> None:
         scp_times = []
         blast_path_energies = []
         scp_path_energies = []
+        blast_length = []
+        scp_length = []
+        blast_computation_time = []
+        scp_computation_time = []
         blast_hausdorff = []
         scp_hausdorff = []
         blast_actuation_energy = []
@@ -171,6 +183,14 @@ def main() -> None:
                     scp_trial.append(h5f[key].attrs["trial_number"])
                 if "blast_path_energy" in h5f[key]:
                     blast_path_energies.append(h5f[key]["blast_path_energy"][()])
+                if "blast_path_length" in h5f[key]:
+                    blast_length.append(h5f[key]["blast_path_length"][()])
+                if "scp_path_length" in h5f[key]:
+                    scp_length.append(h5f[key]["scp_path_length"][()])
+                if "dt_blast" in h5f[key]:
+                    blast_computation_time.append(h5f[key]["dt_blast"][()])
+                if "scp_computation_time" in h5f[key]:
+                    scp_computation_time.append(h5f[key]["scp_computation_time"][()])
                 if "scp_path_energy" in h5f[key]:
                     scp_path_energies.append(h5f[key]["scp_path_energy"][()])
                 if "blast_hausdorff" in h5f[key]:
@@ -183,6 +203,9 @@ def main() -> None:
                     )
                 if "scp_actuation_energy" in h5f[key]:
                     scp_actuation_energy.append(h5f[key]["scp_actuation_energy"][()])
+                if "dt_scp" in h5f[key]:
+                    scp_computation_time.append(h5f[key]["dt_scp"][()])
+
         blast_times = np.array(blast_times)
         scp_times = np.array(scp_times)
         blast_path_energies = np.array(blast_path_energies)
@@ -193,21 +216,45 @@ def main() -> None:
         scp_actuation_energy = np.array(scp_actuation_energy)
         blast_trial = np.array(blast_trial)
         scp_trial = np.array(scp_trial)
+        blast_length = np.array(blast_length)
+        scp_length = np.array(scp_length)
+        blast_computation_time = np.array(blast_computation_time)
+        scp_computation_time = np.array(scp_computation_time)
 
         n_trials = h5f["n_trials"][()]
+        gcs_trials = h5f["gcs_trials"][()]
         msg = f"Number of trials: {n_trials}"
         logging.info(msg)
-        gcs_success_rate = h5f["gcs_trials"] / n_trials
+        gcs_success_rate = gcs_trials / n_trials
         msg = f"GCS-Success rate: {gcs_success_rate:.4f}"
         logging.info(msg)
-        blast_success_rate = blast_trial.shape[0] / n_trials
+        blast_success_rate = blast_trial.shape[0] / gcs_trials
         msg = f"BLAST-Success rate: {blast_success_rate:.4f}"
         logging.info(msg)
-        scp_success_rate = scp_trial.shape[0] / n_trials
+        scp_success_rate = scp_trial.shape[0] / gcs_trials
         msg = f"SCP-Success rate: {scp_success_rate:.4f}\n"
         logging.info(msg)
 
+        msg = f"BLAST - Execution Time: {np.mean(blast_times):.4f} +/- {np.std(blast_times):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Path Energy: {np.mean(blast_path_energies):.4f} +/- {np.std(blast_path_energies):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Path Length: {np.mean(blast_length):.4f} +/- {np.std(blast_length):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Computation Time: {np.mean(blast_computation_time):.4f} +/- {np.std(blast_computation_time):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Hausdorff: {np.mean(blast_hausdorff):.4f} +/- {np.std(blast_hausdorff):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Actuation Energy: {np.mean(blast_actuation_energy):.4f} +/- {np.std(blast_actuation_energy):.4f}\n"
+        logging.info(msg)
+
         msg = f"BLAST - Best Path Energy (trial): {blast_trial[np.argmin(blast_path_energies)]}"
+        logging.info(msg)
+        msg = (
+            f"BLAST - Best Path Length (trial): {blast_trial[np.argmin(blast_length)]}"
+        )
+        logging.info(msg)
+        msg = f"BLAST - Best Computation Time (trial): {blast_trial[np.argmin(blast_computation_time)]}"
         logging.info(msg)
         msg = f"BLAST - Best Actuaction Energy (trial): {blast_trial[np.argmin(blast_actuation_energy)]}"
         logging.info(msg)
@@ -220,9 +267,28 @@ def main() -> None:
         )
         logging.info(msg)
 
+        msg = f"SCP - Execution Time: {np.mean(scp_times):.4f} +/- {np.std(scp_times):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Path Energy: {np.mean(scp_path_energies):.4f} +/- {np.std(scp_path_energies):.4f}"
+        logging.info(msg)
+        msg = (
+            f"SCP - Path Length: {np.mean(scp_length):.4f} +/- {np.std(scp_length):.4f}"
+        )
+        logging.info(msg)
+        msg = f"SCP - Computation Time: {np.mean(scp_computation_time):.4f} +/- {np.std(scp_computation_time):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Hausdorff: {np.mean(scp_hausdorff):.4f} +/- {np.std(scp_hausdorff):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Actuation Energy: {np.mean(scp_actuation_energy):.4f} +/- {np.std(scp_actuation_energy):.4f}\n"
+        logging.info(msg)
+
         msg = (
             f"SCP - Best Path Energy (trial): {scp_trial[np.argmin(scp_path_energies)]}"
         )
+        logging.info(msg)
+        msg = f"SCP - Best Path Length (trial): {scp_trial[np.argmin(scp_length)]}"
+        logging.info(msg)
+        msg = f"SCP - Best Computation Time (trial): {scp_trial[np.argmin(scp_computation_time)]}"
         logging.info(msg)
         msg = f"SCP - Best Actuaction Energy (trial): {scp_trial[np.argmin(scp_actuation_energy)]}"
         logging.info(msg)
@@ -236,12 +302,16 @@ def main() -> None:
         plot_statistics_boxplots(
             blast_times,
             blast_hausdorff,
+            blast_length,
             blast_path_energies,
             blast_actuation_energy,
+            blast_computation_time,
             scp_times,
             scp_hausdorff,
+            scp_length,
             scp_path_energies,
             scp_actuation_energy,
+            scp_computation_time,
         )
 
     plt.show()

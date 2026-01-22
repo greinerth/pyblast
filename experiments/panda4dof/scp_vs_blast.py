@@ -6,6 +6,7 @@ import pickle
 from datetime import datetime
 from itertools import combinations
 from pathlib import Path
+from timeit import default_timer
 
 import h5py as h5
 import numpy as np
@@ -16,7 +17,7 @@ from numba import njit
 from pybezier import CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from robot.panda_robot import PandaRobot
-from scipy.integrate import quad_vec
+from scipy.integrate import quad, quad_vec
 from scsplanning.biconvex import biconvex
 from tqdm import tqdm
 
@@ -126,6 +127,16 @@ def scp_power(
 
     tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
     return np.abs(_qd_in * tau)
+
+
+def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
+    qd = blast_ctrl.qd(t)
+    return np.linalg.norm(qd)
+
+
+def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
+    qd = bezier.derivative()
+    return np.linalg.norm(qd(t))
 
 
 def main() -> None:
@@ -377,6 +388,7 @@ def main() -> None:
                             tau_u,
                         )
                         try:
+                            t0 = default_timer()
                             spp_opt, topt = blast.solve(
                                 args.bspline_degree,
                                 len(hulls_in) * 8,
@@ -392,6 +404,7 @@ def main() -> None:
                                 verbose=False,
                                 osqp_settings={"verbose": False, "polish": True},
                             )
+                            dt_blast = default_timer() - t0
                         except Exception as e:
                             logging.info(e)
                         else:
@@ -437,6 +450,22 @@ def main() -> None:
                             blast_riemannian_metric = np.min(
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
+                            blast_actuation_energy = np.sum(
+                                quad_vec(
+                                    blast_power,
+                                    0.0,
+                                    1.0,
+                                    args=(blast_ctrl, robot_dynamics),
+                                )[0]
+                            )
+
+                            blast_length = quad(
+                                blast_path_length,
+                                0.0,
+                                1.0,
+                                args=(blast_ctrl,),
+                            )[0]
+
                             grp.create_dataset(
                                 "blast_trajectory",
                                 data=blast_trajectory,
@@ -470,18 +499,18 @@ def main() -> None:
                                     )
                                 ),
                             )
-                            blast_actuation_energy = np.sum(
-                                quad_vec(
-                                    blast_power,
-                                    0.0,
-                                    1.0,
-                                    args=(blast_ctrl, robot_dynamics),
-                                )[0]
-                            )
 
                             grp.create_dataset(
                                 "blast_actuation_energy",
                                 data=blast_actuation_energy,
+                            )
+                            grp.create_dataset(
+                                "blast_path_length",
+                                data=blast_length,
+                            )
+                            grp.create_dataset(
+                                "dt_blast",
+                                data=dt_blast,
                             )
 
                         # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
@@ -522,6 +551,7 @@ def main() -> None:
                         acc_poly = HPolyhedron(amat_acc, b_vec_acc)
 
                         try:
+                            dt0 = default_timer()
                             scp = biconvex(
                                 gcs_wp[0],
                                 gcs_wp[-1],
@@ -531,6 +561,7 @@ def main() -> None:
                                 args.bezier_degree,
                                 0.001,
                             )
+                            dt_scp = default_timer() - dt0
                         except Exception as e:
                             logging.info(e)
                         else:
@@ -614,6 +645,12 @@ def main() -> None:
                                     args=(scp, robot_dynamics),
                                 )[0]
                             )
+                            scp_length = quad(
+                                scp_path_length,
+                                scp.initial_time,
+                                scp.final_time,
+                                args=(scp,),
+                            )[0]
 
                             grp.create_dataset("scp_trajectory", data=bezier_traj)
                             grp.create_dataset("scp_time", data=bezier_time)
@@ -631,6 +668,9 @@ def main() -> None:
                                 "scp_actuation_energy",
                                 data=scp_actuation_energy,
                             )
+                            grp.create_dataset("scp_path_length", data=scp_length)
+                            grp.create_dataset("dt_scp", data=dt_scp)
+
             h5f.create_dataset("gcs_trials", data=gcs_success_cnt, dtype=np.uint32)
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"
         logging.info(msg)

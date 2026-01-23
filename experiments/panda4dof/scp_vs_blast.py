@@ -440,11 +440,13 @@ def main() -> None:
                             blast_desired_actuation = blast_ctrl.tau(
                                 np.linspace(0, 1.0, args.n_points)
                             )
-                            jacs = np.zeros((blast_trajectory.shape[0], 3, 7))
+                            jacs = np.zeros((blast_trajectory.shape[0], 3, 4))
 
                             for j in range(blast_trajectory.shape[0]):
                                 config_in = np.concatenate([blast_trajectory[j], PAD])
-                                jacs[j] = robot.compute_jacobian(config_in)[:3, :7]
+                                jacs[j] = robot.compute_jacobian(
+                                    config_in, "panda_link5"
+                                )[:3, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             blast_riemannian_metric = np.min(
@@ -511,6 +513,10 @@ def main() -> None:
                             grp.create_dataset(
                                 "dt_blast",
                                 data=dt_blast,
+                            )
+                            grp.create_dataset(
+                                "blast_nctrl_points",
+                                data=spp_opt.control_points.shape[0],
                             )
 
                         # time = np.linspace(0.0, args.t_max, gcs_wp.shape[0])
@@ -620,7 +626,7 @@ def main() -> None:
                                 )
                             scp_actuation = np.array(scp_actuation)
 
-                            jacs = np.zeros((bezier_traj.shape[0], 3, 7))
+                            jacs = np.zeros((bezier_traj.shape[0], 3, 4))
 
                             for j in range(bezier_traj.shape[0]):
                                 config_in = np.concatenate(
@@ -629,9 +635,9 @@ def main() -> None:
                                         PAD,
                                     ]
                                 )
-                                jacs[j] = robot.compute_jacobian(config_in.reshape(-1))[
-                                    :3, :7
-                                ]
+                                jacs[j] = robot.compute_jacobian(
+                                    config_in.reshape(-1), "panda_link5"
+                                )[:3, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             scp_riemannian_metric = np.min(
@@ -670,6 +676,9 @@ def main() -> None:
                             )
                             grp.create_dataset("scp_path_length", data=scp_length)
                             grp.create_dataset("dt_scp", data=dt_scp)
+                            grp.create_dataset(
+                                "scp_nctrl_points", data=ctrl_points.shape[0]
+                            )
 
             h5f.create_dataset("gcs_trials", data=gcs_success_cnt, dtype=np.uint32)
         msg = f"GCS success rate: {gcs_success_cnt / cstart.shape[0]:.4f}"

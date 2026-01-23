@@ -240,17 +240,17 @@ def main() -> None:
                 l3coords = l3coords[0]
 
                 dist_a = line2poly_distance(
-                    np.zeros(l1coords.shape[0]), l1coords, eq, "MOSEK"
+                    np.zeros(l1coords.shape[0]), l1coords, eq, solver="MOSEK"
                 )[0]
-                dist_b = line2poly_distance(l1coords, l2coords, eq, "MOSEK")[0]
-                dist_c = line2poly_distance(l2coords, l3coords, eq, "MOSEK")[0]
-                dist = min(dist, dist_a, dist_b, dist_c)
+                dist_b = line2poly_distance(l1coords, l2coords, eq, solver="MOSEK")[0]
+                dist_c = line2poly_distance(l2coords, l3coords, eq, solver="MOSEK")[0]
+                dist = min(dist_a, dist_b, dist_c)
 
             return dist
 
         distances = np.zeros(configs.shape[0])
         with mp.Pool(mproc) as pool:
-            for i, d in enumerate(pool.map(get_mindist, configs)):
+            for i, d in enumerate(pool.imap(get_mindist, configs)):
                 distances[i] = d
 
         return 1.0 - np.exp(-gamma_obstacle * distances)
@@ -357,10 +357,10 @@ def main() -> None:
         iris_convex_sets_mp(
             robot_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
-            maxiter=2,
+            maxiter=10,
             mproc=mproc,
         ),
         dtype=ConvexHull,
@@ -472,7 +472,7 @@ def main() -> None:
         osqp_settings={"verbose": False, "polish": True},
         sdot_max=sdot_max,
         # verbose=True,
-        solver="CLARABEL",
+        solver="MOSEK",
         maxiter=maxiter,
         time_threshold=timevar,
         eps=eps,

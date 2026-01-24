@@ -172,6 +172,8 @@ def main() -> None:
         scp_actuation_energy = []
         blast_trial = []
         scp_trial = []
+        blast_nctrl_points = []
+        scp_nctrl_points = []
 
         for key in h5f:
             if key.startswith("trial_"):
@@ -205,6 +207,10 @@ def main() -> None:
                     scp_actuation_energy.append(h5f[key]["scp_actuation_energy"][()])
                 if "dt_scp" in h5f[key]:
                     scp_computation_time.append(h5f[key]["dt_scp"][()])
+                if "blast_nctrl_points" in h5f[key]:
+                    blast_nctrl_points.append(h5f[key]["blast_nctrl_points"][()])
+                if "scp_nctrl_points" in h5f[key]:
+                    scp_nctrl_points.append(h5f[key]["scp_nctrl_points"][()])
 
         blast_times = np.array(blast_times)
         scp_times = np.array(scp_times)
@@ -245,7 +251,9 @@ def main() -> None:
         logging.info(msg)
         msg = f"BLAST - Hausdorff: {np.mean(blast_hausdorff):.4f} +/- {np.std(blast_hausdorff):.4f}"
         logging.info(msg)
-        msg = f"BLAST - Actuation Energy: {np.mean(blast_actuation_energy):.4f} +/- {np.std(blast_actuation_energy):.4f}\n"
+        msg = f"BLAST - Actuation Energy: {np.mean(blast_actuation_energy):.4f} +/- {np.std(blast_actuation_energy):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Control Points: {np.mean(blast_nctrl_points):.4f} +/- {np.std(blast_nctrl_points):.4f}\n"
         logging.info(msg)
 
         msg = f"BLAST - Best Path Energy (trial): {blast_trial[np.argmin(blast_path_energies)]}"
@@ -279,7 +287,9 @@ def main() -> None:
         logging.info(msg)
         msg = f"SCP - Hausdorff: {np.mean(scp_hausdorff):.4f} +/- {np.std(scp_hausdorff):.4f}"
         logging.info(msg)
-        msg = f"SCP - Actuation Energy: {np.mean(scp_actuation_energy):.4f} +/- {np.std(scp_actuation_energy):.4f}\n"
+        msg = f"SCP - Actuation Energy: {np.mean(scp_actuation_energy):.4f} +/- {np.std(scp_actuation_energy):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Control Points: {np.mean(scp_nctrl_points):.4f} +/- {np.std(scp_nctrl_points):.4f}\n"
         logging.info(msg)
 
         msg = (

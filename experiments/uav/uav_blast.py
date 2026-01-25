@@ -251,13 +251,6 @@ def main() -> None:
         help="Maximum number of iterations [default: 100]",
     )
     parser.add_argument(
-        "-e",
-        "--eps",
-        type=float,
-        default=1e-8,
-        help="Integration error threshold [default: 1e-8]",
-    )
-    parser.add_argument(
         "-g",
         "--gamma",
         type=float,
@@ -302,7 +295,6 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    eps: float = abs(args.eps)
     gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
     gamma_scale: float = abs(args.gamma_scale)
@@ -454,7 +446,7 @@ def main() -> None:
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         sdot_max=sdot_max,
-        eps=eps,
+        # eps=eps,
         solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,

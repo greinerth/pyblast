@@ -62,13 +62,6 @@ def main() -> None:
         help="Maximum number of iterations [default: 100]",
     )
     parser.add_argument(
-        "-e",
-        "--eps",
-        type=float,
-        default=1e-8,
-        help="Integration error threshold [default: 1e-8]",
-    )
-    parser.add_argument(
         "-g",
         "--gamma",
         type=float,
@@ -131,7 +124,6 @@ def main() -> None:
     logger = logging.getLogger(__name__)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    eps: float = abs(args.eps)
     gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
     gamma_scale: float = abs(args.gamma_scale)
@@ -222,14 +214,14 @@ def main() -> None:
         waypoints,
         dummy.evaluate,
         # mproc=mproc,
-        eps=eps,
+        # eps=eps,
         lamb=lambda_smooth,
         osqp_settings={"verbose": False, "polish": True},
     )
     try:
         ctrlpointopt.solve()
     except OSQPException as e:
-        msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
+        msg = "Initial OSQP failed, consider adjusting parameter 'lambda_smooth' for better numerical integration!."
         raise OSQPException(msg) from e
     timeopt = TimeSOCP(
         n_collocation,
@@ -270,9 +262,7 @@ def main() -> None:
                 if time_variation > 0  # prev_time_variation
                 else gamma / gamma_scale
             )
-        ctrlpointopt.update_bfunc(
-            timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
-        )
+        ctrlpointopt.update_bfunc(timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth)
         try:
             ctrlpointopt.solve()
         except OSQPException as e:

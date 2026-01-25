@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from argparse import ArgumentParser
+from timeit import default_timer
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -17,7 +18,9 @@ from cottgcspy import (
     riemannian_metric,
 )
 from numba import njit
+from pybezier import CompositeBezierCurve
 from pydrake.all import HPolyhedron
+from scipy.integrate import quad, quad_vec
 from scipy.spatial import ConvexHull
 from scsplanning.biconvex import biconvex
 from tango_blast import (
@@ -30,6 +33,40 @@ from tango_blast import (
 from pyblast import BLAST, BLASTControl
 from pyblast.metrics import compute_hausdorff_distance
 from pyblast.socp import TimeOptTrajectory
+
+
+def blast_power(
+    t: float, blast_ctrl: BLASTControl, dynamics: Planar3DofDynamics
+) -> np.ndarray[float]:
+    _q = np.asarray(blast_ctrl.q(t)[0], dtype=float)
+    _qd = np.asarray(blast_ctrl.qd(t)[0], dtype=float)
+    _qdd = np.asarray(blast_ctrl.qdd(t)[0], dtype=float)
+    tau = dynamics.tau(_q, _qd, _qdd)
+    return np.abs(_qd * tau)
+
+
+def scp_power(
+    t: float, bezier: CompositeBezierCurve, dynamics: Planar3DofDynamics
+) -> np.ndarray[float]:
+    _qd = bezier.derivative()
+    _qdd = _qd.derivative()
+
+    _q_in = np.array(bezier(t), dtype=float).reshape(-1)
+    _qd_in = np.array(_qd(t), dtype=float).reshape(-1)
+    _qdd_in = np.array(_qdd(t), dtype=float).reshape(-1)
+
+    tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
+    return np.abs(_qd_in * tau)
+
+
+def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
+    qd = blast_ctrl.qd(t)
+    return np.linalg.norm(qd)
+
+
+def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
+    qd = bezier.derivative()
+    return np.linalg.norm(qd(t))
 
 
 def main() -> None:
@@ -98,7 +135,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
+        "--nswp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
 
     parser.add_argument(
@@ -123,7 +160,7 @@ def main() -> None:
     sdot_max: float = abs(args.sdot_max)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
-    nswp_tt = min(max(args.nwsp_tt, 1), 100)
+    nswp_tt = min(max(args.nswp_tt, 1), 100)
     lambda_smooth: float = abs(args.lambda_smooth)
 
     pv.global_theme.allow_empty_mesh = True
@@ -193,7 +230,7 @@ def main() -> None:
         iris_convex_sets_mp(
             coords_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
             maxiter=10,
@@ -282,6 +319,7 @@ def main() -> None:
 
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
+    t0 = default_timer()
     ctrlpointopt, timeopt = blast.solve(
         bspline_degree,
         len(cvxsets_in) * 8,
@@ -300,20 +338,44 @@ def main() -> None:
         gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
     )
+    dt_blast = default_timer() - t0
+
+    ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
     path_energy = ctrlpointopt.compute_path_energy(
         TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate
     )
-    hausdorff_distance = compute_hausdorff_distance(
+
+    blast_actuation_energy = np.sum(
+        quad_vec(
+            blast_power,
+            0.0,
+            1.0,
+            args=(ctrl, robot_dynamics),
+        )[0]
+    )
+
+    path_length = quad(
+        blast_path_length,
+        0.0,
+        1.0,
+        args=(ctrl,),
+    )[0]
+
+    blast_hausdorff_distance = compute_hausdorff_distance(
         cvxsets_in, ctrlpointopt.control_points, solver="MOSEK"
     )
-    msg = [
-        f"BLAST Path-Energy: {path_energy:e}",
-        f"Trajectory Execution Time: {timeopt.time:.4} [s]",
-        f"Hausdorff-distance : {hausdorff_distance:e}",
-    ]
-    logging.info(", ".join(msg))
 
-    ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
+    msg = [
+        f"BLAST Path-Energy: {path_energy:.4f}",
+        f"BLAST Actuation-Energy: {blast_actuation_energy:.4f}",
+        f"BLAST Path-Length: {path_length:.4f}",
+        f"BLAST Hausdorff-distance : {blast_hausdorff_distance:4f}",
+        f"BLAST Trajectory Execution Time: {timeopt.time:.4f} [s]",
+        f"BLAST Computation Time: {dt_blast:.4f} [s]",
+        f"BLAST nctrl: {ctrlpointopt.control_points.shape[0]}",
+    ]
+    logging.info("\n".join(msg))
+
     svals = np.linspace(0.0, 1.0, n_svals)
     lines = ctrl.q(svals)
 
@@ -343,27 +405,46 @@ def main() -> None:
     amat_acc = np.ascontiguousarray(np.concatenate([amat_lower, amat_upper], axis=0))
     b_vec_acc = np.ascontiguousarray(np.concatenate([b_vec_lower, b_vec_upper], axis=0))
     acc_poly = HPolyhedron(amat_acc, b_vec_acc)
+    t0 = default_timer()
     bezier = biconvex(
         waypoints[0], waypoints[-1], cvx_sets_drake, vel_poly, acc_poly, bezier_degree
     )
+    dt_scp = default_timer() - t0
+
     times = np.linspace(bezier.initial_time, bezier.final_time, n_svals)
     _bezier_lines = [np.array(bezier(times[i]))[None] for i in range(times.shape[0])]
 
     bezier_lines = np.asarray(np.concatenate(_bezier_lines, axis=0), dtype=float)
     bezier_time = bezier.final_time - bezier.initial_time
-    path_energy = bezier.squared_l2_norm()
-    ctrl_points = [curve.points for curve in bezier.curves]
-    ctrl_points = np.concatenate(ctrl_points, axis=0)
-    hausdorff_distance = compute_hausdorff_distance(
-        cvxsets_in, ctrl_points, solver="MOSEK"
+    scp_path_energy = bezier.squared_l2_norm()
+    scp_ctrl_points = [curve.points for curve in bezier.curves]
+    scp_ctrl_points = np.concatenate(scp_ctrl_points, axis=0)
+    scp_hausdorff_distance = compute_hausdorff_distance(
+        cvxsets_in, scp_ctrl_points, solver="MOSEK"
+    )
+    path_length = quad(
+        scp_path_length, bezier.initial_time, bezier.final_time, args=(bezier,)
+    )[0]
+    scp_actuation_energy = np.sum(
+        quad_vec(
+            scp_power,
+            bezier.initial_time,
+            bezier.final_time,
+            args=(bezier, robot_dynamics),
+        )[0]
     )
 
     msg = [
-        f"SCP Path-Energy: {path_energy:e}",
-        f"Trajectory Execution Time: {bezier_time:.4} [s]",
-        f"Hausdorff-distance : {hausdorff_distance:e}",
+        f"SCP Path-Energy: {scp_path_energy:.4f}",
+        f"SCP Actuation-Energy: {scp_actuation_energy:.4f}",
+        f"SCP Path-Length: {path_length:e}",
+        f"SCP Hausdorff-distance : {scp_hausdorff_distance:.4f}",
+        f"SCP Trajectory Execution Time: {bezier_time:.4f} [s]",
+        f"SCP Computation Time: {dt_scp:.4} [s]",
+        f"SCP nctrl: {scp_ctrl_points.shape[0]}",
     ]
-    logging.info(", ".join(msg))
+    logging.info("\n")
+    logging.info("\n".join(msg))
 
     # for i in range(lines.shape[0] - 1):
     #     left = lines[i]
@@ -385,11 +466,11 @@ def main() -> None:
         opacity=1.0,
     )
     plotter.add_mesh(cube, opacity=0.25, show_edges=True, color="gray", line_width=5)
-    plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")
-    plotter.add_text("BLAST", font_size=8, position="upper_edge")
+    # plotter.add_axes(line_width=5, xlabel="q1", ylabel="q2", zlabel="q3")
+    # plotter.add_text("BLAST", font_size=8, position="upper_edge")
 
     plotter.show(auto_close=False)
-    # plotter.save_graphic("planar3dof-iris.svg")
+    plotter.save_graphic("planar3dof-blast-scp.svg")
 
     plt.style.use("seaborn-v0_8-darkgrid")
 

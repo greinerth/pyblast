@@ -205,13 +205,10 @@ class Planar3DofDynamics(BaseDynamics):
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
 
-    # def tau(
-    #     self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
-    # ) -> np.ndarray[float]:
-    #     torques = np.zeros_like(q)
-    #     for j in range(torques.shape[0]):
-    #         torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
-    #     return torques
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        return self._robot.rnea(q, dq, ddq)
 
 
 def main() -> None:
@@ -374,7 +371,7 @@ def main() -> None:
         iris_convex_sets_mp(
             coords_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
             maxiter=10,

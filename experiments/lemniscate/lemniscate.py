@@ -86,29 +86,6 @@ def lemniscate(
     return np.array([x, y, z])
 
 
-def derivative(a: float, b: float, t: float | np.ndarray[float]) -> np.ndarray[float]:
-    t = np.atleast_1d(t)
-    sin_t = np.sin(t)
-    cos_t = np.cos(t)
-    sin_2t = np.sin(2.0 * t)
-    cos_2t = np.cos(2.0 * t)
-    denom = 1.0 + sin_t * sin_t
-    x = -a * sin_t / denom * (1.0 + 2.0 * cos_t * cos_t / denom)
-    y = a / denom * (cos_2t - sin_2t * cos_t / denom)
-    z = np.full(t.shape, b, dtype=float)
-    return np.array([x, y, z])
-
-
-def get_rot(a: float, b: float, t: float) -> np.ndarray[float]:
-    r_x = lemniscate(a, b, t)[:, 0]
-    r_x = r_x / np.linalg.norm(r_x, axis=0)
-    r_y = derivative(a, b, t)[:, 0]
-
-    r_z = np.cross(r_x, r_y)
-    r_z = r_z / np.linalg.norm(r_z, axis=0)
-    return np.array([r_x, r_y, r_z]).T
-
-
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
@@ -131,6 +108,8 @@ def main() -> None:
 
     times = np.linspace(0.0, 4.0 * np.pi, 256)
     coords = lemniscate(3.0, 0.5, times)
+    # logging.info(coords[:, -1])
+    # logging.info(coords[:, 0])
     plotter = pv.Plotter()
     mesh = pv.lines_from_points(coords.T)
     plotter.add_mesh(mesh, render_lines_as_tubes=True, line_width=5.0, color="blue")
@@ -274,6 +253,10 @@ def main() -> None:
     logging.info(msg)
     msg = f"SCP - Hausdorff: {scp_hausdorff:.4f}"
     logging.info(msg)
+    msg = f"SCP - nctrl: {ctrl_points.shape[0]}"
+    logging.info(msg)
+    msg = f"SCP - Trajectory Execution Time: {scp.final_time - scp.initial_time:.4f}"
+    logging.info(msg)
     msg = f"SCP - Computation Time: {dt_scp:.4f}\n"
     logging.info(msg)
     msg = f"BLAST - Path Energy: {blast_path_energy:.4f}"
@@ -283,6 +266,10 @@ def main() -> None:
     msg = f"BLAST - Actuation Energy: {blast_actuation_energy:.4f}"
     logging.info(msg)
     msg = f"BLAST - Hausdorff: {blast_hausdorff:.4f}"
+    logging.info(msg)
+    msg = f"BLAST - nctrl: {spp_opt.control_points.shape[0]}"
+    logging.info(msg)
+    msg = f"BLAST - Trajectory Execution Time: {topt.time:.4f}"
     logging.info(msg)
     msg = f"BLAST - Computation Time: {dt_blast:.4f}"
     logging.info(msg)

@@ -78,13 +78,7 @@ def main() -> None:
         default=100,
         help="Maximum number of iterations [default: 100]",
     )
-    parser.add_argument(
-        "-e",
-        "--eps",
-        type=float,
-        default=1e-8,
-        help="Integration error threshold [default: 1e-8]",
-    )
+
     parser.add_argument(
         "-g",
         "--gamma",
@@ -148,7 +142,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    eps: float = abs(args.eps)
+    # eps: float = abs(args.eps)
     gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
     gamma_scale: float = abs(args.gamma_scale)
@@ -334,7 +328,7 @@ def main() -> None:
         solver="CLARABEL",
         maxiter=maxiter,
         time_threshold=timevar,
-        eps=eps,
+        # eps=eps,
         gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
     )
@@ -437,7 +431,7 @@ def main() -> None:
     msg = [
         f"SCP Path-Energy: {scp_path_energy:.4f}",
         f"SCP Actuation-Energy: {scp_actuation_energy:.4f}",
-        f"SCP Path-Length: {path_length:e}",
+        f"SCP Path-Length: {path_length:.4f}",
         f"SCP Hausdorff-distance : {scp_hausdorff_distance:.4f}",
         f"SCP Trajectory Execution Time: {bezier_time:.4f} [s]",
         f"SCP Computation Time: {dt_scp:.4} [s]",

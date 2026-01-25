@@ -107,8 +107,6 @@ class BLAST:
         :type mproc: int, optional
         :param maxiter: Number of BLAST iterations, defaults to 10
         :type maxiter: int, optional
-        :param eps: Integral approximation tolerance, defaults to 1e-8
-        :type eps: float, optional
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional

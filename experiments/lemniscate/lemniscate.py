@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+from timeit import default_timer
 
 import numpy as np
 import pyvista as pv
 from cottgcspy.iris import inscribed_ellipsoid
+from pybezier import CompositeBezierCurve
 from pydrake.all import HPolyhedron
+from scipy.integrate import quad, quad_vec
 from scipy.spatial import ConvexHull
 from scsplanning import biconvex
 
@@ -37,10 +40,39 @@ class Particle3D(BaseDynamics):
         del dq
         return self._mass * ddq + self.gravity(q)
 
-    # def tau(self, q, dq, ddq) -> np.ndarray[float]:
-    #     del q
-    #     del dq
-    #
+
+def blast_power(
+    t: float, blast_ctrl: BLASTControl, dynamics: Particle3D
+) -> np.ndarray[float]:
+    _q = np.asarray(blast_ctrl.q(t)[0], dtype=float)
+    _qd = np.asarray(blast_ctrl.qd(t)[0], dtype=float)
+    _qdd = np.asarray(blast_ctrl.qdd(t)[0], dtype=float)
+    tau = dynamics.tau(_q, _qd, _qdd)
+    return np.abs(_qd * tau)
+
+
+def scp_power(
+    t: float, bezier: CompositeBezierCurve, dynamics: Particle3D
+) -> np.ndarray[float]:
+    _qd = bezier.derivative()
+    _qdd = _qd.derivative()
+
+    _q_in = np.array(bezier(t), dtype=float).reshape(-1)
+    _qd_in = np.array(_qd(t), dtype=float).reshape(-1)
+    _qdd_in = np.array(_qdd(t), dtype=float).reshape(-1)
+
+    tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
+    return np.abs(_qd_in * tau)
+
+
+def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
+    qd = blast_ctrl.qd(t)
+    return np.linalg.norm(qd)
+
+
+def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
+    qd = bezier.derivative()
+    return np.linalg.norm(qd(t))
 
 
 def lemniscate(
@@ -140,9 +172,21 @@ def main() -> None:
         plotter.add_mesh(cube_mesh, color="blue", opacity=0.125)
 
     safe_polyhedron = [HPolyhedron(hull[:, :-1], -hull[:, -1]) for hull in safe_sets]
-
+    t0 = default_timer()
     scp = biconvex(coords[:, -1], coords[:, 0], safe_polyhedron, v_poly, a_poly, 7)
+    dt_scp = default_timer() - t0
+
     scp_path_energy = scp.squared_l2_norm()
+    path_length_scp = quad(scp_path_length, 0.0, 1.0, args=(scp,))[0]
+    scp_actuation_energy = np.sum(
+        quad_vec(
+            scp_power,
+            scp.initial_time,
+            scp.final_time,
+            1.0,
+            args=(scp, Particle3D(mass)),
+        )[0]
+    )
     ctrl_points = [curve.points for curve in scp.curves]
     ctrl_points = np.concatenate(ctrl_points, axis=0)
     scp_hausdorff = compute_hausdorff_distance(
@@ -167,7 +211,7 @@ def main() -> None:
         tau_lower,
         tau_upper,
     )
-
+    t0 = default_timer()
     spp_opt, topt = blast.solve(
         3,
         len(safe_sets) * 1,
@@ -180,11 +224,17 @@ def main() -> None:
         sdot_max=0.15,
         solver="MOSEK",
     )
+    dt_blast = default_timer() - t0
 
     blast_ctrl = BLASTControl(topt, spp_opt)
     blast_path_energy = spp_opt.compute_path_energy(
         TimeOptTrajectory(topt.b, topt.a, topt.s).evaluate
     )
+    path_length_blast = quad(blast_path_length, 0.0, 1.0, args=(blast_ctrl,))[0]
+    blast_actuation_energy = np.sum(
+        quad_vec(blast_power, 0.0, 1.0, args=(blast_ctrl, Particle3D(mass)))[0]
+    )
+
     blast_hausdorff = compute_hausdorff_distance(
         safe_sets,
         spp_opt.control_points,
@@ -216,9 +266,25 @@ def main() -> None:
         wps[None, -1], point_size=15, render_points_as_spheres=True, color="green"
     )
 
-    msg = f"SCP - Path Energy: {scp_path_energy:e}, Hausdorff: {scp_hausdorff:e}, Time: {scp.final_time - scp.initial_time:.4f}"
+    msg = f"SCP - Path Energy: {scp_path_energy:.4f}"
     logging.info(msg)
-    msg = f"BLAST - Path Energy: {blast_path_energy:e}, Hausdorff: {blast_hausdorff:e}, Time: {topt.time:.4f}"
+    msg = f"SCP - Path Length: {path_length_scp:.4f}"
+    logging.info(msg)
+    msg = f"SCP - Actuation Energy: {scp_actuation_energy:.4f}"
+    logging.info(msg)
+    msg = f"SCP - Hausdorff: {scp_hausdorff:.4f}"
+    logging.info(msg)
+    msg = f"SCP - Computation Time: {dt_scp:.4f}\n"
+    logging.info(msg)
+    msg = f"BLAST - Path Energy: {blast_path_energy:.4f}"
+    logging.info(msg)
+    msg = f"BLAST - Path Length: {path_length_blast:.4f}"
+    logging.info(msg)
+    msg = f"BLAST - Actuation Energy: {blast_actuation_energy:.4f}"
+    logging.info(msg)
+    msg = f"BLAST - Hausdorff: {blast_hausdorff:.4f}"
+    logging.info(msg)
+    msg = f"BLAST - Computation Time: {dt_blast:.4f}"
     logging.info(msg)
 
     plotter.show()

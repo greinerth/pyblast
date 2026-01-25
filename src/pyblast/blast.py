@@ -79,7 +79,7 @@ class BLAST:
         /,
         mproc: int = 8,
         maxiter: int = 10,
-        eps: float = 1e-8,
+        # eps: float = 1e-8,
         time_threshold: float = 1e-3,
         gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
@@ -143,7 +143,7 @@ class BLAST:
             waypoints,
             dummy.evaluate,
             mproc=mproc,
-            eps=eps,
+            # eps=eps,
             lamb=lambda_smooth,
             osqp_settings=osqp_settings,
         )
@@ -196,7 +196,7 @@ class BLAST:
                     else gamma / gamma_scale
                 )
             ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
+                timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth
             )
             try:
                 ctrlpointopt.solve()

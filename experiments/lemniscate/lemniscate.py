@@ -3,10 +3,11 @@ from __future__ import annotations
 import logging
 from timeit import default_timer
 
+import multiprocess as mp
 import numpy as np
 import pyvista as pv
 from cottgcspy.iris import inscribed_ellipsoid
-from pybezier import CompositeBezierCurve
+from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from scipy.integrate import quad, quad_vec
 from scipy.spatial import ConvexHull
@@ -156,16 +157,31 @@ def main() -> None:
     dt_scp = default_timer() - t0
 
     scp_path_energy = scp.squared_l2_norm()
-    path_length_scp = quad(scp_path_length, 0.0, 1.0, args=(scp,))[0]
-    scp_actuation_energy = np.sum(
-        quad_vec(
+    scp_path_length = 0.0
+    with mp.Pool(8) as pool:
+
+        def integrate(curve: BezierCurve) -> float:
+            qd = curve.derivative()
+            return quad(
+                lambda t: np.linalg.norm(qd(t)), curve.initial_time, curve.final_time
+            )[0]
+
+        for res in pool.imap_unordered(integrate, scp.curves):
+            scp_path_length += res
+
+        # scp_path_energy += curve.squared_l2_norm()
+    # path_length_scp = quad(scp_path_length, 0.0, 1.0, args=(scp,))[0]
+    _power = np.zeros(3)
+    for curve in scp.curves:
+        # scp_path_length += curve.squared_l2_norm()
+        _power += quad_vec(
             scp_power,
-            scp.initial_time,
-            scp.final_time,
-            1.0,
+            curve.initial_time,
+            curve.final_time,
+            workers=8,
             args=(scp, Particle3D(mass)),
         )[0]
-    )
+    scp_actuation_energy = np.sum(_power)
     ctrl_points = [curve.points for curve in scp.curves]
     ctrl_points = np.concatenate(ctrl_points, axis=0)
     scp_hausdorff = compute_hausdorff_distance(
@@ -205,14 +221,49 @@ def main() -> None:
     )
     dt_blast = default_timer() - t0
 
+    blast_bspline = spp_opt.get_b_spline()
+    # get knot vector which is required for integrating Basis function derivatives
+    knot_vector = blast_bspline.t
+    knot_vector = knot_vector[3:-3]
+
     blast_ctrl = BLASTControl(topt, spp_opt)
     blast_path_energy = spp_opt.compute_path_energy(
         TimeOptTrajectory(topt.b, topt.a, topt.s).evaluate
     )
-    path_length_blast = quad(blast_path_length, 0.0, 1.0, args=(blast_ctrl,))[0]
-    blast_actuation_energy = np.sum(
-        quad_vec(blast_power, 0.0, 1.0, args=(blast_ctrl, Particle3D(mass)))[0]
-    )
+    with mp.Pool(8) as pool:
+
+        def integrate(args: list[float]) -> float:
+            t0, t1 = args
+            return quad(
+                blast_path_length,
+                t0,
+                t1,
+                args=(blast_ctrl),
+            )[0]
+
+        _blast_path_length: float = 0.0
+        for res in pool.imap_unordered(
+            integrate,
+            (
+                (knot_vector[i], knot_vector[i + 1])
+                for i in range(knot_vector.shape[0] - 1)
+            ),
+        ):
+            _blast_path_length += res
+
+    # path_length_blast = quad(blast_path_length, 0.0, 1.0, args=(blast_ctrl,))[0]
+    _power = np.zeros(3)
+    for i in range(knot_vector.shape[0] - 1):
+        t0 = knot_vector[i]
+        t1 = knot_vector[i + 1]
+        _power += quad_vec(
+            blast_power,
+            t0,
+            t1,
+            workers=8,
+            args=(blast_ctrl, Particle3D(mass)),
+        )[0]
+    blast_actuation_energy = np.linalg.norm(_power)
 
     blast_hausdorff = compute_hausdorff_distance(
         safe_sets,
@@ -247,7 +298,7 @@ def main() -> None:
 
     msg = f"SCP - Path Energy: {scp_path_energy:.4f}"
     logging.info(msg)
-    msg = f"SCP - Path Length: {path_length_scp:.4f}"
+    msg = f"SCP - Path Length: {scp_path_length:.4f}"
     logging.info(msg)
     msg = f"SCP - Actuation Energy: {scp_actuation_energy:.4f}"
     logging.info(msg)
@@ -261,7 +312,7 @@ def main() -> None:
     logging.info(msg)
     msg = f"BLAST - Path Energy: {blast_path_energy:.4f}"
     logging.info(msg)
-    msg = f"BLAST - Path Length: {path_length_blast:.4f}"
+    msg = f"BLAST - Path Length: {_blast_path_length:.4f}"
     logging.info(msg)
     msg = f"BLAST - Actuation Energy: {blast_actuation_energy:.4f}"
     logging.info(msg)

@@ -253,7 +253,10 @@ class BLASTControl:
         timeopt: TimeSOCP,
         ctrlpointopt: CtrlPointBSpline,  # , dynamics: BaseDynamics
     ):
-        self._timeopt: TimeSOCP = timeopt
+        self._s_socp = timeopt.s
+        self._b_socp = timeopt.b
+        self._a_socp = timeopt.a
+        self._taus_socp = timeopt.taus
         self._ctrl: BSpline = ctrlpointopt.get_b_spline()
         # self._dynamics: BaseDynamics = dynamics
 
@@ -276,8 +279,8 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        b_socp = self._timeopt.b
+        s_socp = self._s_socp
+        b_socp = self._b_socp
         # bk[np.isclose(bk, 0)] = 0
         # b = bk + (bkplus1 - bk) / (skplus1 - sk) * (s - sk)
         b = np.abs(np.atleast_1d(np.interp(s, s_socp, b_socp)))
@@ -293,11 +296,11 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        b_socp = self._timeopt.b
-        a_socp = self._timeopt.a
+        s_socp = self._s_socp
+        b_socp = self._b_socp
+        a_socp = self._a_socp
         idx = np.clip(
-            np.searchsorted(self._timeopt.s, s, side="right") - 1,
+            np.searchsorted(s_socp, s, side="right") - 1,
             0,
             s_socp.shape[0] - 2,
         )
@@ -319,8 +322,8 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        taus_socp = self._timeopt.taus
+        s_socp = self._s_socp
+        taus_socp = self._taus_socp
         # b_socp = self._timeopt.b
         # a_socp = self._timeopt.a
         idx = np.clip(

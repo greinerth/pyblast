@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 from argparse import ArgumentParser
 from timeit import default_timer
+from typing import Any
 
 import matplotlib.pyplot as plt
+import multiprocess as mp
 import numpy as np
 import pyvista as pv
 import scipy as scp
@@ -18,7 +20,7 @@ from cottgcspy import (
     riemannian_metric,
 )
 from numba import njit
-from pybezier import CompositeBezierCurve
+from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from scipy.integrate import quad, quad_vec
 from scipy.spatial import ConvexHull
@@ -46,7 +48,7 @@ def blast_power(
 
 
 def scp_power(
-    t: float, bezier: CompositeBezierCurve, dynamics: Planar3DofDynamics
+    t: float, bezier: BezierCurve, dynamics: Planar3DofDynamics
 ) -> np.ndarray[float]:
     _qd = bezier.derivative()
     _qdd = _qd.derivative()
@@ -138,6 +140,13 @@ def main() -> None:
         default=256,
         help="Number of s values for plotting [default: 256]",
     )
+    parser.add_argument(
+        "--mproc",
+        type=int,
+        default=8,
+        help="Number of processors to use for numerical integration [default: 8]",
+    )
+
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
 
@@ -156,6 +165,7 @@ def main() -> None:
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nswp_tt, 1), 100)
     lambda_smooth: float = abs(args.lambda_smooth)
+    mproc: int = min(max(args.mproc, 1), 32)
 
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()
@@ -338,22 +348,40 @@ def main() -> None:
     path_energy = ctrlpointopt.compute_path_energy(
         TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate
     )
-
-    blast_actuation_energy = np.sum(
-        quad_vec(
+    # Get knot vector for derivative of B-Spline basis functions
+    knot_vector = ctrlpointopt.get_b_spline().t[bspline_degree:-bspline_degree]
+    _blast_power = np.zeros(3)
+    for i in range(knot_vector.shape[0] - 1):
+        _blast_power += quad_vec(
             blast_power,
-            0.0,
-            1.0,
+            knot_vector[i],
+            knot_vector[i + 1],
+            # workers=mproc,
             args=(ctrl, robot_dynamics),
         )[0]
-    )
 
-    path_length = quad(
-        blast_path_length,
-        0.0,
-        1.0,
-        args=(ctrl,),
-    )[0]
+    blast_actuation_energy = np.sum(_blast_power)
+    path_length: float = 0.0
+    with mp.Pool(mproc) as pool:
+
+        def integrate(args: Any) -> float:
+            t0, t1 = args
+            return quad(
+                blast_path_length,
+                t0,
+                t1,
+                args=(ctrl),
+            )[0]
+
+        path_length: float = 0.0
+        for res in pool.imap_unordered(
+            integrate,
+            (
+                (knot_vector[i], knot_vector[i + 1])
+                for i in range(knot_vector.shape[0] - 1)
+            ),
+        ):
+            path_length += res
 
     blast_hausdorff_distance = compute_hausdorff_distance(
         cvxsets_in, ctrlpointopt.control_points, solver="MOSEK"
@@ -419,14 +447,18 @@ def main() -> None:
     path_length = quad(
         scp_path_length, bezier.initial_time, bezier.final_time, args=(bezier,)
     )[0]
-    scp_actuation_energy = np.sum(
-        quad_vec(
+
+    _scp_power = np.zeros(3)
+    for curve in bezier.curves:
+        _scp_power += quad_vec(
             scp_power,
-            bezier.initial_time,
-            bezier.final_time,
-            args=(bezier, robot_dynamics),
+            curve.initial_time,
+            curve.final_time,
+            workers=mproc,
+            args=(curve, robot_dynamics),
         )[0]
-    )
+
+    scp_actuation_energy = np.sum(_scp_power)
 
     msg = [
         f"SCP Path-Energy: {scp_path_energy:.4f}",

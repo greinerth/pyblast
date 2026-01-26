@@ -7,14 +7,16 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 from timeit import default_timer
+from typing import Any
 
 import h5py as h5
+import multiprocess as mp
 import numpy as np
 import pinocchio as pin
 from cottgcspy import SimplePlanner
 from cottgcspy.metrics import riemannian_metric
 from numba import njit
-from pybezier import CompositeBezierCurve
+from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from robot.panda_robot import PandaRobot
 from scipy.integrate import quad, quad_vec
@@ -134,7 +136,7 @@ def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
     return np.linalg.norm(qd)
 
 
-def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
+def scp_path_length(t: float, bezier: BezierCurve) -> float:
     qd = bezier.derivative()
     return np.linalg.norm(qd(t))
 
@@ -214,7 +216,12 @@ def main() -> None:
         default=10,
         help="Maximum number of BLAST iterations, defaults to 10",
     )
-
+    parser.add_argument(
+        "--mproc",
+        type=int,
+        default=8,
+        help="Number of processors to use for numerical integration, defaults to 8",
+    )
     parser.add_argument(
         "--gamma_tt",
         type=float,
@@ -452,21 +459,39 @@ def main() -> None:
                             blast_riemannian_metric = np.min(
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
-                            blast_actuation_energy = np.sum(
-                                quad_vec(
+                            # with mp.Pool(8) as pool:
+                            knot_vector = spp_opt.get_b_spline().t[
+                                args.bspline_degree : -args.bspline_degree
+                            ]
+                            _blast_power = np.zeros(4)
+                            for j in range(knot_vector.shape[0] - 1):
+                                _blast_power += quad_vec(
                                     blast_power,
-                                    0.0,
-                                    1.0,
+                                    knot_vector[j],
+                                    knot_vector[j + 1],
                                     args=(blast_ctrl, robot_dynamics),
                                 )[0]
-                            )
+                            blast_actuation_energy = np.sum(_blast_power)
+                            blast_length: float = 0.0
 
-                            blast_length = quad(
-                                blast_path_length,
-                                0.0,
-                                1.0,
-                                args=(blast_ctrl,),
-                            )[0]
+                            with mp.Pool(args.mproc) as pool:
+
+                                def integrate(args: list[Any]) -> float:
+                                    return quad(
+                                        blast_path_length,
+                                        args[0],
+                                        args[1],
+                                        args=(args[2],),
+                                    )[0]
+
+                                for res in pool.imap_unordered(
+                                    integrate,
+                                    (
+                                        (knot_vector[j], knot_vector[j + 1], blast_ctrl)
+                                        for j in range(knot_vector.shape[0] - 1)
+                                    ),
+                                ):
+                                    blast_length += res
 
                             grp.create_dataset(
                                 "blast_trajectory",
@@ -643,20 +668,34 @@ def main() -> None:
                             scp_riemannian_metric = np.min(
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
-                            scp_actuation_energy = np.sum(
-                                quad_vec(
-                                    scp_power,
-                                    scp.initial_time,
-                                    scp.final_time,
-                                    args=(scp, robot_dynamics),
-                                )[0]
+                            scp_energy = np.zeros(
+                                4,
                             )
-                            scp_length = quad(
-                                scp_path_length,
-                                scp.initial_time,
-                                scp.final_time,
-                                args=(scp,),
-                            )[0]
+                            for curve in scp.curves:
+                                scp_energy += quad_vec(
+                                    scp_power,
+                                    curve.initial_time,
+                                    curve.final_time,
+                                    workers=args.mproc,
+                                    args=(curve, robot_dynamics),
+                                )[0]
+                            scp_actuation_energy = np.sum(scp_energy)
+
+                            scp_length = 0.0
+                            with mp.Pool(args.mproc) as pool:
+                                for res in pool.imap_unordered(
+                                    lambda args: quad(
+                                        scp_path_length,
+                                        args[0],
+                                        args[1],
+                                        args=(args[2],),
+                                    )[0],
+                                    (
+                                        (curve.initial_time, curve.final_time, curve)
+                                        for curve in scp.curves
+                                    ),
+                                ):
+                                    scp_length += res
 
                             grp.create_dataset("scp_trajectory", data=bezier_traj)
                             grp.create_dataset("scp_time", data=bezier_time)

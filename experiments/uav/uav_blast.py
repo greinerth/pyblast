@@ -5,6 +5,7 @@ from argparse import ArgumentParser
 from timeit import default_timer
 
 import fastpathplanning as fpp
+import multiprocess as mp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
@@ -322,6 +323,9 @@ def main() -> None:
         default=1.0,
         help="Smoothness weight for B-Spline optimization [default: 1.0]",
     )
+    parser.add_argument(
+        "--mproc", type=int, default=8, help="Number of processes [default: 8]"
+    )
 
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
@@ -337,6 +341,7 @@ def main() -> None:
     sdot_max: float = abs(args.sdot_max)
 
     lambda_smooth = abs(args.lambda_smooth)
+    mproc = min(max(args.mproc, 1), 32)
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
@@ -511,11 +516,37 @@ def main() -> None:
     assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
-    path_energy = bspline.compute_path_energy(timeopt.evaluate)
-    path_length = quad(blast_path_length, 0, 1, args=(blast_ctrl,))[0]
-    actuation_energy = np.sum(
-        quad_vec(blast_power, 0, 1, args=(blast_ctrl, uav_dynamics))[0]
-    )
+    path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
+    path_length: float = 0.0
+
+    # Get knot vector for derivatives of B-Spline basis functions
+    knot_vector = bspline.get_b_spline().t[degree:-degree]
+
+    with mp.Pool(mproc) as pool:
+
+        def integrate(args: list[float]) -> float:
+            t0, t1 = args
+            return quad(blast_path_length, t0, t1, args=(blast_ctrl,))[0]
+
+        for res in pool.imap_unordered(
+            integrate,
+            (
+                (knot_vector[i], knot_vector[i + 1])
+                for i in range(knot_vector.shape[0] - 1)
+            ),
+        ):
+            path_length += res
+
+    power = np.zeros(3)
+    for i in range(knot_vector.shape[0] - 1):
+        power += quad_vec(
+            blast_power,
+            knot_vector[i],
+            knot_vector[i + 1],
+            workers=mproc,
+            args=(blast_ctrl, uav_dynamics),
+        )[0]
+    actuation_energy = np.sum(power)
     nctrl = bspline.control_points.shape[0]
     total = socp.time
     hausdorff_distance = compute_hausdorff_distance(

@@ -4,10 +4,11 @@ import logging
 from timeit import default_timer
 
 import fastpathplanning as fpp
+import multiprocess as mp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
-from pybezier import CompositeBezierCurve
+from pybezier import BezierCurve, CompositeBezierCurve
 from scipy.integrate import quad, quad_vec
 from uav_blast import UAVDynamics, building, bush, differential_flatness, tree
 from uav_visualization import Village
@@ -217,11 +218,37 @@ if __name__ == "__main__":
         ctrl_pts,
         solver="MOSEK",
     )
-    path_energy = quad(lambda t: np.sum(np.square(pd(t))), 0.0, p.duration)[0]
-    path_length = quad(scp_path_length, 0.0, p.duration, args=(p))[0]
-    actuation_energy = np.sum(
-        quad_vec(scp_power, 0.0, p.duration, args=(p, uav_dynamics))[0]
-    )
+    path_length: float = 0.0
+    path_energy: float = 0.0
+
+    with mp.Pool(8) as pool:
+
+        def integrate(curve: BezierCurve) -> float:
+            qd = curve.derivative()
+            return quad(
+                lambda t: np.linalg.norm(qd(t)),
+                curve.a,
+                curve.b,
+                # n=curve.d,
+            )[0]
+
+        for res in pool.imap_unordered(integrate, p.beziers):
+            path_length += res
+
+        # for res in pool.imap_unordered(lambda t, curve : scp_path_length(t, curve), )
+
+    path_energy = p.l2_squared()
+
+    _power = np.zeros(3)
+    for curve in p.beziers:
+        _power += quad_vec(
+            scp_power,
+            curve.a,
+            curve.b,
+            workers=8,
+            args=(curve, uav_dynamics),
+        )[0]
+    actuation_energy = np.sum(_power)
     nctrl = ctrl_pts.shape[0]
     msg = f"FPP Actuation-energy: {actuation_energy:.4f}"
     logging.info(msg)

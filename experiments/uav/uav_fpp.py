@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import logging
+from timeit import default_timer
 
 import fastpathplanning as fpp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
-from scipy.integrate import quad
-from uav_blast import building, bush, differential_flatness, tree
+from pybezier import CompositeBezierCurve
+from scipy.integrate import quad, quad_vec
+from uav_blast import UAVDynamics, building, bush, differential_flatness, tree
 from uav_visualization import Village
 
 from pyblast.metrics import compute_hausdorff_distance
@@ -25,8 +27,28 @@ def init_times(C, T):
     return trav_times
 
 
+def scp_power(
+    t: float, bezier: CompositeBezierCurve, dynamics: UAVDynamics
+) -> np.ndarray[float]:
+    _qd = bezier.derivative()
+    _qdd = _qd.derivative()
+
+    _q_in = np.array(bezier(t), dtype=float).reshape(-1)
+    _qd_in = np.array(_qd(t), dtype=float).reshape(-1)
+    _qdd_in = np.array(_qdd(t), dtype=float).reshape(-1)
+
+    tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
+    return np.abs(_qd_in * tau)
+
+
+def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
+    qd = bezier.derivative()
+    return np.linalg.norm(qd(t))
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    uav_dynamics = UAVDynamics(mass=2.0)
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
@@ -137,7 +159,8 @@ if __name__ == "__main__":
         3: np.zeros(3),
     }  # initial conditions for derivatives
     der_term = der_init  # final conditions for derivatives
-    p = fpp.plan(
+    t0 = default_timer()
+    p: CompositeBezierCurve | None = fpp.plan(
         S,
         p_init,
         p_term,
@@ -148,6 +171,7 @@ if __name__ == "__main__":
         init_times=init_times,
         verbose=True,
     )
+    dt_scp = default_timer() - t0
 
     # on-board animation of the flight
     fps = 30
@@ -161,8 +185,6 @@ if __name__ == "__main__":
     # t_samples = np.linspace(0, socp.time, 1000)
     dt = 1.0 / fps
     total = p.duration
-    msg = f"FPP total time: {total:.4f} [s]"
-    logging.info(msg)
 
     nsamples = int(total / dt)
     pd = p.derivative()
@@ -190,15 +212,36 @@ if __name__ == "__main__":
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
     ctrl_pts = np.concatenate([curve.points for curve in p.beziers], axis=0)
-    hausdorff_radius = compute_hausdorff_distance(
+    hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         ctrl_pts,
         solver="MOSEK",
     )
-    energy = quad(lambda t: np.sum(np.square(pd(t))), 0.0, p.duration)[0]
-    msg = f"FPP Path-energy: {energy:e}"
+    path_energy = quad(lambda t: np.sum(np.square(pd(t))), 0.0, p.duration)[0]
+    path_length = quad(scp_path_length, 0.0, p.duration, args=(p))[0]
+    actuation_energy = np.sum(
+        quad_vec(scp_power, 0.0, p.duration, args=(p, uav_dynamics))[0]
+    )
+    nctrl = ctrl_pts.shape[0]
+    msg = f"FPP Actuation-energy: {actuation_energy:.4f}"
     logging.info(msg)
-    msg = f"FPP Hausdorff-distance : {hausdorff_radius:e}"
+
+    msg = f"FPP Path-energy: {path_energy:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP Path-length: {path_length:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP Hausdorff-distance : {hausdorff_distance:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP total time: {total:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"FPP Computation time: {dt_scp:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"FPP control points: {nctrl}"
     logging.info(msg)
 
     # blast_traj_dd = blast_ctrl.qdd(t_samples)[:3]

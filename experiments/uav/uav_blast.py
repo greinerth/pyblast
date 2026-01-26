@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import logging
 from argparse import ArgumentParser
+from timeit import default_timer
 
 import fastpathplanning as fpp
 import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
+from scipy.integrate import quad, quad_vec
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
 from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
 from pyblast.metrics import compute_hausdorff_distance
+
+RNG = np.random.default_rng(1)
 
 
 def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
@@ -79,8 +83,21 @@ class UAVDynamics:
         out[2] = self._mass * 9.81
         return out
 
+    def tau(
+        self, q: np.ndarray[float], qd: np.ndarray[float], qdd: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        """Calculate forces
 
-RNG = np.random.default_rng(1)
+        :param q: Current configuration (position)
+        :type q: np.ndarray[float]
+        :param qd: Velocity
+        :type qd: np.ndarray[float]
+        :param qdd: Acceleration
+        :type qdd: np.ndarray[float]
+        :return: Force
+        :rtype: np.ndarray[float]
+        """
+        return self.inertia(q) @ qdd + self.coriolis(q, qd) + self.gravity(q)
 
 
 # helper functions for construction of village
@@ -239,6 +256,21 @@ def differential_flatness(
     x = np.cross(y, z)
     T[:3, 0] = x
     return T
+
+
+def blast_power(
+    t: float, blast_ctrl: BLASTControl, dynamics: UAVDynamics
+) -> np.ndarray[float]:
+    _q = np.asarray(blast_ctrl.q(t)[0], dtype=float)
+    _qd = np.asarray(blast_ctrl.qd(t)[0], dtype=float)
+    _qdd = np.asarray(blast_ctrl.qdd(t)[0], dtype=float)
+    tau = dynamics.tau(_q, _qd, _qdd)
+    return np.abs(_qd * tau)
+
+
+def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
+    qd = blast_ctrl.qd(t)
+    return np.linalg.norm(qd)
 
 
 def main() -> None:
@@ -436,6 +468,7 @@ def main() -> None:
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    t0 = default_timer()
     bspline, socp = blast.solve(
         degree,
         len(safe_polytopes) * 8,
@@ -456,18 +489,7 @@ def main() -> None:
         gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
     )
-
-    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
-    energy = bspline.compute_path_energy(timeopt.evaluate)
-    msg = f"BLAST Path-energy: {energy:e}"
-    logging.info(msg)
-    hausdorff_radius = compute_hausdorff_distance(
-        safe_polytopes,
-        bspline.control_points,
-        solver="MOSEK",
-    )
-    msg = f"BLAST Hausdorff-distance : {hausdorff_radius:e}"
-    logging.info(msg)
+    dt_blast = default_timer() - t0
 
     blast_ctrl = BLASTControl(socp, bspline)
     s = socp.s
@@ -488,6 +510,40 @@ def main() -> None:
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
+    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
+    path_energy = bspline.compute_path_energy(timeopt.evaluate)
+    path_length = quad(blast_path_length, 0, 1, args=(blast_ctrl,))[0]
+    actuation_energy = np.sum(
+        quad_vec(blast_power, 0, 1, args=(blast_ctrl, uav_dynamics))[0]
+    )
+    nctrl = bspline.control_points.shape[0]
+    total = socp.time
+    hausdorff_distance = compute_hausdorff_distance(
+        safe_polytopes,
+        bspline.control_points,
+        solver="MOSEK",
+    )
+    msg = f"BLAST Actuation-energy: {actuation_energy:.4f}"
+    logging.info(msg)
+
+    msg = f"BLAST Path-energy: {path_energy:.4f}"
+    logging.info(msg)
+
+    msg = f"BLAST Path-length: {path_length:.4f}"
+    logging.info(msg)
+
+    msg = f"BLAST Hausdorff-distance : {hausdorff_distance:.4f}"
+    logging.info(msg)
+
+    msg = f"BLAST total time: {total:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"BLAST control points: {nctrl}"
+    logging.info(msg)
+
     # on-board animation of the flight
     fps = 30
     anim = Animation(default_framerate=fps)
@@ -499,9 +555,7 @@ def main() -> None:
     # pdd = p.derivative().derivative()
     # t_samples = np.linspace(0, socp.time, 1000)
     dt = 1.0 / fps
-    total = socp.time
-    msg = f"BLAST total time: {total:.4f} [s]"
-    logging.info(msg)
+
     nsamples = int(total / dt)
     t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:, :3]

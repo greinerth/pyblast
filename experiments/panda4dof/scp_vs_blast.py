@@ -142,7 +142,7 @@ def scp_path_length(t: float, bezier: BezierCurve) -> float:
 
 
 def main() -> None:
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(42)
 
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -463,7 +463,7 @@ def main() -> None:
                             knot_vector = spp_opt.get_b_spline().t[
                                 args.bspline_degree : -args.bspline_degree
                             ]
-                            _blast_power = np.zeros(4)
+                            _blast_power = np.zeros(9)
                             for j in range(knot_vector.shape[0] - 1):
                                 _blast_power += quad_vec(
                                     blast_power,
@@ -669,14 +669,14 @@ def main() -> None:
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
                             scp_energy = np.zeros(
-                                4,
+                                9,
                             )
                             for curve in scp.curves:
                                 scp_energy += quad_vec(
                                     scp_power,
                                     curve.initial_time,
                                     curve.final_time,
-                                    workers=args.mproc,
+                                    # workers=args.mproc,
                                     args=(curve, robot_dynamics),
                                 )[0]
                             scp_actuation_energy = np.sum(scp_energy)

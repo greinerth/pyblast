@@ -112,8 +112,8 @@ def main() -> None:
     # logging.info(coords[:, -1])
     # logging.info(coords[:, 0])
     plotter = pv.Plotter()
-    mesh = pv.lines_from_points(coords.T)
-    plotter.add_mesh(mesh, render_lines_as_tubes=True, line_width=5.0, color="blue")
+    # mesh = pv.lines_from_points(coords.T)
+    # plotter.add_mesh(mesh, render_lines_as_tubes=True, line_width=5.0, color="blue")
     mass = 1.0
     v_upper = np.full(3, 20.0)
     v_lower = np.full(3, -20.0)
@@ -325,7 +325,8 @@ def main() -> None:
     msg = f"BLAST - Computation Time: {dt_blast:.4f}"
     logging.info(msg)
 
-    plotter.show()
+    plotter.show(auto_close=False)
+    plotter.save_graphic("scp-blast-lemniscate.svg")
 
 
 if __name__ == "__main__":

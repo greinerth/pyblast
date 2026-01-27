@@ -23,6 +23,7 @@ from numba import njit
 from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from scipy.integrate import quad, quad_vec
+from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 from scsplanning.biconvex import biconvex
 from tango_blast import (
@@ -62,8 +63,8 @@ def scp_power(
     return np.abs(_qd_in * tau)
 
 
-def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
-    qd = blast_ctrl.qd(t)
+def blast_path_length(t: float, bspline: BSpline) -> float:
+    qd = bspline(t, nu=1, extrapolate=False)
     return np.linalg.norm(qd)
 
 
@@ -346,17 +347,18 @@ def main() -> None:
     dt_blast = default_timer() - t0
 
     ctrl = BLASTControl(timeopt, ctrlpointopt)  # , robot_dynamics)
+    bspline = ctrlpointopt.get_b_spline()
     path_energy = ctrlpointopt.compute_path_energy(
         TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s).evaluate
     )
-    # Get knot vector for derivative of B-Spline basis functions
-    knot_vector = ctrlpointopt.get_b_spline().t[bspline_degree:-bspline_degree]
+
+    s = timeopt.s
     _blast_power = np.zeros(3)
-    for i in range(knot_vector.shape[0] - 1):
+    for i in range(s.shape[0] - 1):
         _blast_power += quad_vec(
             blast_power,
-            knot_vector[i],
-            knot_vector[i + 1],
+            s[i],
+            s[i + 1],
             # workers=mproc,
             args=(ctrl, robot_dynamics),
         )[0]
@@ -371,16 +373,13 @@ def main() -> None:
                 blast_path_length,
                 t0,
                 t1,
-                args=(ctrl),
+                args=(bspline),
             )[0]
 
         path_length: float = 0.0
         for res in pool.imap_unordered(
             integrate,
-            (
-                (knot_vector[i], knot_vector[i + 1])
-                for i in range(knot_vector.shape[0] - 1)
-            ),
+            ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
         ):
             path_length += res
 

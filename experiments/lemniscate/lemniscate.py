@@ -10,6 +10,7 @@ from cottgcspy.iris import inscribed_ellipsoid
 from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from scipy.integrate import quad, quad_vec
+from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 from scsplanning import biconvex
 
@@ -66,8 +67,8 @@ def scp_power(
     return np.abs(_qd_in * tau)
 
 
-def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
-    qd = blast_ctrl.qd(t)
+def blast_path_length(t: float, bspline: BSpline) -> float:
+    qd = bspline(t, nu=1, extrapolate=False)
     return np.linalg.norm(qd)
 
 
@@ -226,7 +227,9 @@ def main() -> None:
     knot_vector = blast_bspline.t
     knot_vector = knot_vector[3:-3]
 
+    s_socp = topt.s
     blast_ctrl = BLASTControl(topt, spp_opt)
+    bspline = spp_opt.get_b_spline()
     blast_path_energy = spp_opt.compute_path_energy(
         TimeOptTrajectory(topt.b, topt.a, topt.s).evaluate
     )
@@ -238,24 +241,21 @@ def main() -> None:
                 blast_path_length,
                 t0,
                 t1,
-                args=(blast_ctrl),
+                args=(bspline),
             )[0]
 
         _blast_path_length: float = 0.0
         for res in pool.imap_unordered(
             integrate,
-            (
-                (knot_vector[i], knot_vector[i + 1])
-                for i in range(knot_vector.shape[0] - 1)
-            ),
+            ((s_socp[i], s_socp[i + 1]) for i in range(s_socp.shape[0] - 1)),
         ):
             _blast_path_length += res
 
     # path_length_blast = quad(blast_path_length, 0.0, 1.0, args=(blast_ctrl,))[0]
     _power = np.zeros(3)
-    for i in range(knot_vector.shape[0] - 1):
-        t0 = knot_vector[i]
-        t1 = knot_vector[i + 1]
+    for i in range(s_socp.shape[0] - 1):
+        t0 = s_socp[i]
+        t1 = s_socp[i + 1]
         _power += quad_vec(
             blast_power,
             t0,

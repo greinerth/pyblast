@@ -10,6 +10,7 @@ import numpy as np
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
 from scipy.integrate import quad, quad_vec
+from scipy.interpolate import BSpline
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
@@ -269,8 +270,8 @@ def blast_power(
     return np.abs(_qd * tau)
 
 
-def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
-    qd = blast_ctrl.qd(t)
+def blast_path_length(t: float, bspline: BSpline) -> float:
+    qd = bspline(t, nu=1, extrapolate=False)
     return np.linalg.norm(qd)
 
 
@@ -495,7 +496,7 @@ def main() -> None:
         lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
-
+    blast_bspline = bspline.get_b_spline()
     blast_ctrl = BLASTControl(socp, bspline)
     s = socp.s
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
@@ -519,30 +520,26 @@ def main() -> None:
     path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
     path_length: float = 0.0
 
-    # Get knot vector for derivatives of B-Spline basis functions
-    knot_vector = bspline.get_b_spline().t[degree:-degree]
+    s = socp.s
 
     with mp.Pool(mproc) as pool:
 
         def integrate(args: list[float]) -> float:
             t0, t1 = args
-            return quad(blast_path_length, t0, t1, args=(blast_ctrl,))[0]
+            return quad(blast_path_length, t0, t1, args=(blast_bspline,))[0]
 
         for res in pool.imap_unordered(
             integrate,
-            (
-                (knot_vector[i], knot_vector[i + 1])
-                for i in range(knot_vector.shape[0] - 1)
-            ),
+            ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
         ):
             path_length += res
 
     power = np.zeros(3)
-    for i in range(knot_vector.shape[0] - 1):
+    for i in range(s.shape[0] - 1):
         power += quad_vec(
             blast_power,
-            knot_vector[i],
-            knot_vector[i + 1],
+            s[i],
+            s[i + 1],
             workers=mproc,
             args=(blast_ctrl, uav_dynamics),
         )[0]

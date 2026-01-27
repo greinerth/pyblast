@@ -20,6 +20,7 @@ from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from robot.panda_robot import PandaRobot
 from scipy.integrate import quad, quad_vec
+from scipy.interpolate import BSpline
 from scsplanning.biconvex import biconvex
 from tqdm import tqdm
 
@@ -131,8 +132,8 @@ def scp_power(
     return np.abs(_qd_in * tau)
 
 
-def blast_path_length(t: float, blast_ctrl: BLASTControl) -> float:
-    qd = blast_ctrl.qd(t)
+def blast_path_length(t: float, bspline: BSpline) -> float:
+    qd = bspline(t, nu=1, extrapolate=False)
     return np.linalg.norm(qd)
 
 
@@ -416,7 +417,7 @@ def main() -> None:
                             logging.info(e)
                         else:
                             blast_ctrl = BLASTControl(topt, spp_opt)
-
+                            bspline = spp_opt.get_b_spline()
                             blast_trajectory = blast_ctrl.q(
                                 np.linspace(0, 1.0, args.n_points)
                             )[:, :4]
@@ -424,9 +425,9 @@ def main() -> None:
                             blast_hausdorff = compute_hausdorff_distance(
                                 hulls_in, spp_opt.control_points, solver="MOSEK"
                             )
-
+                            s_socp = topt.s
                             blast_t_opt_trajectory = TimeOptTrajectory(
-                                topt.b, topt.a, topt.s
+                                topt.b, topt.a, s_socp
                             )
                             blast_path_energy = spp_opt.compute_path_energy(
                                 blast_t_opt_trajectory.evaluate
@@ -459,16 +460,13 @@ def main() -> None:
                             blast_riemannian_metric = np.min(
                                 np.exp(-args.gamma_tt * riemannian_metric(jacs, args.k))
                             )
-                            # with mp.Pool(8) as pool:
-                            knot_vector = spp_opt.get_b_spline().t[
-                                args.bspline_degree : -args.bspline_degree
-                            ]
+
                             _blast_power = np.zeros(9)
-                            for j in range(knot_vector.shape[0] - 1):
+                            for j in range(s_socp.shape[0] - 1):
                                 _blast_power += quad_vec(
                                     blast_power,
-                                    knot_vector[j],
-                                    knot_vector[j + 1],
+                                    s_socp[j],
+                                    s_socp[j + 1],
                                     args=(blast_ctrl, robot_dynamics),
                                 )[0]
                             blast_actuation_energy = np.sum(_blast_power)
@@ -487,8 +485,8 @@ def main() -> None:
                                 for res in pool.imap_unordered(
                                     integrate,
                                     (
-                                        (knot_vector[j], knot_vector[j + 1], blast_ctrl)
-                                        for j in range(knot_vector.shape[0] - 1)
+                                        (s_socp[j], s_socp[j + 1], bspline)
+                                        for j in range(s_socp.shape[0] - 1)
                                     ),
                                 ):
                                     blast_length += res

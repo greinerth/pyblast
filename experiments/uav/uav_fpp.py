@@ -237,7 +237,7 @@ if __name__ == "__main__":
 
         # for res in pool.imap_unordered(lambda t, curve : scp_path_length(t, curve), )
 
-    path_energy = p.l2_squared()
+    path_energy = p.derivative().l2_squared()
 
     _power = np.zeros(3)
     for curve in p.beziers:

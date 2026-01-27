@@ -618,7 +618,7 @@ def main() -> None:
                                 solver="MOSEK",
                             )
 
-                            scp_path_energy = scp.squared_l2_norm()
+                            scp_path_energy = scp.derivative().squared_l2_norm()
                             qd = scp.derivative()
                             qdd = qd.derivative()
 

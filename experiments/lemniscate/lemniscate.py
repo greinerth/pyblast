@@ -157,7 +157,7 @@ def main() -> None:
     scp = biconvex(coords[:, -1], coords[:, 0], safe_polyhedron, v_poly, a_poly, 7)
     dt_scp = default_timer() - t0
 
-    scp_path_energy = scp.squared_l2_norm()
+    scp_path_energy = scp.derivative().squared_l2_norm()
     scp_path_length = 0.0
     with mp.Pool(8) as pool:
 

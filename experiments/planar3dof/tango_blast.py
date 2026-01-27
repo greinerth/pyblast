@@ -44,8 +44,9 @@ def ttrain(
     k0 = ttcrosskw.get("k0", 100)
     e_trunc = ttcrosskw.get("e_trunc", 1e-12)
     r_init = ttcrosskw.get("r_init", 4)
+    seed = ttcrosskw.get("seed", 42)
     cache: dict[str, Any] = ttcrosskw.get("cache", {})
-    idx_train = teneva.sample_tt(ttdim, r_init)[0]
+    idx_train = teneva.sample_tt(ttdim, r_init, seed=seed)[0]
 
     y_valid = pdf(idx_train)
     ttcores = teneva.anova(idx_train, y_valid, r_init)
@@ -81,10 +82,13 @@ def genarate_configs_and_obstacles(
     /,
     alpha_pdf: float = 0.9,
     alpha_inv_pdf: float = 0.9,
+    seed: int | None = 42,
 ) -> tuple[np.ndarray[int, int], np.ndarray[int, int]]:
-    idx_configs = np.unique(tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf), axis=0)
+    idx_configs = np.unique(
+        tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf, seed=seed), axis=0
+    )
     idx_obstacles = np.unique(
-        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf), axis=0
+        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf, seed=seed), axis=0
     )
 
     scores_configs = pdf(idx_configs)

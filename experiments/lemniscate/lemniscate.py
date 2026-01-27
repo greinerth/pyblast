@@ -137,7 +137,7 @@ def main() -> None:
 
     safe_sets = []
 
-    for t in np.linspace(0.0, 4.0 * np.pi, 100)[::-1]:
+    for t in reversed(np.linspace(0.0, 4.0 * np.pi, 100)):
         pos = lemniscate(3.0, 0.5, t)[:, 0]
         new_cube = cube + pos[None]
         hull = ConvexHull(new_cube)

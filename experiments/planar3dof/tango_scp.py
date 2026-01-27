@@ -27,6 +27,7 @@ from scipy.spatial import ConvexHull
 from scsplanning.biconvex import biconvex
 from tango_blast import (
     Planar3DofDynamics,
+    draw_3dof_configs,
     genarate_configs_and_obstacles,
     idx2coord,
     ttrain,
@@ -117,7 +118,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
+        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
     )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
@@ -254,7 +255,7 @@ def main() -> None:
     logging.info(msg)
     msg = f"Solver value: {planner.gcs.value}"
     logging.info(msg)
-    lines, sets_order = planner.get_trajectory()
+    _, sets_order = planner.get_trajectory()
     msg = f"Convex Set order: {sets_order}"
     logging.info(msg)
     labels, _, dens = planner.dbscan(1)
@@ -335,7 +336,7 @@ def main() -> None:
         osqp_settings={"verbose": False, "polish": True},
         sdot_max=sdot_max,
         # verbose=True,
-        solver="CLARABEL",
+        solver="MOSEK",
         maxiter=maxiter,
         time_threshold=timevar,
         # eps=eps,
@@ -399,7 +400,7 @@ def main() -> None:
     logging.info("\n".join(msg))
 
     svals = np.linspace(0.0, 1.0, n_svals)
-    lines = ctrl.q(svals)
+    lines_blast = ctrl.q(svals)
 
     cvx_sets_drake = [
         HPolyhedron(
@@ -479,9 +480,13 @@ def main() -> None:
     #     plotter.add_mesh(
     #         mesh, color="white", line_width=5, render_lines_as_tubes=True, opacity=1.0
     #     )
-    mesh_blast = pv.lines_from_points(lines)
+    mesh_blast = pv.lines_from_points(lines_blast)
     plotter.add_mesh(
-        mesh_blast, render_lines_as_tubes=True, color="white", line_width=5, opacity=1.0
+        mesh_blast,
+        render_lines_as_tubes=True,
+        color="cyan",
+        line_width=5,
+        opacity=1.0,
     )
     mesh_bezier = pv.lines_from_points(bezier_lines)
     plotter.add_mesh(
@@ -497,6 +502,62 @@ def main() -> None:
 
     plotter.show(auto_close=False)
     plotter.save_graphic("planar3dof-blast-scp.svg")
+
+    plotter = pv.Plotter(shape=(1, 1))
+    plotter.subplot(0, 0)
+
+    draw_3dof_configs(
+        plotter,
+        bezier_lines,
+        [robot_dynamics.robot.l1, robot_dynamics.robot.l2, robot_dynamics.robot.l3],
+        color=pv.Color([1.0, 0.64, 0.0, 0.5]),
+        jcolor=pv.Color([0.0, 0.0, 0.0, 0.5]),
+    )
+    coords = np.zeros((bezier_lines.shape[0], 3))
+    for i in range(coords.shape[0]):
+        coords[i, :-1] = robot_dynamics.robot.fk(bezier_lines[i])
+
+    plotter.add_lines(coords, connected=True, color="black", width=1)
+    plotter.add_points(
+        coords[None, 0], render_points_as_spheres=True, point_size=8, color="red"
+    )
+    plotter.add_points(
+        coords[None, -1], render_points_as_spheres=True, point_size=8, color="green"
+    )
+    plotter.view_xy()
+    plotter.enable_parallel_projection()
+    # plotter.add_text("Trajectory", font_size=8, position="upper_edge")
+
+    plotter.show(auto_close=False)
+    plotter.save_graphic("planar3dof-scp-trajectory.svg")
+
+    plotter = pv.Plotter(shape=(1, 1))
+    plotter.subplot(0, 0)
+
+    draw_3dof_configs(
+        plotter,
+        lines_blast,
+        [robot_dynamics.robot.l1, robot_dynamics.robot.l2, robot_dynamics.robot.l3],
+        color=pv.Color([0.0, 1.0, 1.0, 0.5]),
+        jcolor=pv.Color([0.0, 0.0, 0.0, 0.5]),
+    )
+    coords = np.zeros((lines_blast.shape[0], 3))
+    for i in range(coords.shape[0]):
+        coords[i, :-1] = robot_dynamics.robot.fk(lines_blast[i])
+
+    plotter.add_lines(coords, connected=True, color="black", width=1)
+    plotter.add_points(
+        coords[None, 0], render_points_as_spheres=True, point_size=8, color="red"
+    )
+    plotter.add_points(
+        coords[None, -1], render_points_as_spheres=True, point_size=8, color="green"
+    )
+    plotter.view_xy()
+    plotter.enable_parallel_projection()
+    # plotter.add_text("Trajectory", font_size=8, position="upper_edge")
+
+    plotter.show(auto_close=False)
+    plotter.save_graphic("planar3dof-blast-trajectory.svg")
 
     plt.style.use("seaborn-v0_8-darkgrid")
 

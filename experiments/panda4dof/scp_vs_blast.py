@@ -423,7 +423,12 @@ def main() -> None:
                             )[:, :4]
                             t_blast = topt.time
                             blast_hausdorff = compute_hausdorff_distance(
-                                hulls_in, spp_opt.control_points, solver="MOSEK"
+                                [
+                                    hull.equations
+                                    for hull in simple_planner.hulls[gcs_idx]
+                                ],
+                                spp_opt.control_points[:, :4],
+                                solver="MOSEK",
                             )
                             s_socp = topt.s
                             blast_t_opt_trajectory = TimeOptTrajectory(

@@ -588,8 +588,6 @@ def main() -> None:
     t_samples = np.linspace(0, 1.0, nsamples)
     blast_traj = blast_ctrl.q(t_samples)[:, :3]
 
-    # blast_traj_dd = blast_ctrl.qdd(t_samples)[:3]
-
     # p_samples = [p(ti) for ti in t_samples]
     # pdd_samples = [pdd(ti) for ti in t_samples]
     village.trajectory("traj", blast_traj)

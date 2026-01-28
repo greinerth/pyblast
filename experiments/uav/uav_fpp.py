@@ -6,9 +6,9 @@ from timeit import default_timer
 import fastpathplanning as fpp
 import multiprocess as mp
 import numpy as np
+from fastpathplanning.bezier import BezierCurve, CompositeBezierCurve
 from fastpathplanning.polygonal import iterative_planner
 from meshcat.animation import Animation
-from pybezier import BezierCurve, CompositeBezierCurve
 from scipy.integrate import quad, quad_vec
 from uav_blast import UAVDynamics, building, bush, differential_flatness, tree
 from uav_visualization import Village

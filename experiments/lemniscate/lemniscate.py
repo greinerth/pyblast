@@ -150,7 +150,7 @@ def main() -> None:
         # cube_mesh.rotate(rot)
         cube_mesh.scale(cube_scale, inplace=True)
         cube_mesh.translate(pos, inplace=True)
-        plotter.add_mesh(cube_mesh, color="blue", opacity=0.125)
+        plotter.add_mesh(cube_mesh, color="blue", opacity=0.125 / 2.0)
 
     safe_polyhedron = [HPolyhedron(hull[:, :-1], -hull[:, -1]) for hull in safe_sets]
     t0 = default_timer()
@@ -283,10 +283,14 @@ def main() -> None:
     plotter.add_mesh(
         scp_mesh, render_lines_as_tubes=True, line_width=5.0, color="orange"
     )
+    # plotter.add_points(scp_trajectory, point_size=5, color="orange", render_points_as_spheres=True, opacity=0.5)
 
-    blast_mesh = pv.lines_from_points(blast_trajectory)
-    plotter.add_mesh(
-        blast_mesh, render_lines_as_tubes=True, line_width=5.0, color="white"
+    # blast_mesh = pv.lines_from_points(blast_trajectory)
+    # plotter.add_mesh(
+    #     blast_mesh, render_lines_as_tubes=True, line_width=5.0, color="cyan"
+    # )
+    plotter.add_points(
+        blast_trajectory, point_size=5, color="black", render_points_as_spheres=True
     )
     plotter.add_points(
         wps[None, 0], point_size=15, render_points_as_spheres=True, color="red"

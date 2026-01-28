@@ -18,6 +18,21 @@ from scp_vs_blast import PAD, PandaDynamics
 from pyblast import BLAST, BLASTControl
 
 
+def spectral_derivative(signal: np.ndarray[float, float], dt: float) -> np.ndarray:
+    """Compute the spectral derivative of a signal
+
+    :param signal: Original signal
+    :type signal: np.ndarray[float, float]
+    :param dt: Time step
+    :type dt: float
+    :return: Spectral derivative of the signal
+    :rtype: np.ndarray
+    """
+    f = np.fft.fft(signal, axis=1)
+    kappa = 2.0 * np.pi * np.fft.fftfreq(n=f.shape[1], d=dt)
+    return np.fft.ifft(1j * kappa[None, :] * f, axis=1).real
+
+
 def main() -> None:
     parser = argparse.ArgumentParser("Visualize SCP/BLAST results from .h5 files")
     parser.add_argument(

@@ -262,8 +262,8 @@ def main() -> None:
     assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
-    path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
-    path_length: float = 0.0
+    blast_path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
+    _blast_path_length: float = 0.0
 
     s = socp.s
 
@@ -277,7 +277,7 @@ def main() -> None:
             integrate,
             ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
         ):
-            path_length += res
+            _blast_path_length += res
 
     power = np.zeros(3)
     for i in range(s.shape[0] - 1):
@@ -288,34 +288,14 @@ def main() -> None:
             workers=mproc,
             args=(blast_ctrl, uav_dynamics),
         )[0]
-    actuation_energy = np.sum(power)
-    nctrl = bspline.control_points.shape[0]
-    total = socp.time
-    hausdorff_distance = compute_hausdorff_distance(
+    blast_actuation_energy = np.sum(power)
+    blast_nctrl = bspline.control_points.shape[0]
+    blast_total = socp.time
+    blast_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         bspline.control_points,
         solver="MOSEK",
     )
-    msg = f"BLAST Actuation-energy: {actuation_energy:.4f}"
-    logging.info(msg)
-
-    msg = f"BLAST Path-energy: {path_energy:.4f}"
-    logging.info(msg)
-
-    msg = f"BLAST Path-length: {path_length:.4f}"
-    logging.info(msg)
-
-    msg = f"BLAST Hausdorff-distance : {hausdorff_distance:.4f}"
-    logging.info(msg)
-
-    msg = f"BLAST total time: {total:.4f} [s]"
-    logging.info(msg)
-
-    msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
-    logging.info(msg)
-
-    msg = f"BLAST control points: {nctrl}"
-    logging.info(msg)
 
     alpha = [0, 0, 0, 1]  # cost weights
     der_init = {
@@ -340,14 +320,13 @@ def main() -> None:
     )
     dt_scp = default_timer() - t0
 
-    ctrl_pts = np.concatenate([curve.points for curve in p.beziers], axis=0)
-    hausdorff_distance = compute_hausdorff_distance(
+    scp_ctrl_pts = np.concatenate([curve.points for curve in p.beziers], axis=0)
+    scp_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
-        ctrl_pts,
+        scp_ctrl_pts,
         solver="MOSEK",
     )
-    path_length: float = 0.0
-    path_energy: float = 0.0
+    scp_path_length: float = 0.0
 
     with mp.Pool(8) as pool:
 
@@ -361,11 +340,11 @@ def main() -> None:
             )[0]
 
         for res in pool.imap_unordered(integrate, p.beziers):
-            path_length += res
+            scp_path_length += res
 
         # for res in pool.imap_unordered(lambda t, curve : scp_path_length(t, curve), )
 
-    path_energy = p.derivative().l2_squared()
+    scp_path_energy = p.derivative().l2_squared()
 
     _power = np.zeros(3)
     for curve in p.beziers:
@@ -376,27 +355,49 @@ def main() -> None:
             workers=8,
             args=(curve, uav_dynamics),
         )[0]
-    actuation_energy = np.sum(_power)
-    nctrl = ctrl_pts.shape[0]
-    msg = f"FPP Actuation-energy: {actuation_energy:.4f}"
+    scp_actuation_energy = np.sum(_power)
+    scp_nctrl = scp_ctrl_pts.shape[0]
+
+    msg = f"BLAST Actuation-energy: {blast_actuation_energy:.4f}"
     logging.info(msg)
 
-    msg = f"FPP Path-energy: {path_energy:.4f}"
+    msg = f"BLAST Path-energy: {blast_path_energy:.4f}"
     logging.info(msg)
 
-    msg = f"FPP Path-length: {path_length:.4f}"
+    msg = f"BLAST Path-length: {_blast_path_length:.4f}"
     logging.info(msg)
 
-    msg = f"FPP Hausdorff-distance : {hausdorff_distance:.4f}"
+    msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distance:.4f}"
     logging.info(msg)
 
-    msg = f"FPP total time: {total:.4f} [s]"
+    msg = f"BLAST total time: {blast_total:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
+    logging.info(msg)
+
+    msg = f"BLAST control points: {blast_nctrl}\n"
+    logging.info(msg)
+
+    msg = f"FPP Actuation-energy: {scp_actuation_energy:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP Path-energy: {scp_path_energy:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP Path-length: {scp_path_length:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP Hausdorff-distance : {scp_hausdorff_distance:.4f}"
+    logging.info(msg)
+
+    msg = f"FPP total time: {p.duration:.4f} [s]"
     logging.info(msg)
 
     msg = f"FPP Computation time: {dt_scp:.4f} [s]"
     logging.info(msg)
 
-    msg = f"FPP control points: {nctrl}"
+    msg = f"FPP control points: {scp_nctrl}"
     logging.info(msg)
 
     t_samples = np.linspace(0, 1.0, npoints)

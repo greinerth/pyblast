@@ -7,10 +7,15 @@ from pathlib import Path
 
 import h5py as h5
 import matplotlib.pyplot as plt
+import mujoco
+import mujoco.viewer
 import numpy as np
+import scienceplots  # noqa: F401
 from cottgcspy import SimplePlanner
+from PIL import Image
 from pydrake.all import HPolyhedron
 from robot.panda_robot import PandaRobot
+from robot_descriptions.loaders.mujoco import load_robot_description
 from scp_vs_blast import PAD, PandaDynamics
 from scsplanning import biconvex
 
@@ -42,15 +47,23 @@ def main() -> None:
     parser.add_argument(
         "--planner-path",
         type=str,
+        required=True,
         help="Path to the planner object stored as .pkl file",
     )
     parser.add_argument("--experiment-number", type=int, help="Experiment number")
+    parser.add_argument(
+        "--nconfigs",
+        type=int,
+        default=8,
+        help="Number of configs to render, defaults to 8",
+    )
     parser.add_argument(
         "--nsamples",
         type=int,
         default=256,
         help="Number of samples for joint effort visualization",
     )
+    parser.add_argument("--image-dir", type=str, default="images")
     parser.add_argument("--normalized-deriv-threshold", type=float, default=0.5)
     args = parser.parse_args()
 
@@ -68,11 +81,23 @@ def main() -> None:
     qdd_l[5:] = 0
     qdd_u[5:] = 0
 
+    if not Path(args.image_dir).exists():
+        Path(args.image_dir).mkdir(parents=True, exist_ok=True)
+
     # parser.add_argument("--rrt-file", type=str, help="Location to RRT .npy file")
 
     # params = parameters.RobotParams(actuation=Actuation.JOINT_VELOCITY)
     # panda_env = PandaEnvironment(params, control_timestep=0.01, physics_timestep=0.001)
     blast_ctrl: BLASTControl = None
+    camera = mujoco.MjvCamera()
+    camera.lookat[:] = [0, 0, 0.5]
+    camera.distance = 3.0
+    camera.azimuth = 135
+    camera.elevation = -20
+
+    model = load_robot_description("panda_mj_description")
+    data = mujoco.MjData(model)
+    renderer = mujoco.Renderer(model, height=480, width=640)
 
     with (
         # panda_env.build_task_environment() as env,
@@ -183,14 +208,14 @@ def main() -> None:
                 tau = dynamics.tau(q, qd, qdd)
                 blast_effort[:, i] = tau[:4]
 
-            _, ax0 = plt.subplots(2, 1, figsize=(10, 6))
+            fig0, ax0 = plt.subplots(2, 1, figsize=(10, 12))
             for j in range(4):
-                ax0[0].plot(
+                ax0[1].plot(
                     time,
                     blast_effort[j, :],
                     label=f"Joint {j + 1}",
                 )
-                ax0[0].fill_between(
+                ax0[1].fill_between(
                     time,
                     1.0,
                     blast_effort[j, :],
@@ -199,7 +224,7 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
-                ax0[0].fill_between(
+                ax0[1].fill_between(
                     time,
                     -1.0,
                     blast_effort[j, :],
@@ -210,16 +235,43 @@ def main() -> None:
                 )
             b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             sdot = np.sqrt(b)
-            ax0[0].set_xlabel("Time (s)")
-            ax0[0].set_ylabel("Torque (Nm)")
-            ax0[0].grid()
-            ax0[0].legend()
 
-            ax0[1].plot(svals, sdot, color="b")
-            ax0[1].axhline(sdot_max, color="k", linestyle="--")
-            ax0[1].set_xlabel(r"$s$")
-            ax0[1].set_ylabel(r"$\dot{s}$")
+            ax0[1].set_xlabel("Time (s)")
+            ax0[1].set_ylabel("Torque (Nm)")
             ax0[1].grid()
+            ax0[1].legend()
+
+            ax0[0].plot(svals, sdot, color="b")
+            # svals = np.linspace(0, 1, args.nconfigs)
+            # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
+            # sdot = np.sqrt(b)
+            # ax0[0].scatter(svals, sdot, color="b", marker="o")
+            ax0[0].axhline(sdot_max, color="k", linestyle="--")
+            ax0[0].set_xlabel(r"$s$")
+            ax0[0].set_ylabel(r"$\dot{s}$")
+            ax0[0].grid()
+
+            path = Path(args.image_dir) / "blast"
+
+            if not Path(path).exists():
+                Path(path).mkdir(parents=True, exist_ok=True)
+
+            for i, s in enumerate(np.linspace(0, 1, args.nconfigs)):
+                data.qpos[:7] = blast_ctrl.q(s)[0][:7]
+                mujoco.mj_forward(model, data)
+
+                # B. Update the Renderer
+                # passing `camera` applies the custom view we defined above
+                renderer.update_scene(data, camera=camera)
+
+                # C. Get Pixels
+                pixels = renderer.render()
+
+                # D. Save to Disk
+                # 'pixels' is a numpy array (RGB). We convert it to an image object.
+                img = Image.fromarray(pixels)
+
+                img.save(path / f"blast_frame_{i:04d}.png")
 
         if scp_ttotal > 0:
             bezier_degree = h5f["bezier_degree"][()]
@@ -266,7 +318,7 @@ def main() -> None:
                 bezier_degree,
                 0.001,
             )
-            time = np.linspace(0, scp.final_time, args.nsamples)
+            time = np.linspace(scp.initial_time, scp.final_time, args.nsamples)
             scp_d = scp.derivative()
             scp_dd = scp_d.derivative()
             scp_effort = np.zeros((4, args.nsamples))
@@ -292,7 +344,7 @@ def main() -> None:
                 tau = dynamics.tau(q_s, qd_s, qdd_s)
                 scp_effort[:, i] = tau[:4]
 
-            _, ax1 = plt.subplots(1, 1, figsize=(10, 6))
+            fig1, ax1 = plt.subplots(1, 1, figsize=(10, 6))
             for j in range(4):
                 ax1.plot(
                     time,
@@ -322,6 +374,40 @@ def main() -> None:
             ax1.set_ylabel("Torque (Nm)")
             ax1.grid()
             ax1.legend()
+            # fig0.suptitle("BLAST Joint Efforts")
+            # fig1.suptitle("SCP Joint Efforts")
+            fig0.tight_layout()
+            fig1.tight_layout()
+
+            path = Path(args.image_dir) / "scp"
+
+            if not Path(path).exists():
+                Path(path).mkdir(parents=True, exist_ok=True)
+
+            for i, t in enumerate(
+                np.linspace(scp.initial_time, scp.final_time, args.nconfigs)
+            ):
+                q_s = np.concatenate(
+                    [
+                        np.array(scp(t), dtype=float).reshape(-1),
+                        PAD,
+                    ]
+                )
+                data.qpos[:7] = q_s[:7]
+                mujoco.mj_forward(model, data)
+
+                # B. Update the Renderer
+                # passing `camera` applies the custom view we defined above
+                renderer.update_scene(data, camera=camera)
+
+                # C. Get Pixels
+                pixels = renderer.render()
+
+                # D. Save to Disk
+                # 'pixels' is a numpy array (RGB). We convert it to an image object.
+                img = Image.fromarray(pixels)
+
+                img.save(path / f"scp_frame_{i:04d}.png")
 
             # ax.axhline(1.0, color="k", linestyle="--", label="Limit")
             # ax.axhline(-1.0, color="k", linestyle="--")

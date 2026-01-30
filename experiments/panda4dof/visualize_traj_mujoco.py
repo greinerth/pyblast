@@ -142,7 +142,8 @@ def main() -> None:
 
         spp_opt, topt = blast.solve(
             bspline_degree,
-            len(hulls_in) * 8,
+            # len(hulls_in) * 8,
+            -1,
             hulls_in,
             np.concatenate(
                 [gcs_wp, np.repeat(PAD[None], gcs_wp.shape[0], axis=0)], axis=1

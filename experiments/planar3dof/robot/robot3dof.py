@@ -96,7 +96,7 @@ class Planar3Dof:
         )  # Red
 
         # set acceleration limits
-        self._qdd = np.array([0.5, 1.0, 2.0])
+        self._qdd = np.array([0.25, 0.75, 3.0])
 
         frame_name = "end_effector_tip"
         placement_ee = pin.SE3(np.eye(3), np.array([self._l3, 0, 0]))

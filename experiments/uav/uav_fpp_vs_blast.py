@@ -222,7 +222,7 @@ def main() -> None:
     t0 = default_timer()
     bspline, socp = blast.solve(
         degree,
-        len(safe_polytopes) * 8,
+        -1,  # len(safe_polytopes) * 8,
         safe_polytopes,
         # waypoints_with_orientation,
         waypoints,

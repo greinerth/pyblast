@@ -151,6 +151,10 @@ class BLAST:
             msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
             raise OSQPException(msg) from e
 
+        if k_collocation < 0:
+            # match number of collocation points to B-Spline knot-vector interval
+            k_collocation = ctrlpointopt.control_points.shape[0]
+
         timeopt = TimeSOCP(
             k_collocation,
             self._qd_u,

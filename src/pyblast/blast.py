@@ -153,9 +153,7 @@ class BLAST:
 
         if k_collocation < 0:
             # match number of collocation points to B-Spline knot-vector interval
-            m_plus_1 = ctrlpointopt.control_points.shape[0] + degree + 1
-            m_unique = m_plus_1 - 2 * degree
-            k_collocation = m_unique
+            k_collocation = ctrlpointopt.control_points.shape[0] - degree + 1
 
         timeopt = TimeSOCP(
             k_collocation,

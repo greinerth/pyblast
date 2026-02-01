@@ -63,7 +63,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
+        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
     )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"

@@ -79,8 +79,8 @@ def main() -> None:
         "-i",
         "--maxiter",
         type=int,
-        default=100,
-        help="Maximum number of iterations [default: 100]",
+        default=10,
+        help="Maximum number of iterations [default: 10]",
     )
 
     parser.add_argument(
@@ -328,7 +328,8 @@ def main() -> None:
     t0 = default_timer()
     ctrlpointopt, timeopt = blast.solve(
         bspline_degree,
-        len(cvxsets_in) * 8,
+        # len(cvxsets_in) * 8,
+        -1,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,
@@ -438,7 +439,7 @@ def main() -> None:
 
     bezier_lines = np.asarray(np.concatenate(_bezier_lines, axis=0), dtype=float)
     bezier_time = bezier.final_time - bezier.initial_time
-    scp_path_energy = bezier.squared_l2_norm()
+    scp_path_energy = bezier.derivative().squared_l2_norm()
     scp_ctrl_points = [curve.points for curve in bezier.curves]
     scp_ctrl_points = np.concatenate(scp_ctrl_points, axis=0)
     scp_hausdorff_distance = compute_hausdorff_distance(

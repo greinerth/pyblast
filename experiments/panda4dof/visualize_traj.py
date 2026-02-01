@@ -237,8 +237,8 @@ def main() -> None:
             b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             sdot = np.sqrt(b)
 
-            ax0[1].set_xlabel("Time (s)")
-            ax0[1].set_ylabel("Torque (Nm)")
+            ax0[1].set_xlabel("Time [s]", fontsize=15)
+            ax0[1].set_ylabel("Torque [Nm]", fontsize=15)
             ax0[1].grid()
             ax0[1].legend()
 
@@ -248,8 +248,8 @@ def main() -> None:
             # sdot = np.sqrt(b)
             # ax0[0].scatter(svals, sdot, color="b", marker="o")
             ax0[0].axhline(sdot_max, color="k", linestyle="--")
-            ax0[0].set_xlabel(r"$s$")
-            ax0[0].set_ylabel(r"$\dot{s}$")
+            ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
+            ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
             ax0[0].grid()
 
             path = Path(args.image_dir) / "blast"
@@ -371,8 +371,8 @@ def main() -> None:
                     interpolate=True,
                 )
 
-            ax1.set_xlabel("Time (s)")
-            ax1.set_ylabel("Torque (Nm)")
+            ax1.set_xlabel("Time [s]", fontsize=15)
+            ax1.set_ylabel("Torque [Nm]", fontsize=15)
             ax1.grid()
             ax1.legend()
             # fig0.suptitle("BLAST Joint Efforts")

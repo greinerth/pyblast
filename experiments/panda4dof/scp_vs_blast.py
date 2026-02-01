@@ -439,21 +439,21 @@ def main() -> None:
                                 blast_t_opt_trajectory.evaluate
                             )
 
-                            blast_actuation = np.concatenate(
-                                [
-                                    robot_dynamics.tau(
-                                        blast_ctrl.q(s)[0],
-                                        blast_ctrl.qd(s)[0],
-                                        blast_ctrl.qdd(s)[0],
-                                    )[None]
-                                    for s in np.linspace(0, 1.0, args.n_points)
-                                ],
-                                axis=0,
-                            )
+                            # blast_actuation = np.concatenate(
+                            #     [
+                            #         robot_dynamics.tau(
+                            #             blast_ctrl.q(s)[0],
+                            #             blast_ctrl.qd(s)[0],
+                            #             blast_ctrl.qdd(s)[0],
+                            #         )[None]
+                            #         for s in np.linspace(0, 1.0, args.n_points)
+                            #     ],
+                            #     axis=0,
+                            # )
 
-                            blast_desired_actuation = blast_ctrl.tau(
-                                np.linspace(0, 1.0, args.n_points)
-                            )
+                            # blast_desired_actuation = blast_ctrl.tau(
+                            #     np.linspace(0, 1.0, args.n_points)
+                            # )
                             jacs = np.zeros((blast_trajectory.shape[0], 3, 4))
 
                             for j in range(blast_trajectory.shape[0]):
@@ -510,14 +510,14 @@ def main() -> None:
                                 "blast_path_energy",
                                 data=blast_path_energy,
                             )
-                            grp.create_dataset(
-                                "blast_actuation",
-                                data=blast_actuation,
-                            )
-                            grp.create_dataset(
-                                "blast_desired_actuation",
-                                data=blast_desired_actuation,
-                            )
+                            # grp.create_dataset(
+                            #     "blast_actuation",
+                            #     data=blast_actuation,
+                            # )
+                            # grp.create_dataset(
+                            #     "blast_desired_actuation",
+                            #     data=blast_desired_actuation,
+                            # )
                             grp.create_dataset(
                                 "blast_riemannian_metric",
                                 data=blast_riemannian_metric,
@@ -625,35 +625,29 @@ def main() -> None:
                             )
 
                             scp_path_energy = scp.derivative().squared_l2_norm()
-                            qd = scp.derivative()
-                            qdd = qd.derivative()
+                            # qd = scp.derivative()
+                            # qdd = qd.derivative()
 
-                            scp_actuation = []
-                            for s in np.linspace(
-                                scp.initial_time, scp.final_time, args.n_points
-                            ):
-                                q_s = np.concatenate(
-                                    [
-                                        np.array(scp(s), dtype=float).reshape(-1),
-                                        PAD,
-                                    ]
-                                )
-                                qd_s = np.concatenate(
-                                    [
-                                        np.array(qd(s), dtype=float).reshape(-1),
-                                        np.zeros_like(PAD),
-                                    ]
-                                )
-                                qdd_s = np.concatenate(
-                                    [
-                                        np.array(qdd(s), dtype=float).reshape(-1),
-                                        np.zeros_like(PAD),
-                                    ]
-                                )
-                                scp_actuation.append(
-                                    robot_dynamics.tau(q_s, qd_s, qdd_s)
-                                )
-                            scp_actuation = np.array(scp_actuation)
+                            # scp_actuation = []
+                            # for s in np.linspace(
+                            #     scp.initial_time, scp.final_time, args.n_points
+                            # ):
+                            #     q_s = np.concatenate([
+                            #         np.array(scp(s), dtype=float).reshape(-1),
+                            #         PAD,
+                            #     ])
+                            #     qd_s = np.concatenate([
+                            #         np.array(qd(s), dtype=float).reshape(-1),
+                            #         np.zeros_like(PAD),
+                            #     ])
+                            #     qdd_s = np.concatenate([
+                            #         np.array(qdd(s), dtype=float).reshape(-1),
+                            #         np.zeros_like(PAD),
+                            #     ])
+                            #     scp_actuation.append(
+                            #         robot_dynamics.tau(q_s, qd_s, qdd_s)
+                            #     )
+                            # scp_actuation = np.array(scp_actuation)
 
                             jacs = np.zeros((bezier_traj.shape[0], 3, 4))
 
@@ -708,7 +702,7 @@ def main() -> None:
                                 "scp_path_energy",
                                 data=scp_path_energy,
                             )
-                            grp.create_dataset("scp_actuation", data=scp_actuation)
+                            # grp.create_dataset("scp_actuation", data=scp_actuation)
                             grp.create_dataset(
                                 "scp_riemannian_metric",
                                 data=scp_riemannian_metric,

@@ -59,13 +59,19 @@ experiments = [
   "matplotlib",
   "pin",
   "numba",
-  "meshcat",
   "example-robot-data",
+  "example-robot-data-loaders",
+  "meshcat",
   "pyvista",
+  "drake",
+  "h5py",
   "scienceplots",
   "cvxpy[mosek]==1.7.3",
   "networkx",
-  "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph"
+  "mujoco",
+  "robot-descriptions",
+  "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph",
+  "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning.git"
   ]
 
 

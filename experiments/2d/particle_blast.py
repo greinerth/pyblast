@@ -17,7 +17,6 @@ def main() -> None:
     """Test simple B-Spline scenario"""
 
     maxiter: int = 100  # maximum number of iterations for biconvex scheme
-    eps: float = 1e-8  # integration error threshold for OSQP
     # Initial proximal operator parameter, which controls how much OSQP trust current
     # timeopt estimation
     gamma: float = 1e-3
@@ -71,16 +70,17 @@ def main() -> None:
     dynamics = Particle2D(mass=mass)
 
     # Perform BLAST optimization
-    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, 128)
+    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
     splineopt, timeopt = blast.solve(
         degree,
         cvx_sets,
         waypoints,
+        k_collocation=128,
         maxiter=maxiter,
         gamma_0=gamma,
         sdot_max=sdotmax,
         time_threshold=timevar,
-        eps=eps,
+        # eps=eps,
         osqp_settings={"verbose": False, "polish": True},
     )
 

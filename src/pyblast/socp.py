@@ -385,6 +385,10 @@ class TimeSOCP:
         :return: Total time required for traversing the original trajectory
         :rtype: float
         """
+        if self.b is None:
+            msg = "Optimization failed, control points 'b' are None."
+            raise ValueError(msg)
+
         b = np.abs(self.b)
         b[0] = self._sdot_start_square
         b[-1] = self._sdot_final_square
@@ -412,6 +416,9 @@ class TimeOptTrajectory(BaseTrajectory):
     def __init__(
         self, b: np.ndarray[float], a: np.ndarray[float], s: np.ndarray[float]
     ) -> None:
+        if b is None:
+            msg = "Control points 'b' are None! Optimization likely failed!"
+            raise ValueError(msg)
         self._a = a
         self._b = b
         self._s = s
@@ -426,7 +433,7 @@ class TimeOptTrajectory(BaseTrajectory):
         :return: b(s)
         :rtype: np.ndarray[float]
         """
-        b = self._b
+        b = self._b.copy()
         b[np.isclose(b, 0)] = 0
         return np.atleast_1d(np.interp(s, self._s, b))
 

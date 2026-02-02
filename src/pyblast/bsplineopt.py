@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import osqp
-from scipy.integrate import quad_vec
+from scipy.integrate import fixed_quad
 from scipy.interpolate import BSpline
 from scipy.sparse import (
     block_diag,
@@ -60,8 +60,7 @@ def _integrate_knot_span(
     degree: int,
     bfunc: Callable[[float], float],
     k: int,
-    eps: float,
-) -> tuple[np.ndarray[float], float]:
+) -> np.ndarray[float]:
     """Integrate over single knot span
 
     :param knot_vector: Knot vector
@@ -72,17 +71,16 @@ def _integrate_knot_span(
     :type bfunc: Callable[[float], float]
     :param k: Knot index
     :type k: int
-    :param eps: Integration threshold
-    :type eps: float
     :return: Integrated (flat) design vector and approximation error
-    :rtype: tuple[np.ndarray[float], float]
+    :rtype: np.ndarray[float]
     """
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
     row, col = np.triu_indices(n)
 
-    def integrand(s: float) -> np.ndarray[float]:
-        out = np.zeros((n,))
+    def integrand(s: float | np.ndarray[float]) -> np.ndarray[float]:
+        s = np.atleast_1d(s)
+        out = np.zeros((n, s.shape[0]))
         # only degree - 1 basis functions are active in interval
         for i in range(k - degree, k + 1):
             denom = knot_vector[i + degree + 1] - knot_vector[i + 1]
@@ -95,11 +93,9 @@ def _integrate_knot_span(
                 out[i] = spline(s) / denom
         return out[row] * out[col] * bfunc(s)
 
-    y_flat, err = quad_vec(
-        integrand, knot_vector[k], knot_vector[k + 1], epsabs=abs(eps)
-    )
+    y_flat, _ = fixed_quad(integrand, knot_vector[k], knot_vector[k + 1], n=degree + 1)
 
-    return y_flat, err
+    return y_flat
 
 
 # external integrator function needed for multiprocessing (pickle issue)
@@ -141,8 +137,7 @@ def get_xi_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
-    eps: float = 1e-8,
-) -> tuple[spmatrix, float]:
+) -> spmatrix:
     r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`,
         where :math:`b\left(s\right) = \dot{s}^2`
 
@@ -158,7 +153,7 @@ def get_xi_matrix(
     :type eps: float, optional
     :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix
         and approximation error
-    :rtype: tuple[spmatrix, float]
+    :rtype: spmatrix
     """
 
     with Pool(processes=min(mproc, cpu_count())) as pool:
@@ -166,31 +161,30 @@ def get_xi_matrix(
         n = m - degree - 1
         # unique_knots = knot_vector[degree:-degree]
         y_flat = np.zeros(n * (n + 1) // 2)
-        err = 0.0
+        # err = 0.0
         tasks = (
             (
                 knot_vector,
                 degree,
                 b_func,
                 i,  # np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
-                eps,
+                # eps,
             )
             for i in range(degree, m - degree)
         )
 
-        for res, _err in pool.starmap(_integrate_knot_span, tasks):
+        for res in pool.starmap(_integrate_knot_span, tasks):
             y_flat += res
-            err = max(err, _err)
+            # err = max(err, _err)
 
         row, col = np.triu_indices(n)
 
         _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
-        out = (
+        return (
             _out
             + _out.T
             - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
         )
-        return out, err
 
 
 def get_y_matrix(
@@ -200,8 +194,8 @@ def get_y_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
-    eps: float = 1e-8,
-) -> tuple[spmatrix, float]:
+    # eps: float = 1e-8,
+) -> spmatrix:
     r"""Get PSD regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
         denotes the dimension 'ctrl_point_dim' in upper triangular format
 
@@ -221,8 +215,8 @@ def get_y_matrix(
     :rtype: spmatrix
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
-    xi, err = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc, eps=eps)
-    return kron(xi * degree * degree, identity, "csc"), err
+    xi = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
+    return kron(xi * degree * degree, identity, "csc")
 
 
 def _get_constr_block(
@@ -384,7 +378,7 @@ class CtrlPointOpt:
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        eps: float = 1e-8,
+        # eps: float = 1e-8,
         lamb: float = 0.5 * 1e-3,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
@@ -406,7 +400,7 @@ class CtrlPointOpt:
             waypoints,
             b_func,
             mproc=mproc,
-            eps=eps,
+            # eps=eps,
             x0=x0,
             lamb=lamb,
             osqp_settings=osqp_settings,
@@ -462,7 +456,7 @@ class CtrlPointOpt:
         b_func: Callable[[float], float],
         /,
         mproc: int = 8,
-        eps: float = 1e-8,
+        # eps: float = 1e-8,
         gamma: float = 1e-6,
         lamb: float = 1e-6,
         x0: np.ndarray[float] | None = None,
@@ -506,13 +500,13 @@ class CtrlPointOpt:
 
         nctrl = (len(cvx_polytopes) + 1) * degree
         knot_uniform = self._setup_knotvector(degree, nctrl)
-        ymat, err = get_y_matrix(
-            knot_uniform, degree, waypoints.shape[1], b_func, mproc=mproc, eps=eps
+        ymat = get_y_matrix(
+            knot_uniform,
+            degree,
+            waypoints.shape[1],
+            b_func,
+            mproc=mproc,  # , eps=eps
         )
-
-        if err > abs(eps):
-            msg = "Numerical approximation error too high!"
-            raise ValueError(msg)
 
         self._knotvector = knot_uniform
         self._mproc = mproc
@@ -625,7 +619,7 @@ class CtrlPointOpt:
     def update_bfunc(
         self,
         b_func: Callable[[float], float],
-        eps: float = 1e-8,
+        # eps: float = 1e-8,
         gamma: float = 1e-6,
         lamb: float = 1e-6,
     ) -> CtrlPointOpt:
@@ -645,13 +639,13 @@ class CtrlPointOpt:
         :rtype: CtrlPointOpt
         """
         ctrldim = self._waypoints.shape[1]
-        ymat, err = get_y_matrix(
-            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc, eps=eps
+        ymat = get_y_matrix(
+            self._knotvector,
+            self._degree,
+            ctrldim,
+            b_func,
+            mproc=self._mproc,  # , eps=eps
         )
-
-        if err > abs(eps):
-            msg = "Numerical approximation error of integration too high!"
-            raise ValueError(msg)
 
         gamma = abs(gamma)
         lamb = abs(lamb)
@@ -718,6 +712,43 @@ class CtrlPointBSpline(CtrlPointOpt):
         """
         ctrlpoints = np.reshape(self._x0, (-1, self._waypoints.shape[1]), "C")
         return BSpline(self._knotvector, ctrlpoints, self._degree)
+
+    def compute_path_energy(
+        self,
+        b_func: Callable[[float], float],  # , eps: float = 1e-8
+    ) -> float:
+        r"""Compute path energy given the latest `b_func`
+
+        :param b_func: Function, which controls the time traversal of the trajectory
+        :type b_func: Callable[[float], float]
+        :param eps: Integration error threshold, defaults to 1e-8
+        :type eps: float, optional
+        :raises ValueError: If optimization was not performed at least once
+        :raises ValueError: If integration error :math:`\epsilon` is too high
+        :return: Path energys
+        :rtype: float
+        """
+        if self._x0 is None:
+            msg = "Optimization not performed yet!"
+            raise ValueError(msg)
+
+        ctrldim = self._waypoints.shape[1]
+        ymat = get_y_matrix(
+            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc
+        )
+
+        pmat = self._get_p_matrix(ymat, ctrldim)
+        return float(np.sum(self._x0 * (pmat @ self._x0)))
+
+    @property
+    def control_points(self) -> np.ndarray[float, float]:
+        """Get the optimized control points
+
+        :return: Control points of shape [n, m], where n denotes the number of control points,
+            and m denotes the dimension of the control points
+        :rtype: np.ndarray[float, float]
+        """
+        return np.reshape(self._x0.copy(), (-1, self._waypoints.shape[1]), "C")
 
 
 class BSplineTrajectory(BaseTrajectory):

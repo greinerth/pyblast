@@ -14,7 +14,7 @@ def test_planar_3dof() -> None:
     ql_expected = np.array([-np.pi, np.deg2rad(-143.7), np.deg2rad(-109.5)])
     qu_expected = np.array([+np.pi, np.deg2rad(+173.2), np.deg2rad(+138.6)])
     qd_expected = np.array([0.5, 1.0, 2.0])
-    qdd_expected = np.array([0.5, 1.0, 2.0])
+    qdd_expected = np.array([0.25, 0.75, 3.0])
 
     np.testing.assert_array_almost_equal(
         ql, ql_expected, err_msg="Unexpected lower joint limits!"

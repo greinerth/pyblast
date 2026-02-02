@@ -38,12 +38,13 @@ def test_blast() -> None:
 
     dynamics = Particle2D(mass=1.0)
 
-    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u, kcollocation)
+    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
 
     bsplineopt, timeopt = blast.solve(
         pdegree,
         cvx_sets,
         waypoints,
+        k_collocation=kcollocation,
         maxiter=maxiter,
         gamma_1=0.0,
         gamma_2=1e-6,

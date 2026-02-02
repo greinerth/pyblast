@@ -44,8 +44,9 @@ def ttrain(
     k0 = ttcrosskw.get("k0", 100)
     e_trunc = ttcrosskw.get("e_trunc", 1e-12)
     r_init = ttcrosskw.get("r_init", 4)
+    seed = ttcrosskw.get("seed", 42)
     cache: dict[str, Any] = ttcrosskw.get("cache", {})
-    idx_train = teneva.sample_tt(ttdim, r_init)[0]
+    idx_train = teneva.sample_tt(ttdim, r_init, seed=seed)[0]
 
     y_valid = pdf(idx_train)
     ttcores = teneva.anova(idx_train, y_valid, r_init)
@@ -81,10 +82,13 @@ def genarate_configs_and_obstacles(
     /,
     alpha_pdf: float = 0.9,
     alpha_inv_pdf: float = 0.9,
+    seed: int | None = 42,
 ) -> tuple[np.ndarray[int, int], np.ndarray[int, int]]:
-    idx_configs = np.unique(tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf), axis=0)
+    idx_configs = np.unique(
+        tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf, seed=seed), axis=0
+    )
     idx_obstacles = np.unique(
-        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf), axis=0
+        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf, seed=seed), axis=0
     )
 
     scores_configs = pdf(idx_configs)
@@ -205,13 +209,10 @@ class Planar3DofDynamics(BaseDynamics):
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
 
-    # def tau(
-    #     self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
-    # ) -> np.ndarray[float]:
-    #     torques = np.zeros_like(q)
-    #     for j in range(torques.shape[0]):
-    #         torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
-    #     return torques
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        return self._robot.rnea(q, dq, ddq)
 
 
 def main() -> None:
@@ -278,12 +279,7 @@ def main() -> None:
     parser.add_argument(
         "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
-    parser.add_argument(
-        "--n_collocation",
-        type=int,
-        default=256,
-        help="Number of collocation points [default: 256]",
-    )
+
     parser.add_argument(
         "--n_svals",
         type=int,
@@ -303,7 +299,6 @@ def main() -> None:
     gamma_2: float = abs(args.gamma_2)
     gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
-    n_collocation: int = min(max(args.n_collocation, 32), 1024)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
@@ -380,7 +375,7 @@ def main() -> None:
         iris_convex_sets_mp(
             coords_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
             maxiter=10,
@@ -464,13 +459,14 @@ def main() -> None:
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        n_collocation,
+        # n_collocation,
     )
 
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
         degree,
+        # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,

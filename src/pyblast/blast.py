@@ -47,8 +47,6 @@ class BLAST:
     :type tau_l: np.ndarray[float]
     :param tau_u: Upper force/torque bound
     :type tau_u: np.ndarray
-    :param k: Number of collocation points for trajectory traversal (SOCP)
-    :type k: int
     """
 
     def __init__(
@@ -59,7 +57,7 @@ class BLAST:
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
         tau_u: np.ndarray[float],
-        k: int,
+        # k: int,
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
@@ -68,7 +66,7 @@ class BLAST:
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
         self._tau_u: np.ndarray[float] = tau_u
-        self._k: int = k
+        # self._k: int = k
         self._iter: int = 0
         self._err: float = 0.0
 
@@ -80,7 +78,8 @@ class BLAST:
         /,
         mproc: int = 8,
         maxiter: int = 10,
-        eps: float = 1e-8,
+        k_collocation: int = -1,
+        # eps: float = 1e-8,
         time_threshold: float = 1e-3,
         gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
@@ -106,8 +105,9 @@ class BLAST:
         :type mproc: int, optional
         :param maxiter: Number of BLAST iterations, defaults to 10
         :type maxiter: int, optional
-        :param eps: Integral approximation tolerance, defaults to 1e-8
-        :type eps: float, optional
+        :param k_collocation: Number of collocation points for timeoptimal trajectory optimization. If set to -1,
+            the number of collocation points is matched to the number of B-Spline knot-vector intervals, defaults to -1
+        :type k_collocation: int, optional
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional
@@ -130,8 +130,8 @@ class BLAST:
         :type sdot_max: float, optional
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
-        :return: Latest CtrlPointBSpline and TimeSOCPBSpline objects
-        :rtype: tuple[CtrlPointBSpline, TimeSOCPBSpline]
+        :return: Latest CtrlPointBSpline and TimeSOCP objects
+        :rtype: tuple[CtrlPointBSpline, TimeSOCP]
         """
         self._iter = 0
         time_threshold = abs(time_threshold)
@@ -142,7 +142,7 @@ class BLAST:
             waypoints,
             dummy.evaluate,
             mproc=mproc,
-            eps=eps,
+            # eps=eps,
             lamb=lambda_smooth,
             osqp_settings=osqp_settings,
         )
@@ -152,8 +152,12 @@ class BLAST:
             msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
             raise OSQPException(msg) from e
 
+        if k_collocation < 0:
+            # match number of collocation points to B-Spline knot-vector interval
+            k_collocation = ctrlpointopt.control_points.shape[0] - degree + 1
+
         timeopt = TimeSOCP(
-            self._k,
+            k_collocation,
             self._qd_u,
             self._qdd_l,
             self._qdd_u,
@@ -195,7 +199,7 @@ class BLAST:
                     else gamma / gamma_scale
                 )
             ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate, eps=eps, gamma=gamma, lamb=lambda_smooth
+                timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth
             )
             try:
                 ctrlpointopt.solve()
@@ -254,7 +258,10 @@ class BLASTControl:
         timeopt: TimeSOCP,
         ctrlpointopt: CtrlPointBSpline,  # , dynamics: BaseDynamics
     ):
-        self._timeopt: TimeSOCP = timeopt
+        self._s_socp = timeopt.s
+        self._b_socp = timeopt.b
+        self._a_socp = timeopt.a
+        self._taus_socp = timeopt.taus
         self._ctrl: BSpline = ctrlpointopt.get_b_spline()
         # self._dynamics: BaseDynamics = dynamics
 
@@ -277,8 +284,8 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        b_socp = self._timeopt.b
+        s_socp = self._s_socp
+        b_socp = self._b_socp
         # bk[np.isclose(bk, 0)] = 0
         # b = bk + (bkplus1 - bk) / (skplus1 - sk) * (s - sk)
         b = np.abs(np.atleast_1d(np.interp(s, s_socp, b_socp)))
@@ -294,11 +301,11 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        b_socp = self._timeopt.b
-        a_socp = self._timeopt.a
+        s_socp = self._s_socp
+        b_socp = self._b_socp
+        a_socp = self._a_socp
         idx = np.clip(
-            np.searchsorted(self._timeopt.s, s, side="right") - 1,
+            np.searchsorted(s_socp, s, side="right") - 1,
             0,
             s_socp.shape[0] - 2,
         )
@@ -320,8 +327,8 @@ class BLASTControl:
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
-        s_socp = self._timeopt.s
-        taus_socp = self._timeopt.taus
+        s_socp = self._s_socp
+        taus_socp = self._taus_socp
         # b_socp = self._timeopt.b
         # a_socp = self._timeopt.a
         idx = np.clip(

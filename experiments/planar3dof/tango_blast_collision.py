@@ -144,12 +144,7 @@ def main() -> None:
     parser.add_argument(
         "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
-    parser.add_argument(
-        "--n_collocation",
-        type=int,
-        default=256,
-        help="Number of collocation points [default: 256]",
-    )
+
     parser.add_argument(
         "--n_svals",
         type=int,
@@ -170,7 +165,7 @@ def main() -> None:
     gamma_2: float = abs(args.gamma_2)
     gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
-    n_collocation: int = min(max(args.n_collocation, 32), 1024)
+    # n_collocation: int = min(max(args.n_collocation, 32), 1024)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     gamma_obstacle = abs(args.gamma_obst)
@@ -181,7 +176,7 @@ def main() -> None:
     n_configs: int = 30000
     n_obstacles_best: int = 20000
     n_configs_best: int = 20000
-    mproc: int = 16
+    mproc: int = 8
 
     pv.global_theme.allow_empty_mesh = True
     robot_dynamics = Planar3DofDynamics()
@@ -200,12 +195,13 @@ def main() -> None:
     ttdim = [8] * 7
 
     rectangle = np.array([[-0.25, 0], [0.25, 0], [0.25, 0.25], [-0.25, 0.25]])
-    obstacle_a = ConvexHull(rectangle + np.array([-8, 8])[None])
-    obstacle_b = ConvexHull(rectangle + np.array([8, -8])[None])
+    obstacle_a = ConvexHull(rectangle + np.array([8, -8])[None])
+    # obstacle_b = ConvexHull(rectangle + np.array([8, -8])[None])
     # obstacle_c = ConvexHull(rectangle + np.array([8, 8])[None])
     # obstacle_d = ConvexHull(rectangle + np.array([-8, -8])[None])
 
-    obstacles: list = [obstacle_a, obstacle_b]
+    # obstacles: list = [obstacle_a, obstacle_b]
+    obstacles: list[ConvexHull] = [obstacle_a]
 
     # rm_3dof = RiemannianDistance3DoFMin(l1, l2, l3, k)
 
@@ -244,17 +240,17 @@ def main() -> None:
                 l3coords = l3coords[0]
 
                 dist_a = line2poly_distance(
-                    np.zeros(l1coords.shape[0]), l1coords, eq, "MOSEK"
+                    np.zeros(l1coords.shape[0]), l1coords, eq, solver="MOSEK"
                 )[0]
-                dist_b = line2poly_distance(l1coords, l2coords, eq, "MOSEK")[0]
-                dist_c = line2poly_distance(l2coords, l3coords, eq, "MOSEK")[0]
-                dist = min(dist, dist_a, dist_b, dist_c)
+                dist_b = line2poly_distance(l1coords, l2coords, eq, solver="MOSEK")[0]
+                dist_c = line2poly_distance(l2coords, l3coords, eq, solver="MOSEK")[0]
+                dist = min(dist_a, dist_b, dist_c)
 
             return dist
 
         distances = np.zeros(configs.shape[0])
         with mp.Pool(mproc) as pool:
-            for i, d in enumerate(pool.map(get_mindist, configs)):
+            for i, d in enumerate(pool.imap(get_mindist, configs)):
                 distances[i] = d
 
         return 1.0 - np.exp(-gamma_obstacle * distances)
@@ -361,10 +357,10 @@ def main() -> None:
         iris_convex_sets_mp(
             robot_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
-            maxiter=2,
+            maxiter=10,
             mproc=mproc,
         ),
         dtype=ConvexHull,
@@ -372,9 +368,10 @@ def main() -> None:
     hulls = np.array([ConvexHull(s.x.intersections) for s in sets], dtype=ConvexHull)
     idx = prune_convex_hulls(hulls, iou_thresh=0.9, intersection_thresh=0.1)
     hulls = hulls[idx]
-    source = lb + 1.0  # np.sum(amat_source * alphas_source[:, None], axis=0)
-    target = ub - 1.0  # np.sum(amat_target * alphas_target[:, None], axis=u)
-
+    # source = lb + 1.0  # np.sum(amat_source * alphas_source[:, None], axis=0)
+    # target = ub - 1.0  # np.sum(amat_target * alphas_target[:, None], axis=u)
+    source = np.array([np.deg2rad(170.0), np.deg2rad(0.0), np.deg2rad(90.0)])
+    target = np.array([np.deg2rad(-170.0), np.deg2rad(45), np.deg2rad(0.0)])
     planner = SimplePlanner(hulls)
     planner.solve_spp(source, target, solver="MOSEK", rounding=False)
     msg = f"Solver status: {planner.gcs.status}"
@@ -458,7 +455,7 @@ def main() -> None:
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        n_collocation,
+        # n_collocation,
     )
 
     waypoints, idx = planner.get_trajectory()
@@ -466,6 +463,7 @@ def main() -> None:
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
         degree,
+        # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,
@@ -474,7 +472,7 @@ def main() -> None:
         osqp_settings={"verbose": False, "polish": True},
         sdot_max=sdot_max,
         # verbose=True,
-        solver="CLARABEL",
+        solver="MOSEK",
         maxiter=maxiter,
         time_threshold=timevar,
         eps=eps,
@@ -550,9 +548,9 @@ def main() -> None:
     )
     plotter.add_mesh(cube, color="red")
 
-    cube = pv.Cube(
-        center=np.array([8, 8, 0.25]), x_length=0.5, y_length=0.5, z_length=0.5
-    )
+    # cube = pv.Cube(
+    #     center=np.array([8, 8, 0.25]), x_length=0.5, y_length=0.5, z_length=0.5
+    # )
 
     plotter.add_mesh(cube, color="red")
     plotter.view_xy()

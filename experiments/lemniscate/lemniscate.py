@@ -211,7 +211,6 @@ def main() -> None:
     spp_opt, topt = blast.solve(
         3,
         # len(safe_sets) * 1,
-        -1,
         safe_sets,
         wps,
         maxiter=10,

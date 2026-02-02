@@ -400,7 +400,6 @@ def main() -> None:
                             spp_opt, topt = blast.solve(
                                 args.bspline_degree,
                                 # len(hulls_in) * 8,
-                                -1,
                                 hulls_in,
                                 wp_in,
                                 maxiter=args.blast_maxiter,

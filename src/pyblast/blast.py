@@ -73,12 +73,12 @@ class BLAST:
     def solve(
         self,
         degree: int,
-        k_collocation: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
         /,
         mproc: int = 8,
         maxiter: int = 10,
+        k_collocation: int = -1,
         # eps: float = 1e-8,
         time_threshold: float = 1e-3,
         gamma_0: float = 1e-6,
@@ -96,8 +96,6 @@ class BLAST:
 
         :param degree: Polynomial degree of B-Spline, representing the trajectory
         :type degree: int
-        :param k_collocation: Number of collocation points for timeoptimal trajectory optimization
-        :type k_collocation: int
         :param cvx_polytopes: Safe convex sets represented as polytopes
         :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
         :param waypoints: Waypoints describing an initial path of shape [N, M], where
@@ -107,6 +105,9 @@ class BLAST:
         :type mproc: int, optional
         :param maxiter: Number of BLAST iterations, defaults to 10
         :type maxiter: int, optional
+        :param k_collocation: Number of collocation points for timeoptimal trajectory optimization. If set to -1,
+            the number of collocation points is matched to the number of B-Spline knot-vector intervals, defaults to -1
+        :type k_collocation: int, optional
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional

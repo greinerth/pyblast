@@ -201,7 +201,7 @@ if __name__ == "__main__":
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
         4,
-        len(cvxsets_in) * 8,
+        # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,

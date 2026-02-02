@@ -250,7 +250,7 @@ def main() -> None:
             cvxsets_in = [hull.equations for hull in hulls[idx]]
             ctrlpointopt, timeopt = blast.solve(
                 degree,
-                len(cvxsets_in) * 8,
+                # len(cvxsets_in) * 8,
                 cvxsets_in,
                 waypoints,
                 gamma_0=gamma,

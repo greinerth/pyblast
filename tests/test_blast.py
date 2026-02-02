@@ -42,9 +42,9 @@ def test_blast() -> None:
 
     bsplineopt, timeopt = blast.solve(
         pdegree,
-        kcollocation,
         cvx_sets,
         waypoints,
+        k_collocation=kcollocation,
         maxiter=maxiter,
         gamma_1=0.0,
         gamma_2=1e-6,

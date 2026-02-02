@@ -176,7 +176,7 @@ def main() -> None:
         )
         spp_opt, topt = blast.solve(
             degree,
-            len(hulls_in) * 8,
+            # len(hulls_in) * 8,
             hulls_in,
             wp_in,
             maxiter=maxiter,

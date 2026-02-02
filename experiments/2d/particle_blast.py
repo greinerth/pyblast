@@ -73,9 +73,9 @@ def main() -> None:
     blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
     splineopt, timeopt = blast.solve(
         degree,
-        128,
         cvx_sets,
         waypoints,
+        k_collocation=128,
         maxiter=maxiter,
         gamma_0=gamma,
         sdot_max=sdotmax,

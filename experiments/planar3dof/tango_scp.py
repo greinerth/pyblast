@@ -329,7 +329,6 @@ def main() -> None:
     ctrlpointopt, timeopt = blast.solve(
         bspline_degree,
         # len(cvxsets_in) * 8,
-        -1,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,

@@ -143,8 +143,8 @@ def scp_path_length(t: float, bezier: BezierCurve) -> float:
 
 
 def main() -> None:
-    rng = np.random.default_rng(260120262117)
-
+    # rng = np.random.default_rng(260120262117)
+    rng = np.random.default_rng(2602031237)
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--planner-path",

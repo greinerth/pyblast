@@ -214,6 +214,7 @@ def main() -> None:
                     time,
                     blast_effort[j, :],
                     label=f"Joint {j + 1}",
+                    linewidth=2.0,
                 )
                 ax0[1].fill_between(
                     time,
@@ -241,12 +242,12 @@ def main() -> None:
             ax0[1].grid()
             ax0[1].legend()
 
-            ax0[0].plot(svals, sdot, color="b")
+            ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
             # svals = np.linspace(0, 1, args.nconfigs)
             # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             # sdot = np.sqrt(b)
             # ax0[0].scatter(svals, sdot, color="b", marker="o")
-            ax0[0].axhline(sdot_max, color="k", linestyle="--")
+            ax0[0].axhline(sdot_max, color="k", linestyle="--", linewidth=2.0)
             ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
             ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
             ax0[0].grid()
@@ -350,6 +351,7 @@ def main() -> None:
                     time,
                     scp_effort[j, :],
                     label=f"Joint {j + 1}",
+                    linewidth=2.0,
                 )
                 ax1.fill_between(
                     time,

@@ -122,11 +122,15 @@ def draw_3dof_configs(
     llength: np.ndarray | list[float],
     color: pv.Color,
     jcolor: pv.Color,
+    start_color: pv.Color | None = None,
+    end_color: pv.Color | None = None,
+    jcolor_start: pv.Color | None = None,
+    jcolor_end: pv.Color | None = None,
 ) -> None:
     l1, l2, l3 = llength
 
     lines_link1, lines_link2, lines_link3 = [], [], []
-    points_j01, points_j2, points_j3 = [], [], []
+    points_j1, points_j2, points_j3 = [], [], []
     for i in range(configs.shape[0]):
         q1, q2, q3 = configs[i]
         x0 = l1 * np.cos(q1)
@@ -139,44 +143,164 @@ def draw_3dof_configs(
         lines_link1.append(pv.Line([0, 0, 0], [x0, y0, 0]))
         lines_link2.append(pv.Line([x0, y0, 0], [x1, y1, 0]))
         lines_link3.append(pv.Line([x1, y1, 0], [x2, y2, 0]))
-        points_j01.extend([[0, 0, 0], [x0, y0, 0]])
+        points_j1.extend([[0, 0, 0], [x0, y0, 0]])
         points_j2.append([x1, y1, 0])
         points_j3.append([x2, y2, 0])
 
+    if start_color is not None:
+        plotter.add_mesh(
+            lines_link1[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=6,
+        )
+
+        plotter.add_mesh(
+            lines_link2[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=4,
+        )
+
+        plotter.add_mesh(
+            lines_link3[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=2,
+        )
+
+    if end_color is not None:
+        plotter.add_mesh(
+            lines_link1[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=6,
+        )
+
+        plotter.add_mesh(
+            lines_link2[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=4,
+        )
+
+        plotter.add_mesh(
+            lines_link3[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=2,
+        )
+
+    if jcolor_start is not None:
+        plotter.add_points(
+            np.array(points_j1[0])[None],
+            render_points_as_spheres=True,
+            point_size=6,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j2[0])[None],
+            render_points_as_spheres=True,
+            point_size=4,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j3[0])[None],
+            render_points_as_spheres=True,
+            point_size=2,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+
+    if jcolor_end is not None:
+        plotter.add_points(
+            np.array(points_j1[-1])[None],
+            render_points_as_spheres=True,
+            point_size=6,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j2[-1])[None],
+            render_points_as_spheres=True,
+            point_size=4,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j3[-1])[None],
+            render_points_as_spheres=True,
+            point_size=2,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+
+    if start_color is None and end_color is None:
+        _lines_link1 = pv.MultiBlock(lines_link1)
+        _lines_link2 = pv.MultiBlock(lines_link2)
+        _lines_link3 = pv.MultiBlock(lines_link3)
+        _points_j1 = np.array(points_j1)
+        _points_j2 = np.array(points_j2)
+        _points_j3 = np.array(points_j3)
+    elif start_color is not None and end_color is not None:
+        _lines_link1 = pv.MultiBlock(lines_link1[1:-1])
+        _lines_link2 = pv.MultiBlock(lines_link2[1:-1])
+        _lines_link3 = pv.MultiBlock(lines_link3[1:-1])
+        _points_j1 = np.array(points_j1[1:-1])
+        _points_j2 = np.array(points_j2[1:-1])
+        _points_j3 = np.array(points_j3[1:-1])
+
+    elif start_color is not None:
+        _lines_link1 = pv.MultiBlock(lines_link1[1:])
+        _lines_link2 = pv.MultiBlock(lines_link2[1:])
+        _lines_link3 = pv.MultiBlock(lines_link3[1:])
+        _points_j1 = np.array(points_j1[1:])
+        _points_j2 = np.array(points_j2[1:])
+        _points_j3 = np.array(points_j3[1:])
+    else:
+        _lines_link1 = pv.MultiBlock(lines_link1[:-1])
+        _lines_link2 = pv.MultiBlock(lines_link2[:-1])
+        _lines_link3 = pv.MultiBlock(lines_link3[:-1])
+        _points_j1 = np.array(points_j1[:-1])
+        _points_j2 = np.array(points_j2[:-1])
+        _points_j3 = np.array(points_j3[:-1])
+
     plotter.add_mesh(
-        pv.MultiBlock(lines_link1),
+        pv.MultiBlock(_lines_link1),
         color=color.float_rgb,
         line_width=6,
         opacity=color.opacity / 255.0,
     )
     plotter.add_mesh(
-        pv.MultiBlock(lines_link2),
+        pv.MultiBlock(_lines_link2),
         color=color.float_rgb,
         line_width=4,
         opacity=color.opacity / 255.0,
     )
     plotter.add_mesh(
-        pv.MultiBlock(lines_link3),
+        pv.MultiBlock(_lines_link3),
         color=color.float_rgb,
         line_width=2,
         opacity=color.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j01),
+        _points_j1,
         render_points_as_spheres=True,
         point_size=6,
         color=jcolor.float_rgb,
         opacity=jcolor.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j2),
+        _points_j2,
         render_points_as_spheres=True,
         point_size=4,
         color=jcolor.float_rgb,
         opacity=jcolor.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j3),
+        _points_j3,
         render_points_as_spheres=True,
         point_size=2,
         color=jcolor.float_rgb,

@@ -453,13 +453,13 @@ def main() -> None:
                             # blast_desired_actuation = blast_ctrl.tau(
                             #     np.linspace(0, 1.0, args.n_points)
                             # )
-                            jacs = np.zeros((blast_trajectory.shape[0], 3, 4))
+                            jacs = np.zeros((blast_trajectory.shape[0], 6, 4))
 
                             for j in range(blast_trajectory.shape[0]):
                                 config_in = np.concatenate([blast_trajectory[j], PAD])
                                 jacs[j] = robot.compute_jacobian(
                                     config_in, "panda_link5"
-                                )[:3, :4]
+                                )[:6, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             blast_riemannian_metric = np.min(
@@ -648,7 +648,7 @@ def main() -> None:
                             #     )
                             # scp_actuation = np.array(scp_actuation)
 
-                            jacs = np.zeros((bezier_traj.shape[0], 3, 4))
+                            jacs = np.zeros((bezier_traj.shape[0], 6, 4))
 
                             for j in range(bezier_traj.shape[0]):
                                 config_in = np.concatenate(
@@ -659,7 +659,7 @@ def main() -> None:
                                 )
                                 jacs[j] = robot.compute_jacobian(
                                     config_in.reshape(-1), "panda_link5"
-                                )[:3, :4]
+                                )[:6, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             scp_riemannian_metric = np.min(

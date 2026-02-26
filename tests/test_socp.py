@@ -57,7 +57,7 @@ def test_socp() -> None:
 
     socp = TimeSOCP(
         kcollocation,
-        qd_u,
+        # qd_u,
         qdd_l,
         qdd_u,
         tau_l,

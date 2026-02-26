@@ -168,7 +168,6 @@ def main() -> None:
         wp_in = np.concatenate([wp, np.repeat(pad[None], wp.shape[0], axis=0)], axis=1)
         blast = BLAST(
             robot_dynamics,
-            robot.joint_velocity_limits,
             -robot.joint_acceleration_limits,
             robot.joint_acceleration_limits,
             robot.torque_limits_lower,

@@ -225,7 +225,6 @@ def main() -> None:
         raise OSQPException(msg) from e
     timeopt = TimeSOCP(
         n_collocation,
-        qd_u,
         qdd_l,
         qdd_u,
         tau_l,

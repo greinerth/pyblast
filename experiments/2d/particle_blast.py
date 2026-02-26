@@ -40,9 +40,6 @@ def main() -> None:
     mass: float = 5.0
     accmax: float = 10.0
 
-    # upper velocity bound
-    qd_u: np.ndarray[float] = np.ones((2,)) * 17.0
-
     # lower and upper acceleration bounds
     qdd_l: np.ndarray[float] = -np.ones((2,)) * accmax
     qdd_u: np.ndarray[float] = np.ones((2,)) * accmax
@@ -70,7 +67,7 @@ def main() -> None:
     dynamics = Particle2D(mass=mass)
 
     # Perform BLAST optimization
-    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
     splineopt, timeopt = blast.solve(
         degree,
         cvx_sets,

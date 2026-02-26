@@ -303,12 +303,11 @@ def main() -> None:
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
-        qd_u = robot.joint_velocity_limits
         qdd_l = -robot.joint_acceleration_limits
         qdd_u = robot.joint_acceleration_limits
         tau_l = robot.torque_limits_lower
         tau_u = robot.torque_limits_upper
-        qd_u[5:] = 0
+
         qdd_l[5:] = 0
         qdd_u[5:] = 0
         # tau_l[5:] = 0
@@ -389,7 +388,6 @@ def main() -> None:
                         )
                         blast = BLAST(
                             robot_dynamics,
-                            qd_u,
                             qdd_l,
                             qdd_u,
                             tau_l,

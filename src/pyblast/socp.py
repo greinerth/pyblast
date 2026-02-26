@@ -16,8 +16,6 @@ class TimeSOCP:
 
     :param k: Number of control/collocation points
     :type k: int
-    :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
-    :type qd_u: np.ndarray
     :param qdd_l: Lower acceleration bound
     :type qdd_l: np.ndarray
     :param qdd_u: Upper acceleration bound
@@ -40,22 +38,21 @@ class TimeSOCP:
     :param gamma_2: Tuning parameter :math:`\gamma_2`.
         Used for controlling smoothness of the torque, defaults to 1e-6
     :type gamma_2: float, optional
-    :param sdot_max: Maximum velocity of time optimal path, defaults to 10.0
+    :param sdot_max: Maximum velocity of time optimal path, defaults to 1.0
     :type sdot_max: float, optional
-    :raises ValueError: If 'qd_u' is not a 1D array
     :raises ValueError: If 'qdd_l' is not a 1D array
     :raises ValueError: If 'qdd_u' is not a 1D array
     :raises ValueError: If 'tau_l' is not a 1D array
     :raises ValueError: If 'tau_u' is not a 1D array
     :raises ValueError: If 'qdd_l' and 'qdd_u' are not the same shape
     :raises ValueError: If 'tau_l' and 'tau_u' are not the same shape
-    :raises ValueError: If 'qd_u', 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
+    :raises ValueError: If 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
     """
 
     def __init__(
         self,
         k: int,
-        qd_u: np.ndarray,
+        # qd_u: np.ndarray,
         qdd_l: np.ndarray,
         qdd_u: np.ndarray,
         tau_l: np.ndarray,
@@ -67,11 +64,11 @@ class TimeSOCP:
         sdot_final: float = 0.0,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        sdot_max: float = 10.0,
+        sdot_max: float = 1.0,
     ) -> None:
-        if qd_u.ndim != 1:
-            msg = "qd_u must be a 1D array!"
-            raise ValueError(msg)
+        # if qd_u.ndim != 1:
+        #     msg = "qd_u must be a 1D array!"
+        #     raise ValueError(msg)
         if qdd_l.ndim != 1:
             msg = "qdd_l must be a 1D array!"
             raise ValueError(msg)
@@ -95,7 +92,7 @@ class TimeSOCP:
         #     raise ValueError(msg)
 
         self._k = k
-        self._qd_u = qd_u
+        # self._qd_u = qd_u
         self._qdd_l = qdd_l
         self._qdd_u = qdd_u
         self._tau_l = tau_l
@@ -125,14 +122,14 @@ class TimeSOCP:
         self._gravity_params = cp.Parameter(
             (self._k, self._tau_l.shape[0]), name="gravity"
         )
-        self._q_prime_dot_q_prime_params = cp.Parameter(
-            self._k, name="q_prime_dot_q_prime"
-        )
+        # self._q_prime_dot_q_prime_params = cp.Parameter(
+        #     self._k, name="q_prime_dot_q_prime"
+        # )
         self._q_prime_params = cp.Parameter(
-            (self._k, self._qd_u.shape[0]), name="q_prime"
+            (self._k, self._qdd_u.shape[0]), name="q_prime"
         )
         self._q_double_prime_params = cp.Parameter(
-            (self._k, self._qd_u.shape[0]), name="q_double_prime"
+            (self._k, self._qdd_u.shape[0]), name="q_double_prime"
         )
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
@@ -157,8 +154,8 @@ class TimeSOCP:
         coriolis_vals = np.zeros((self._k, self._tau_l.shape[0]))
         gravity_vals = np.zeros((self._k, self._tau_l.shape[0]))
         q_prime_dot_q_prime_vals = np.zeros(self._k)
-        q_prime_vals = np.zeros((self._k, self._qd_u.shape[0]))
-        q_double_prime_vals = np.zeros((self._k, self._qd_u.shape[0]))
+        q_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
+        q_double_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
 
         for i in range(self._k):
             s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
@@ -176,7 +173,7 @@ class TimeSOCP:
         self._inertia_ds_params.value = inertia_ds_vals
         self._coriolis_params.value = coriolis_vals
         self._gravity_params.value = gravity_vals
-        self._q_prime_dot_q_prime_params.value = q_prime_dot_q_prime_vals
+        # self._q_prime_dot_q_prime_params.value = q_prime_dot_q_prime_vals
         self._q_prime_params.value = q_prime_vals
         self._q_double_prime_params.value = q_double_prime_vals
 
@@ -244,9 +241,9 @@ class TimeSOCP:
         constr.append(cp.SOC(rhs_conic, lhs_conic, axis=1))
 
         # enforcing (symmetric) velocity constraints
-        lhs_vel = cp.multiply(self._b[:-1], self._q_prime_dot_q_prime_params)
-        rhs_vel = np.sum(np.square(self._qd_u))
-        constr.append(lhs_vel <= rhs_vel)
+        # lhs_vel = cp.multiply(self._b[:-1], self._q_prime_dot_q_prime_params)
+        # rhs_vel = np.sum(np.square(self._qd_u))
+        # constr.append(lhs_vel <= rhs_vel)
 
         # enforce acceleration constraints
         equation = 0.5 * cp.multiply(

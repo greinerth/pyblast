@@ -50,13 +50,11 @@ def main() -> None:
 
     dynamics = PandaDynamics(PandaRobot())
 
-    qd_u = dynamics.robot.joint_velocity_limits
     qdd_u = dynamics.robot.joint_acceleration_limits
     qdd_l = -qdd_u
     tau_u = dynamics.robot.torque_limits_upper
     tau_l = dynamics.robot.torque_limits_lower
 
-    qd_u[5:] = 0
     qdd_l[5:] = 0
     qdd_u[5:] = 0
 
@@ -138,7 +136,7 @@ def main() -> None:
             )
             hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
 
-        blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+        blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
 
         spp_opt, topt = blast.solve(
             bspline_degree,

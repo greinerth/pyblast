@@ -173,7 +173,7 @@ def main() -> None:
                 )
                 hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
 
-            blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+            blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
 
             spp_opt, topt = blast.solve(
                 bspline_degree,
@@ -198,6 +198,7 @@ def main() -> None:
             time = np.linspace(0, topt.time, args.nsamples)
             blast_effort_desired = np.zeros((4, args.nsamples))
             blast_effort = np.zeros((4, args.nsamples))
+            qdd_profile = np.zeros((4, args.nsamples))
 
             for i, s in enumerate(svals):
                 tau_desired = blast_ctrl.tau(s)[0]
@@ -206,9 +207,10 @@ def main() -> None:
                 qd = blast_ctrl.qd(s)[0]
                 qdd = blast_ctrl.qdd(s)[0]
                 tau = dynamics.tau(q, qd, qdd)
+                qdd_profile[:, i] = qdd[:4]
                 blast_effort[:, i] = tau[:4]
 
-            fig0, ax0 = plt.subplots(2, 1, figsize=(10, 12))
+            fig0, ax0 = plt.subplots(3, 1, figsize=(10, 12))
             for j in range(4):
                 ax0[1].plot(
                     time,
@@ -234,6 +236,39 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
+                ax0[2].plot(
+                    time,
+                    qdd_profile[j, :],
+                    label=f"Joint {j + 1}",
+                    linewidth=2.0,
+                )
+                ax0[2].fill_between(
+                    time,
+                    1.0,
+                    qdd_profile[j, :],
+                    where=(qdd_profile[j, :] > qdd_u[j]),
+                    color="r",
+                    alpha=0.1,
+                    interpolate=True,
+                )
+                ax0[2].fill_between(
+                    time,
+                    -1.0,
+                    qdd_profile[j, :],
+                    where=(qdd_profile[j, :] < qdd_l[j]),
+                    color="r",
+                    alpha=0.1,
+                    interpolate=True,
+                )
+                ax0[2].fill_between(
+                    time,
+                    -1.0,
+                    blast_effort[j, :],
+                    where=(blast_effort[j, :] < tau_l[j]),
+                    color="r",
+                    alpha=0.1,
+                    interpolate=True,
+                )
             b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             sdot = np.sqrt(b)
 
@@ -241,7 +276,10 @@ def main() -> None:
             ax0[1].set_ylabel("Torque [Nm]", fontsize=15)
             ax0[1].grid()
             ax0[1].legend()
-
+            ax0[2].set_xlabel("Time [s]", fontsize=15)
+            ax0[2].set_ylabel(r"Acceleration [$rad/s^2$]", fontsize=15)
+            ax0[2].grid()
+            ax0[2].legend()
             ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
             # svals = np.linspace(0, 1, args.nconfigs)
             # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))

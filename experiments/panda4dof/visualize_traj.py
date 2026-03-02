@@ -288,9 +288,11 @@ def main() -> None:
             ax0[1].set_xlabel("Time [s]", fontsize=15)
             ax0[1].set_ylabel("Torque [Nm]", fontsize=15)
             ax0[1].grid()
-            ax0[1].legend(loc="lower right")
+            ax0[1].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
             ax0[2].set_xlabel("Time [s]", fontsize=15)
-            ax0[2].set_ylabel(r"Acceleration [$rad/s^2$]", fontsize=15)
+            ax0[2].set_ylabel(
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
+            )
             ax0[2].grid()
             # ax0[2].legend(loc="lower right")
             ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
@@ -466,9 +468,11 @@ def main() -> None:
             ax1[0].set_xlabel("Time [s]", fontsize=15)
             ax1[0].set_ylabel("Torque [Nm]", fontsize=15)
             ax1[0].grid()
-            ax1[0].legend(loc="lower right")
+            ax1[0].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
             ax1[1].set_xlabel("Time [s]", fontsize=15)
-            ax1[1].set_ylabel(r"Acceleration [$rad/s^2$]", fontsize=15)
+            ax1[1].set_ylabel(
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
+            )
             ax1[1].grid()
             # ax1[1].legend(loc="lower right")
             # fig0.suptitle("BLAST Joint Efforts")

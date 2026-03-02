@@ -212,12 +212,12 @@ def main() -> None:
 
             fig0, ax0 = plt.subplots(3, 1, figsize=(10, 12))
             for j in range(4):
-                ax0[1].plot(
+                line = ax0[1].plot(
                     time,
                     blast_effort[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
-                )
+                )[0]
                 ax0[1].fill_between(
                     time,
                     1.0,
@@ -236,11 +236,18 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
+                ax0[1].axhline(
+                    tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax0[1].axhline(
+                    tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
                 ax0[2].plot(
                     time,
                     qdd_profile[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
+                    color=line.get_color(),
                 )
                 ax0[2].fill_between(
                     time,
@@ -269,23 +276,29 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
+                ax0[2].axhline(
+                    qdd_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax0[2].axhline(
+                    qdd_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
             b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             sdot = np.sqrt(b)
 
             ax0[1].set_xlabel("Time [s]", fontsize=15)
             ax0[1].set_ylabel("Torque [Nm]", fontsize=15)
             ax0[1].grid()
-            ax0[1].legend()
+            ax0[1].legend(loc="lower right")
             ax0[2].set_xlabel("Time [s]", fontsize=15)
             ax0[2].set_ylabel(r"Acceleration [$rad/s^2$]", fontsize=15)
             ax0[2].grid()
-            ax0[2].legend()
+            # ax0[2].legend(loc="lower right")
             ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
             # svals = np.linspace(0, 1, args.nconfigs)
             # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             # sdot = np.sqrt(b)
             # ax0[0].scatter(svals, sdot, color="b", marker="o")
-            ax0[0].axhline(sdot_max, color="k", linestyle="--", linewidth=2.0)
+            ax0[0].axhline(sdot_max, color="b", linestyle="--", linewidth=2.0)
             ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
             ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
             ax0[0].grid()
@@ -382,16 +395,18 @@ def main() -> None:
                 )
                 tau = dynamics.tau(q_s, qd_s, qdd_s)
                 scp_effort[:, i] = tau[:4]
+                qdd_profile[:, i] = qdd_s[:4]
 
-            fig1, ax1 = plt.subplots(1, 1, figsize=(10, 6))
+            fig1, ax1 = plt.subplots(2, 1, figsize=(10, 6))
             for j in range(4):
-                ax1.plot(
+                line = ax1[0].plot(
                     time,
                     scp_effort[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
-                )
-                ax1.fill_between(
+                )[0]
+
+                ax1[0].fill_between(
                     time,
                     1.0,
                     scp_effort[j, :],
@@ -400,7 +415,7 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
-                ax1.fill_between(
+                ax1[0].fill_between(
                     time,
                     -1.0,
                     scp_effort[j, :],
@@ -409,11 +424,53 @@ def main() -> None:
                     alpha=0.1,
                     interpolate=True,
                 )
+                ax1[1].plot(
+                    time,
+                    qdd_profile[j, :],
+                    label=f"Joint {j + 1}",
+                    linewidth=2.0,
+                    color=line.get_color(),
+                )
+                ax1[1].fill_between(
+                    time,
+                    1.0,
+                    qdd_profile[j, :],
+                    where=(qdd_profile[j, :] > qdd_u[j]),
+                    color="r",
+                    alpha=0.1,
+                    interpolate=True,
+                )
+                ax1[1].fill_between(
+                    time,
+                    -1.0,
+                    qdd_profile[j, :],
+                    where=(qdd_profile[j, :] < qdd_l[j]),
+                    color="r",
+                    alpha=0.1,
+                    interpolate=True,
+                )
 
-            ax1.set_xlabel("Time [s]", fontsize=15)
-            ax1.set_ylabel("Torque [Nm]", fontsize=15)
-            ax1.grid()
-            ax1.legend()
+                ax1[0].axhline(
+                    tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax1[0].axhline(
+                    tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax1[1].axhline(
+                    qdd_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax1[1].axhline(
+                    qdd_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
+                )
+
+            ax1[0].set_xlabel("Time [s]", fontsize=15)
+            ax1[0].set_ylabel("Torque [Nm]", fontsize=15)
+            ax1[0].grid()
+            ax1[0].legend(loc="lower right")
+            ax1[1].set_xlabel("Time [s]", fontsize=15)
+            ax1[1].set_ylabel(r"Acceleration [$rad/s^2$]", fontsize=15)
+            ax1[1].grid()
+            # ax1[1].legend(loc="lower right")
             # fig0.suptitle("BLAST Joint Efforts")
             # fig1.suptitle("SCP Joint Efforts")
             fig0.tight_layout()

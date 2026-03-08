@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from multiprocessing import Pool, cpu_count
 from typing import Any
@@ -21,6 +22,8 @@ from scipy.sparse import (
 )
 
 from .basetrajectory import BaseTrajectory
+
+logger = logging.getLogger(__name__)
 
 
 def get_design_vector(
@@ -393,6 +396,10 @@ class CtrlPointOpt:
         self._x0: np.ndarray[float]
         self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
+        # self._polytopes: (
+        #     list[np.ndarray[float, float]] | tuple[np.ndarray[float, float]]
+        # ) = cvx_polytopes
+        # self._ctrlpoint_map: dict[int, list[int]] = {}
 
         self.update_problem(
             degree,
@@ -526,14 +533,22 @@ class CtrlPointOpt:
         blocks: list[spmatrix] = []
         rhs: list[np.ndarray[float]] = []
 
+        # self._ctrlpoint_map = {}
         # assign the constraints
-        for cvx_set in cvx_polytopes:
-            _amat = cvx_set[:, :-1]
-            _bvec = -cvx_set[:, -1]
-            lhs = np.sum(_amat[:, None, :] * ctrlpoints[None, :, :], axis=-1)
-            msk = np.logical_and.reduce(lhs <= _bvec[:, None], axis=0)
-            idx = np.where(msk)[0]
+        for i, cvx_set in enumerate(cvx_polytopes):
+            # Deterministic assignment based on B-Spline properties
+            # We assume that the control points are distributed such that
+            # P_i covers indices [i*degree, (i+2)*degree)
+            start_idx = i * degree
+            end_idx = (i + 2) * degree
+            idx = np.arange(start_idx, end_idx)
+
             for j in range(idx.shape[0]):
+                # keep track of which control points are assigned to which convex set
+                # in order to perform projection if needed
+                # element = self._ctrlpoint_map.get(idx[j], [])
+                # element.append(i)
+                # self._ctrlpoint_map[idx[j]] = element
                 block, _rhs = _get_constr_block(
                     cvx_set,
                     idx[j],
@@ -614,6 +629,44 @@ class CtrlPointOpt:
         res = self._problem.solve(raise_error=True)
         self._x0 = res.x
         self._y0 = res.y
+        # ctrlpoints = np.reshape(res.x, (-1, self._waypoints.shape[1]), "C")
+        # flagged = np.zeros((ctrlpoints.shape[0],), dtype=bool)
+
+        # for i in range(ctrlpoints.shape[0]):
+        #     if (element := self._ctrlpoint_map.get(i, None)) is not None:
+        #         poly = np.concatenate([self._polytopes[e] for e in element], axis=0)
+        #         amat = poly[:, :-1]
+        #         bvec = -poly[:, -1]
+        #         lhs = amat @ ctrlpoints[i]
+        #         msk = np.logical_and.reduce(lhs <= bvec)
+        #         if not msk.any():
+        #             # msg = f"Control point {i} violates convex set after optimization!"
+        #             # logger.warning(msg)
+        #             flagged[i] = True
+
+        # idx = np.where(flagged)[0]
+        # for i in range(idx.shape[0]):
+        #     element = self._ctrlpoint_map.get(idx[i], None)
+        #     if element is not None:
+        #         poly = np.concatenate([self._polytopes[e] for e in element], axis=0)
+        #         amat = poly[:, :-1]
+        #         bvec = -poly[:, -1]
+        #         # project control point back to convex set if it violates the constraints
+        #         # by solving a QP with identity cost and the violated convex set as constraint
+        #         prob = osqp.OSQP()
+        #         prob.setup(
+        #             P=eye(amat.shape[1], format="csc"),
+        #             q=-ctrlpoints[idx[i]],
+        #             A=csc_matrix(amat),
+        #             l=-np.inf * np.ones_like(bvec),
+        #             u=bvec,
+        #             verbose=False,
+        #             polish=True,
+        #         )
+        #         res = prob.solve()
+        #         if res.x is not None:
+        #             ctrlpoints[idx[i]] = res.x
+        # self._x0 = np.ravel(ctrlpoints, "C")
         return res
 
     def update_bfunc(

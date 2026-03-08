@@ -193,7 +193,7 @@ def main() -> None:
     qdd_l = np.array([-5, -5, -9])
     qdd_u = np.array([5, 5, 15])
 
-    S = fpp.SafeSet(L, U, solver="MOSEK")
+    S = fpp.SafeSet(L, U, solver="CLARABEL")
     T = village_side + 1  # traversal time
 
     discrete_planner = S.G.shortest_path(p_term)[0]
@@ -234,8 +234,13 @@ def main() -> None:
         solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
+        # k_collocation=len(safe_polytopes) * 8,
         # verbose=True,
-        osqp_settings={"verbose": False, "polish": True},
+        osqp_settings={
+            "verbose": False,
+            "polish": True,
+            # "scaling": 1,
+        },
         time_threshold=timevar,
         gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
@@ -437,6 +442,7 @@ def main() -> None:
     plotter.add_points(
         blast_traj, color="black", point_size=5, render_points_as_spheres=True
     )
+
     plotter.add_points(
         blast_traj[None, 0], color="red", point_size=15, render_points_as_spheres=True
     )

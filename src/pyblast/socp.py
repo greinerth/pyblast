@@ -153,7 +153,7 @@ class TimeSOCP:
         inertia_ds_vals = np.zeros((self._k, self._tau_l.shape[0]))
         coriolis_vals = np.zeros((self._k, self._tau_l.shape[0]))
         gravity_vals = np.zeros((self._k, self._tau_l.shape[0]))
-        q_prime_dot_q_prime_vals = np.zeros(self._k)
+        # q_prime_dot_q_prime_vals = np.zeros(self._k)
         q_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
         q_double_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
 
@@ -164,9 +164,9 @@ class TimeSOCP:
             coriolis_vals[i, :] = coriolis
             gravity_vals[i, :] = gravity
 
-            q_prime_dot_q_prime_vals[i] = np.sum(
-                np.square(self._trajectory.ds(self._s[i]))
-            )
+            # q_prime_dot_q_prime_vals[i] = np.sum(
+            #     np.square(self._trajectory.ds(self._s[i]))
+            # )
             q_prime_vals[i, :] = self._trajectory.ds(s_k_plus_1_div_2)
             q_double_prime_vals[i, :] = self._trajectory.dds(s_k_plus_1_div_2)
 

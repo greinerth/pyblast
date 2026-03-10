@@ -18,6 +18,7 @@ from scipy.sparse import (
     hstack,
     kron,
     spmatrix,
+    triu,
     vstack,
 )
 
@@ -717,15 +718,16 @@ class CtrlPointOpt:
 
         # print(pmat.shape)
 
-        self._problem.setup(
-            P=pmat,
-            q=dvec,
-            A=self._amat,
-            l=self._lb,
-            u=self._ub,
-            **self._osqp_settings,
-        )
-        self._problem.warm_start(x=self._x0, y=self._y0)
+        # self._problem.setup(
+        #     P=pmat,
+        #     q=dvec,
+        #     A=self._amat,
+        #     l=self._lb,
+        #     u=self._ub,
+        #     **self._osqp_settings,
+        # )
+        self._problem.update(Px=triu(pmat).data, q=dvec)
+        # self._problem.warm_start(x=self._x0, y=self._y0)
         return self
 
 

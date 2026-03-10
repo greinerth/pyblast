@@ -286,7 +286,6 @@ def main() -> None:
             ax0[offset].set_xlabel("Time [s]", fontsize=15)
             ax0[offset].set_ylabel("Torque [Nm]", fontsize=15)
             ax0[offset].grid()
-            ax0[offset].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
             ax0[offset + 1].set_xlabel("Time [s]", fontsize=15)
             ax0[offset + 1].set_ylabel(
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
@@ -294,16 +293,24 @@ def main() -> None:
             ax0[offset + 1].grid()
             # ax0[2].legend(loc="lower right")
             if args.show_path_velocity:
-                ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
+                ax0[0].plot(svals, sdot, color="black", linewidth=2.0)
                 # svals = np.linspace(0, 1, args.nconfigs)
                 # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
                 # sdot = np.sqrt(b)
                 # ax0[0].scatter(svals, sdot, color="b", marker="o")
-                ax0[0].axhline(sdot_max, color="b", linestyle="--", linewidth=2.0)
+                ax0[0].axhline(sdot_max, color="black", linestyle="--", linewidth=2.0)
                 ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
                 ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
                 ax0[0].grid()
 
+            handles, labels = ax0[offset].get_legend_handles_labels()
+            ax0[offset + 1].legend(
+                handles,
+                labels,
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.3),
+                ncol=4,
+            )
             path = Path(args.image_dir) / "blast"
 
             if not Path(path).exists():
@@ -467,7 +474,6 @@ def main() -> None:
             ax1[0].set_xlabel("Time [s]", fontsize=15)
             ax1[0].set_ylabel("Torque [Nm]", fontsize=15)
             ax1[0].grid()
-            ax1[0].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
             ax1[1].set_xlabel("Time [s]", fontsize=15)
             ax1[1].set_ylabel(
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
@@ -476,6 +482,14 @@ def main() -> None:
             # ax1[1].legend(loc="lower right")
             # fig0.suptitle("BLAST Joint Efforts")
             # fig1.suptitle("SCP Joint Efforts")
+            handles, labels = ax1[0].get_legend_handles_labels()
+            ax1[1].legend(
+                handles,
+                labels,
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.3),
+                ncol=4,
+            )
             fig0.tight_layout()
             fig1.tight_layout()
 

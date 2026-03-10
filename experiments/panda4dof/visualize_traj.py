@@ -48,6 +48,11 @@ def main() -> None:
         default=256,
         help="Number of samples for joint effort visualization",
     )
+    parser.add_argument(
+        "--show-path-velocity",
+        action="store_true",
+        help="Show path velocity in the visualization",
+    )
     parser.add_argument("--image-dir", type=str, default="images")
 
     args = parser.parse_args()
@@ -195,102 +200,109 @@ def main() -> None:
                 qdd_profile[:, i] = qdd[:4]
                 blast_effort[:, i] = tau[:4]
 
-            fig0, ax0 = plt.subplots(3, 1, figsize=(10, 12))
+            fig0, ax0 = (
+                plt.subplots(3, 1, figsize=(10, 12))
+                if args.show_path_velocity
+                else plt.subplots(2, 1, figsize=(10, 6))
+            )
+            offset = int(args.show_path_velocity)
+
             for j in range(4):
-                line = ax0[1].plot(
+                line = ax0[offset].plot(
                     time,
                     blast_effort[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                 )[0]
 
-                ax0[1].fill_between(
+                ax0[offset].fill_between(
                     time,
                     0,
                     1,
                     where=blast_effort[j, :] > tau_u[j],
                     color="gray",
                     alpha=0.5,
-                    transform=ax0[1].get_xaxis_transform(),
+                    transform=ax0[offset].get_xaxis_transform(),
                 )
 
-                ax0[1].fill_between(
+                ax0[offset].fill_between(
                     time,
                     0,
                     1,
                     where=blast_effort[j, :] < tau_l[j],
                     color="gray",
                     alpha=0.5,
-                    transform=ax0[1].get_xaxis_transform(),
+                    transform=ax0[offset].get_xaxis_transform(),
                 )
-                ax0[1].axhline(
+                ax0[offset].axhline(
                     tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
                 )
-                ax0[1].axhline(
+                ax0[offset].axhline(
                     tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
                 )
-                ax0[2].plot(
+                ax0[offset + 1].plot(
                     time,
                     qdd_profile[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                     color=line.get_color(),
                 )
-                ax0[2].fill_between(
+                ax0[offset].fill_between(
                     time,
                     0,
                     1,
                     where=(qdd_profile[j, :] > qdd_u[j]),
                     color="r",
                     alpha=0.5,
-                    transform=ax0[2].get_xaxis_transform(),
+                    transform=ax0[offset + 1].get_xaxis_transform(),
                 )
-                ax0[2].fill_between(
+                ax0[offset + 1].fill_between(
                     time,
                     0,
                     1,
                     where=(qdd_profile[j, :] < qdd_l[j]),
                     color="r",
                     alpha=0.5,
-                    transform=ax0[2].get_xaxis_transform(),
+                    transform=ax0[offset + 1].get_xaxis_transform(),
                 )
-                ax0[2].fill_between(
+                ax0[offset + 1].fill_between(
                     time,
                     0,
                     1,
                     where=(blast_effort[j, :] < tau_l[j]),
                     color="r",
                     alpha=0.5,
-                    transform=ax0[2].get_xaxis_transform(),
+                    transform=ax0[offset + 1].get_xaxis_transform(),
                 )
-                ax0[2].axhline(
+                ax0[offset + 1].axhline(
                     qdd_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
                 )
-                ax0[2].axhline(
+                ax0[offset + 1].axhline(
                     qdd_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
                 )
             b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
             sdot = np.sqrt(b)
 
-            ax0[1].set_xlabel("Time [s]", fontsize=15)
-            ax0[1].set_ylabel("Torque [Nm]", fontsize=15)
-            ax0[1].grid()
-            ax0[1].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
-            ax0[2].set_xlabel("Time [s]", fontsize=15)
-            ax0[2].set_ylabel(
+            ax0[offset].set_xlabel("Time [s]", fontsize=15)
+            ax0[offset].set_ylabel("Torque [Nm]", fontsize=15)
+            ax0[offset].grid()
+            ax0[offset].legend(bbox_to_anchor=(1.0, 0.5), loc="center left")
+            ax0[offset + 1].set_xlabel("Time [s]", fontsize=15)
+            ax0[offset + 1].set_ylabel(
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
             )
-            ax0[2].grid()
+            ax0[offset + 1].grid()
             # ax0[2].legend(loc="lower right")
-            ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
-            # svals = np.linspace(0, 1, args.nconfigs)
-            # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
-            # sdot = np.sqrt(b)
-            # ax0[0].scatter(svals, sdot, color="b", marker="o")
-            ax0[0].axhline(sdot_max, color="b", linestyle="--", linewidth=2.0)
-            ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
-            ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
-            ax0[0].grid()
+            if args.show_path_velocity:
+                ax0[0].plot(svals, sdot, color="b", linewidth=2.0)
+                # svals = np.linspace(0, 1, args.nconfigs)
+                # b = np.abs(np.atleast_1d(np.interp(svals, topt.s, topt.b)))
+                # sdot = np.sqrt(b)
+                # ax0[0].scatter(svals, sdot, color="b", marker="o")
+                ax0[0].axhline(sdot_max, color="b", linestyle="--", linewidth=2.0)
+                ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
+                ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
+                ax0[0].grid()
 
             path = Path(args.image_dir) / "blast"
 

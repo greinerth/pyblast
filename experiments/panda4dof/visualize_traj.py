@@ -22,21 +22,6 @@ from scsplanning import biconvex
 from pyblast import BLAST, BLASTControl
 
 
-def spectral_derivative(signal: np.ndarray[float, float], dt: float) -> np.ndarray:
-    """Compute the spectral derivative of a signal
-
-    :param signal: Original signal
-    :type signal: np.ndarray[float, float]
-    :param dt: Time step
-    :type dt: float
-    :return: Spectral derivative of the signal
-    :rtype: np.ndarray
-    """
-    f = np.fft.fft(signal, axis=1)
-    kappa = 2.0 * np.pi * np.fft.fftfreq(n=f.shape[1], d=dt)
-    return np.fft.ifft(1j * kappa[None, :] * f, axis=1).real
-
-
 def main() -> None:
     plt.style.use("science")
 
@@ -64,7 +49,7 @@ def main() -> None:
         help="Number of samples for joint effort visualization",
     )
     parser.add_argument("--image-dir", type=str, default="images")
-    parser.add_argument("--normalized-deriv-threshold", type=float, default=0.5)
+
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, force=True)
@@ -218,23 +203,25 @@ def main() -> None:
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                 )[0]
+
                 ax0[1].fill_between(
                     time,
-                    1.0,
-                    blast_effort[j, :],
-                    where=(blast_effort[j, :] > tau_u[j]),
-                    color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    0,
+                    1,
+                    where=blast_effort[j, :] > tau_u[j],
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax0[1].get_xaxis_transform(),
                 )
+
                 ax0[1].fill_between(
                     time,
-                    -1.0,
-                    blast_effort[j, :],
-                    where=(blast_effort[j, :] < tau_l[j]),
-                    color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    0,
+                    1,
+                    where=blast_effort[j, :] < tau_l[j],
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax0[1].get_xaxis_transform(),
                 )
                 ax0[1].axhline(
                     tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
@@ -251,30 +238,30 @@ def main() -> None:
                 )
                 ax0[2].fill_between(
                     time,
-                    1.0,
-                    qdd_profile[j, :],
+                    0,
+                    1,
                     where=(qdd_profile[j, :] > qdd_u[j]),
                     color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    alpha=0.5,
+                    transform=ax0[2].get_xaxis_transform(),
                 )
                 ax0[2].fill_between(
                     time,
-                    -1.0,
-                    qdd_profile[j, :],
+                    0,
+                    1,
                     where=(qdd_profile[j, :] < qdd_l[j]),
                     color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    alpha=0.5,
+                    transform=ax0[2].get_xaxis_transform(),
                 )
                 ax0[2].fill_between(
                     time,
-                    -1.0,
-                    blast_effort[j, :],
+                    0,
+                    1,
                     where=(blast_effort[j, :] < tau_l[j]),
                     color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    alpha=0.5,
+                    transform=ax0[2].get_xaxis_transform(),
                 )
                 ax0[2].axhline(
                     qdd_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
@@ -410,21 +397,21 @@ def main() -> None:
 
                 ax1[0].fill_between(
                     time,
-                    1.0,
-                    scp_effort[j, :],
+                    0,
+                    1,
                     where=(scp_effort[j, :] > tau_u[j]),
-                    color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax1[0].get_xaxis_transform(),
                 )
                 ax1[0].fill_between(
                     time,
-                    -1.0,
-                    scp_effort[j, :],
+                    0,
+                    1,
                     where=(scp_effort[j, :] < tau_l[j]),
-                    color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax1[0].get_xaxis_transform(),
                 )
                 ax1[1].plot(
                     time,
@@ -435,21 +422,21 @@ def main() -> None:
                 )
                 ax1[1].fill_between(
                     time,
-                    1.0,
-                    qdd_profile[j, :],
+                    0,
+                    1,
                     where=(qdd_profile[j, :] > qdd_u[j]),
                     color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    alpha=0.25,
+                    transform=ax1[1].get_xaxis_transform(),
                 )
                 ax1[1].fill_between(
                     time,
-                    -1.0,
-                    qdd_profile[j, :],
+                    0,
+                    1,
                     where=(qdd_profile[j, :] < qdd_l[j]),
                     color="r",
-                    alpha=0.1,
-                    interpolate=True,
+                    alpha=0.25,
+                    transform=ax1[1].get_xaxis_transform(),
                 )
 
                 ax1[0].axhline(

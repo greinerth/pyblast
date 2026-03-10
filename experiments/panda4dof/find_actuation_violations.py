@@ -248,7 +248,9 @@ def main() -> None:
             nscp_trials,
             sorted(scp_flagged_trials),
         )
-        intersection = set(blast_flagged_trials).intersection(set(scp_flagged_trials))
+        intersection = list(
+            set(blast_flagged_trials).intersection(set(scp_flagged_trials))
+        )
         logging.info("Intersection of flagged trials: %s", sorted(intersection))
 
 

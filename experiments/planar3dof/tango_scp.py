@@ -247,8 +247,8 @@ def main() -> None:
     idx = prune_convex_hulls(hulls, iou_thresh=0.9, intersection_thresh=0.1)
     hulls = hulls[idx]
 
-    source = lb + 0.1  # np.sum(amat_source * alphas_source[:, None], axis=0)
-    target = ub - 0.1  # np.sum(amat_target * alphas_target[:, None], axis=u)
+    source = lb + 0.5  # np.sum(amat_source * alphas_source[:, None], axis=0)
+    target = ub - 0.5  # np.sum(amat_target * alphas_target[:, None], axis=u)
 
     planner = SimplePlanner(hulls)
     planner.solve_spp(source, target, solver="MOSEK", rounding=False)
@@ -315,7 +315,6 @@ def main() -> None:
 
     blast = BLAST(
         robot_dynamics,
-        robot_dynamics.robot.joint_velocity_limits,
         -robot_dynamics.robot.joint_acceleration_limits,
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
@@ -484,7 +483,7 @@ def main() -> None:
         mesh_blast,
         render_lines_as_tubes=True,
         color="cyan",
-        line_width=5,
+        line_width=8,
         opacity=1.0,
     )
     mesh_bezier = pv.lines_from_points(bezier_lines)
@@ -492,7 +491,7 @@ def main() -> None:
         mesh_bezier,
         render_lines_as_tubes=True,
         color="orange",
-        line_width=5,
+        line_width=8,
         opacity=1.0,
     )
     plotter.add_mesh(cube, opacity=0.25, show_edges=True, color="gray", line_width=5)
@@ -509,14 +508,18 @@ def main() -> None:
         plotter,
         bezier_lines,
         [robot_dynamics.robot.l1, robot_dynamics.robot.l2, robot_dynamics.robot.l3],
-        color=pv.Color([1.0, 0.64, 0.0, 0.5]),
-        jcolor=pv.Color([0.0, 0.0, 0.0, 0.5]),
+        color=pv.Color([1.0, 0.64, 0.0, 0.125]),
+        jcolor=pv.Color([0.0, 0.0, 0.0, 0.125]),
+        start_color=pv.Color([1.0, 0.64, 0.0, 1.0]),
+        end_color=pv.Color([1.0, 0.64, 0.0, 1.0]),
+        jcolor_start=pv.Color([0.0, 0.0, 0.0, 1.0]),
+        jcolor_end=pv.Color([0.0, 0.0, 0.0, 1.0]),
     )
     coords = np.zeros((bezier_lines.shape[0], 3))
     for i in range(coords.shape[0]):
         coords[i, :-1] = robot_dynamics.robot.fk(bezier_lines[i])
 
-    plotter.add_lines(coords, connected=True, color="black", width=1)
+    plotter.add_lines(coords, connected=True, color="black", width=2)
     plotter.add_points(
         coords[None, 0], render_points_as_spheres=True, point_size=8, color="red"
     )
@@ -537,14 +540,18 @@ def main() -> None:
         plotter,
         lines_blast,
         [robot_dynamics.robot.l1, robot_dynamics.robot.l2, robot_dynamics.robot.l3],
-        color=pv.Color([0.0, 1.0, 1.0, 0.5]),
-        jcolor=pv.Color([0.0, 0.0, 0.0, 0.5]),
+        color=pv.Color([0.0, 1.0, 1.0, 0.125]),
+        jcolor=pv.Color([0.0, 0.0, 0.0, 0.125]),
+        start_color=pv.Color([0.0, 1.0, 1.0, 1.0]),
+        end_color=pv.Color([0.0, 1.0, 1.0, 1.0]),
+        jcolor_start=pv.Color([0.0, 0.0, 0.0, 1.0]),
+        jcolor_end=pv.Color([0.0, 0.0, 0.0, 1.0]),
     )
     coords = np.zeros((lines_blast.shape[0], 3))
     for i in range(coords.shape[0]):
         coords[i, :-1] = robot_dynamics.robot.fk(lines_blast[i])
 
-    plotter.add_lines(coords, connected=True, color="black", width=1)
+    plotter.add_lines(coords, connected=True, color="black", width=2)
     plotter.add_points(
         coords[None, 0], render_points_as_spheres=True, point_size=8, color="red"
     )

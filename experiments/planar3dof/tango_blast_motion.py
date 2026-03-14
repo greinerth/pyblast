@@ -190,7 +190,6 @@ if __name__ == "__main__":
 
     blast = BLAST(
         robot_dynamics,
-        robot_dynamics.robot.joint_velocity_limits,
         -robot_dynamics.robot.joint_acceleration_limits,
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,

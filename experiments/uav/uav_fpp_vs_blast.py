@@ -10,6 +10,7 @@ import numpy as np
 import pyvista as pv
 from fastpathplanning.bezier import BezierCurve, CompositeBezierCurve
 from fastpathplanning.polygonal import iterative_planner
+from fastpathplanning.smooth import seq_conv_prog
 from scipy.integrate import quad, quad_vec
 from uav_blast import (
     UAVDynamics,
@@ -26,6 +27,39 @@ from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
+
+
+def plan(
+    S,
+    p_init,
+    p_term,
+    T,
+    alpha,
+    box_seq,
+    traj,
+    der_init: dict | None = None,
+    der_term: dict | None = None,
+    init_times=None,
+) -> CompositeBezierCurve | None:
+    # Fix box sequence.
+    L = np.array([S.B.boxes[i].l for i in box_seq])
+    U = np.array([S.B.boxes[i].u for i in box_seq])
+
+    # Boundary conditions.
+    initial = {0: p_init} | der_init
+    final = {0: p_term} | der_term
+
+    # Initialize transition times.
+    if init_times is not None:
+        trav_times = init_times(traj, T)
+    else:
+        trav_times = np.linalg.norm(traj[1:] - traj[:-1], axis=1)
+        trav_times *= T / sum(trav_times)
+
+    alpha = {i + 1: ai for i, ai in enumerate(alpha)}
+    path, _ = seq_conv_prog(L, U, trav_times, alpha, initial, final, False)
+
+    return path
 
 
 def main() -> None:
@@ -193,7 +227,7 @@ def main() -> None:
     qdd_l = np.array([-5, -5, -9])
     qdd_u = np.array([5, 5, 15])
 
-    S = fpp.SafeSet(L, U, solver="MOSEK")
+    S = fpp.SafeSet(L, U, solver="CLARABEL")
     T = village_side + 1  # traversal time
 
     discrete_planner = S.G.shortest_path(p_term)[0]
@@ -218,7 +252,7 @@ def main() -> None:
 
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
-    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    blast = BLAST(uav_dynamics, qdd_l, qdd_u, tau_l, tau_u)
     t0 = default_timer()
     bspline, socp = blast.solve(
         degree,
@@ -234,8 +268,13 @@ def main() -> None:
         solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
+        # k_collocation=len(safe_polytopes) * 8,
         # verbose=True,
-        osqp_settings={"verbose": False, "polish": True},
+        osqp_settings={
+            "verbose": False,
+            "polish": True,
+            # "scaling": 1,
+        },
         time_threshold=timevar,
         gamma_0_scale=gamma_scale,
         lambda_smooth=lambda_smooth,
@@ -307,16 +346,17 @@ def main() -> None:
     der_term = der_init  # final conditions for derivatives
     t0 = default_timer()
 
-    p: CompositeBezierCurve | None = fpp.plan(
+    p: CompositeBezierCurve | None = plan(
         S,
         p_init,
         p_term,
         T,
         alpha,
+        box_seq,
+        traj,
         der_init,
         der_term,
         init_times=init_times,
-        verbose=True,
     )
     dt_scp = default_timer() - t0
 
@@ -437,6 +477,7 @@ def main() -> None:
     plotter.add_points(
         blast_traj, color="black", point_size=5, render_points_as_spheres=True
     )
+
     plotter.add_points(
         blast_traj[None, 0], color="red", point_size=15, render_points_as_spheres=True
     )

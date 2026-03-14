@@ -201,7 +201,6 @@ def main() -> None:
 
     blast = BLAST(
         Particle3D(mass),
-        v_upper,
         a_lower,
         a_upper,
         tau_lower,
@@ -219,6 +218,7 @@ def main() -> None:
         osqp_settings={"verbose": False, "polishing": True},
         sdot_max=0.15,
         solver="MOSEK",
+        # max_iter=10,
     )
     dt_blast = default_timer() - t0
 

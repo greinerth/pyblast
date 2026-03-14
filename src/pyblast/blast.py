@@ -37,8 +37,6 @@ class BLAST:
     """Perform Biconvex Limit-Aware System Traversal (BLAST)
     :param dynamics: System dynamics
     :type dynamics: BaseDynamics
-    :param qd_u: Upper velocity limit (symmetric velocity limits assumed)
-    :type qd_u: np.ndarray[float]
     :param qdd_l: Lower acceleration bound
     :type qdd_l: np.ndarray[float]
     :param qdd_u: Upper acceleration bound
@@ -52,7 +50,7 @@ class BLAST:
     def __init__(
         self,
         dynamics: BaseDynamics,
-        qd_u: np.ndarray[float],
+        # qd_u: np.ndarray[float],
         qdd_l: np.ndarray[float],
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
@@ -61,7 +59,7 @@ class BLAST:
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
-        self._qd_u: np.ndarray[float] = qd_u
+        # self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
@@ -88,7 +86,7 @@ class BLAST:
         lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
-        sdot_max: float = 0.25,
+        sdot_max: float = 1.0,
         osqp_settings: dict[str, Any] | None = None,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
@@ -126,7 +124,7 @@ class BLAST:
         :type sdot_start: float, optional
         :param sdot_final: Final velocity of time optimal path, defaults to 0.0
         :type sdot_final: float, optional
-        :param sdot_max: Maximum velocity of time optimal path, defaults to 0.25
+        :param sdot_max: Maximum velocity of time optimal path, defaults to 0.1
         :type sdot_max: float, optional
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
@@ -158,7 +156,7 @@ class BLAST:
 
         timeopt = TimeSOCP(
             k_collocation,
-            self._qd_u,
+            # self._qd_u,
             self._qdd_l,
             self._qdd_u,
             self._tau_l,

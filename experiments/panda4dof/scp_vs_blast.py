@@ -143,8 +143,8 @@ def scp_path_length(t: float, bezier: BezierCurve) -> float:
 
 
 def main() -> None:
-    rng = np.random.default_rng(260120262117)
-
+    # rng = np.random.default_rng(260120262117)
+    rng = np.random.default_rng(2602031237)
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--planner-path",
@@ -303,12 +303,11 @@ def main() -> None:
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
-        qd_u = robot.joint_velocity_limits
         qdd_l = -robot.joint_acceleration_limits
         qdd_u = robot.joint_acceleration_limits
         tau_l = robot.torque_limits_lower
         tau_u = robot.torque_limits_upper
-        qd_u[5:] = 0
+
         qdd_l[5:] = 0
         qdd_u[5:] = 0
         # tau_l[5:] = 0
@@ -389,7 +388,6 @@ def main() -> None:
                         )
                         blast = BLAST(
                             robot_dynamics,
-                            qd_u,
                             qdd_l,
                             qdd_u,
                             tau_l,
@@ -453,13 +451,13 @@ def main() -> None:
                             # blast_desired_actuation = blast_ctrl.tau(
                             #     np.linspace(0, 1.0, args.n_points)
                             # )
-                            jacs = np.zeros((blast_trajectory.shape[0], 3, 4))
+                            jacs = np.zeros((blast_trajectory.shape[0], 6, 4))
 
                             for j in range(blast_trajectory.shape[0]):
                                 config_in = np.concatenate([blast_trajectory[j], PAD])
                                 jacs[j] = robot.compute_jacobian(
                                     config_in, "panda_link5"
-                                )[:3, :4]
+                                )[:6, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             blast_riemannian_metric = np.min(
@@ -648,7 +646,7 @@ def main() -> None:
                             #     )
                             # scp_actuation = np.array(scp_actuation)
 
-                            jacs = np.zeros((bezier_traj.shape[0], 3, 4))
+                            jacs = np.zeros((bezier_traj.shape[0], 6, 4))
 
                             for j in range(bezier_traj.shape[0]):
                                 config_in = np.concatenate(
@@ -659,7 +657,7 @@ def main() -> None:
                                 )
                                 jacs[j] = robot.compute_jacobian(
                                     config_in.reshape(-1), "panda_link5"
-                                )[:3, :4]
+                                )[:6, :4]
                             # metric = np.linalg.det(jacs @ jacs.transpose(0, 2, 1))
 
                             scp_riemannian_metric = np.min(

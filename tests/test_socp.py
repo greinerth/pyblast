@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.spatial import ConvexHull
 from test_bsplineopt import _bfunc
 
@@ -18,20 +19,25 @@ class Particle2D(BaseDynamics):
         del q
         return np.eye(2) * self._mass
 
-    def coriolis(self, q, dq) -> np.ndarray[float]:
+    def coriolis(
+        self, q: np.ndarray[float], dq: np.ndarray[float]
+    ) -> np.ndarray[float]:
         del q
         del dq
         return np.zeros((2,))
 
-    def gravity(self, q) -> np.ndarray[float]:
+    def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         del q
         return np.zeros((2,))
 
-    def tau(self, q, dq, ddq) -> np.ndarray[float]:
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
         del q, dq
         return self._mass * ddq
 
 
+@pytest.mark.filterwarnings("ignore::UserWarning")
 def test_socp() -> None:
     kcollocation = 100
     sdotmax = 0.1
@@ -57,7 +63,7 @@ def test_socp() -> None:
 
     socp = TimeSOCP(
         kcollocation,
-        qd_u,
+        # qd_u,
         qdd_l,
         qdd_u,
         tau_l,

@@ -10,7 +10,7 @@ from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
 
-class Particle2D(BaseDynamics):  # type: ignore[misc]
+class Particle2D(BaseDynamics):
     def __init__(self, mass: float = 1.0) -> None:
         super().__init__()
         self._mass = mass
@@ -80,30 +80,30 @@ def test_socp() -> None:
     d = socp.d
     s = socp.s
 
-    assert a.shape == (kcollocation,), (
-        f"Shape mismatch for parameter 'a'! Expected {kcollocation}, got {a.shape[0]}"
-    )
-    assert b.shape == (kcollocation + 1,), (
-        f"Shape mismatch for parameter 'b'! Expected {kcollocation + 1}, got {b.shape[0]}"
-    )
-    assert c.shape == (kcollocation + 1,), (
-        f"Shape mismatch for parameter 'c'! Expected {kcollocation + 1}, got {c.shape[0]}"
-    )
-    assert d.shape == (kcollocation,), (
-        f"Shape mismatch for parameter 'f'! Expected {kcollocation}, got {d.shape[0]}"
-    )
-    assert s.shape == (kcollocation + 1,), (
-        f"Shape mismatch for parameter 's'! Expected {kcollocation + 1}, got {s.shape[0]}"
-    )
+    assert a.shape == (
+        kcollocation,
+    ), f"Shape mismatch for parameter 'a'! Expected {kcollocation}, got {a.shape[0]}"
+    assert (
+        b.shape == (kcollocation + 1,)
+    ), f"Shape mismatch for parameter 'b'! Expected {kcollocation + 1}, got {b.shape[0]}"
+    assert (
+        c.shape == (kcollocation + 1,)
+    ), f"Shape mismatch for parameter 'c'! Expected {kcollocation + 1}, got {c.shape[0]}"
+    assert d.shape == (
+        kcollocation,
+    ), f"Shape mismatch for parameter 'f'! Expected {kcollocation}, got {d.shape[0]}"
+    assert (
+        s.shape == (kcollocation + 1,)
+    ), f"Shape mismatch for parameter 's'! Expected {kcollocation + 1}, got {s.shape[0]}"
 
     assert np.isclose(b[0], 0.0), "Initial control point should be close to zero!"
     assert np.isclose(b[-1], 0.0), "Final control point should be close to zero!"
-    assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2, (
-        "Control points except start and end should be positive!"
-    )
-    assert np.sum(b <= sdotmax) == b.shape[0], (
-        "Control points should not exceed sdotmax!"
-    )
+    assert (
+        np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2
+    ), "Control points except start and end should be positive!"
+    assert (
+        np.sum(b <= sdotmax) == b.shape[0]
+    ), "Control points should not exceed sdotmax!"
 
     assert socp.time > 0.0, "Expected time to be greater than zero!"
 

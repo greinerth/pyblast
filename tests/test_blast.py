@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.spatial import ConvexHull
 from test_socp import Particle2D
 
@@ -9,6 +10,7 @@ from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeSOCP
 
 
+@pytest.mark.filterwarnings("ignore::UserWarning")
 def test_blast() -> None:
     """Test BLAST"""
     kcollocation = 100

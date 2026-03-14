@@ -245,3 +245,7 @@ class _QP:
     @property
     def slack(self) -> np.ndarray[float]:
         return self._slack
+
+    @property
+    def projectors(self) -> list[Projector]:
+        return self._projectors

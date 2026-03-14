@@ -30,11 +30,16 @@ def test_zero_projection() -> None:
 
 def test_box_projection() -> None:
     """Test box projection"""
-    projection = BoxProjection(np.array([-1.0, -1.0]), np.array([1.0, 1.0]))
+    up = np.array([1.0, 1.0])
+    low = -up
+    projection = BoxProjection(low, up)
     x = np.array([2.0, 2.0])
     projected_s = projection(x)
     assert np.all(projected_s <= 1.0)
     assert np.all(projected_s >= -1.0)
+
+    proj = np.minimum(np.maximum(-up, x), -low)
+    np.testing.assert_equal(proj, projected_s, err_msg="Box projection failed!")
 
 
 def test_socp_projection() -> None:

@@ -163,6 +163,45 @@ def test_trajectory() -> None:
     assert result.status == 0, "Solver failed!"
     assert result.niter < 1000, "Solver did not converge!"
     assert not result.maxiter, "Solver did not converge!"
-    wp = np.reshape(result.primal, (-1, 2), "C")
-    np.testing.assert_almost_equal(wp[0], waypoints[0], decimal=4)
-    np.testing.assert_almost_equal(wp[-1], waypoints[-1], decimal=4)
+    ctrlpoints = np.reshape(result.primal, (-1, 2), "C")
+    assert ctrlpoints.shape[0] == 12, "Wrong number of control points!"
+    np.testing.assert_almost_equal(ctrlpoints[0], waypoints[0], decimal=4)
+    np.testing.assert_almost_equal(ctrlpoints[-1], waypoints[-1], decimal=4)
+    poly_0 = cvx_sets[0]
+    poly_1 = cvx_sets[1]
+    poly_2 = cvx_sets[2]
+
+    tol = 1e-4
+
+    # first three control points belong to poly_0
+    vec = poly_0[:, :-1] @ ctrlpoints[1] + poly_0[:, -1]
+    assert np.all(vec <= tol), "Control point 1 violates  poly_0!"
+
+    vec = poly_0[:, :-1] @ ctrlpoints[2] + poly_0[:, -1]
+    assert np.all(vec <= tol), "Control point 2 violates poly_0!"
+
+    intersection = np.concatenate([poly_0, poly_1], axis=0)
+    vec = intersection[:, :-1] @ ctrlpoints[3] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 3 violates poly_0 ^ poly_1!"
+
+    vec = intersection[:, :-1] @ ctrlpoints[4] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 4 violates poly_0 ^ poly_1!"
+
+    vec = intersection[:, :-1] @ ctrlpoints[5] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 5 violates poly_0 ^ poly_1!"
+
+    intersection = np.concatenate([poly_1, poly_2], axis=0)
+    vec = intersection[:, :-1] @ ctrlpoints[6] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 6 violates poly_1 ^ poly_2!"
+
+    vec = intersection[:, :-1] @ ctrlpoints[7] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 7 violates poly_1 ^ poly_2!"
+
+    vec = intersection[:, :-1] @ ctrlpoints[8] + intersection[:, -1]
+    assert np.all(vec <= tol), "Control point 8 violates poly_1 ^ poly_2!"
+
+    vec = poly_2[:, :-1] @ ctrlpoints[9] + poly_2[:, -1]
+    assert np.all(vec <= tol), "Control point 9 violates poly_2!"
+
+    vec = poly_2[:, :-1] @ ctrlpoints[10] + poly_2[:, -1]
+    assert np.all(vec <= tol), "Control point 10 violates poly_2!"

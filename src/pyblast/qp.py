@@ -300,6 +300,31 @@ class Result:
 
 
 class QPSolver(_QP):
+    r"""Quadratric Programming Solver which solves
+    :math:`\frac{1}{2}x^\top Q x + q\:\mathrm{s.t.} Ax + s = b,\: s \in \mathcal{K}`
+
+    :param Qmat: PSD matrix for QP
+    :type Qmat: csc_matrix
+    :param qvec: Linear cost for QP
+    :type qvec: np.ndarray[float]
+    :param constraints: List of constraints
+    :type constraints: list[BaseConstraint]
+    :param rho_init: Initial estimate for rho, defaults to 0.1
+    :type rho_init: float, optional
+    :param sigma: Parameter sigma for numerical stability, defaults to 1e-6
+    :type sigma: float, optional
+    :param alpha: Primal/dual variable ascend update parameter, defaults to 1.6
+    :type alpha: float, optional
+    :param scaling_steps: Number of scaling steps (Ruiz Equibrilation), defaults to 10
+    :type scaling_steps: int, optional
+    :param safeguards: Safequards for Ruiz Equibrilation, defaults to (1e-4, 1e4)
+    :type safeguards: tuple[float, float], optional
+    :param delta_thresh: Threshold for Ruiz Equibrilation, defaults to 1e-12
+    :type delta_thresh: float, optional
+    :param eps_equil: Threshold for Ruiz Equibrilation, defaults to 1e-6
+    :type eps_equil: float, optional
+    """
+
     def __init__(
         self,
         Qmat: csc_matrix,
@@ -382,6 +407,27 @@ class QPSolver(_QP):
         eps_denom: float = 1e-9,
         mu: float = 5.0,
     ) -> Result:
+        """Solve the problem using ADMM
+
+        :param admm_max_iter: Maximum number of iterations, defaults to 1000
+        :type admm_max_iter: int, optional
+        :param admm_rho_update: Number of iterations between rho updates (and convergence checks), defaults to 25
+        :type admm_rho_update: int, optional
+        :param eps_primal: Primal infeasibility tolerance, defaults to 1e-4
+        :type eps_primal: float, optional
+        :param eps_dual: Dual infeasibility tolerance, defaults to 1e-4
+        :type eps_dual: float, optional
+        :param eps_rel: Relative tolerance, defaults to 1e-4
+        :type eps_rel: float, optional
+        :param eps_abs: Absolute tolerance, defaults to 1e-4
+        :type eps_abs: float, optional
+        :param eps_denom: Denominator tolerance user for numerical stability, defaults to 1e-9
+        :type eps_denom: float, optional
+        :param mu: Parameter mu for internal rho update, defaults to 5.0
+        :type mu: float, optional
+        :return: Result of the optimization
+        :rtype: Result
+        """
         result = Result(
             np.zeros_like(self.primal),
             np.zeros_like(self.dual),

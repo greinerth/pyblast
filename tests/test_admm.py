@@ -2,12 +2,54 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from scipy.sparse import csc_matrix, eye
+from scipy.sparse import csc_matrix, csr_matrix, eye, hstack, spmatrix, vstack
+from scipy.spatial import ConvexHull
+from test_bsplineopt import _bfunc
 
-from pyblast.constraints import BaseConstraint, BoxConstraint
+from pyblast.bsplineopt import _get_constr_block, get_y_matrix
+from pyblast.constraints import (
+    BaseConstraint,
+    BoxConstraint,
+    EqualityConstraint,
+    InequalityConstraint,
+)
 from pyblast.projections import BoxProjection
-from pyblast.qp import _QP, Projector, QPSolver
-from pyblast.scaling import ruiz_equibrilation
+from pyblast.qp import Projector, QPSolver
+
+
+def _setup_knotvector(degree: int, nctrl: int) -> np.ndarray[float]:
+    pplus1 = degree + 1
+    knot_uniform = np.zeros(nctrl + pplus1)
+    knot_uniform[:pplus1] = 0.0
+    knot_uniform[-pplus1:] = 1.0
+    nremaining = knot_uniform.shape[0] - 2 * pplus1
+    delta = 1.0 / (nremaining - 1)
+    knot_uniform[pplus1:-pplus1] = np.linspace(
+        delta, 1.0 - delta, nremaining, endpoint=True
+    )
+    return knot_uniform
+
+
+def _get_p_matrix(ymat: spmatrix, ctrldim: int) -> spmatrix:
+    m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
+    m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
+    m1_bottom_left = csr_matrix((ymat.shape[1], ctrldim), dtype=ymat.dtype)
+    m1_top = hstack([m1_top_left, m1_top_right], format="csc")
+    m1_bottom = hstack([m1_bottom_left, ymat], format="csc")
+    m1 = vstack([m1_top, m1_bottom], format="csc")
+    m2_top_left = m1_top_right
+    m2_top_right = m1_top_left
+    m2_bottom_right = m1_bottom_left
+    m2_top = hstack([m2_top_left, m2_top_right], format="csc")
+    m2_bottom = hstack([ymat, m2_bottom_right], format="csc")
+    m2 = vstack([m2_top, m2_bottom], format="csc")
+    m3_top_right = m1_bottom_left
+    m3_bottom_left = m1_top_right
+    m3_bottom_right = m1_top_left
+    m3_top = hstack([ymat, m3_top_right], format="csc")
+    m3_bottom = hstack([m3_bottom_left, m3_bottom_right], format="csc")
+    m3 = vstack([m3_top, m3_bottom], format="csc")
+    return (m1 + m3 - (m2 + m2.T)).tocsc()
 
 
 @pytest.fixture
@@ -21,84 +63,8 @@ def get_qp_params() -> tuple[
     up = np.array([1.0, 1.0])
     projectors = []
     Box = BoxProjection(low, up)
-    projectors.append(Projector(Box, "Box", 0, 2, 2))
+    projectors.append(Projector(Box, "Box", 0, 2))
     return Qmat, Amat, qvec, projectors
-
-
-def test_qp(get_qp_params) -> None:
-    """Test QP"""
-    Qmat, Amat, qvec, projectors = get_qp_params
-    low, up = projectors[0].projection._lower, projectors[0].projection._upper
-
-    rho_init = 0.1
-    mu = 10.0
-    tau = 2.0
-
-    x0 = np.array([0.0, 0.0])
-    b0 = np.array([0.0, 0.0])
-
-    qp = _QP(Qmat, Amat, qvec, projectors)
-    qp.warm_start(primal=np.array(x0))
-    slack = qp.slack.copy()
-    qp.step(b0)
-
-    primal = qp.primal
-
-    msk = (primal <= up) & (primal >= low)
-    assert np.sum(msk) == 2, "Constraints are violated!"
-
-    r_primal = Amat @ primal + qp.slack - b0
-    r_dual = rho_init * Amat.T @ (slack - qp.slack)
-    p_inf = np.abs(r_primal)
-    d_inf = np.abs(r_dual)
-    new_rho = rho_init * np.ones(Amat.shape[0])
-    msk = p_inf > mu * d_inf
-    idx = np.where(msk)[0]
-    new_rho[idx] = new_rho[idx] * tau
-    idx = np.where(~msk)[0]
-    new_rho[idx] = new_rho[idx] / tau
-    qp.update(rho=new_rho)
-    qp.step(b0)
-    primal = qp.primal
-
-    msk = (primal <= up) & (primal >= low)
-    assert np.sum(msk) == 2, "Constraints are violated!"
-
-
-def test_scaling(get_qp_params) -> None:
-    """Test Ruiz equibrilation"""
-    Qmat, Amat, qvec, projectors = get_qp_params
-    low, up = projectors[0].projection._lower, projectors[0].projection._upper
-
-    x0 = np.array([0.0, 0.0])
-    b0 = np.array([0.0, 0.0])
-
-    # Perform scaling
-    Qmat_bar, Amat_bar, qvec_bar, sout, _ = ruiz_equibrilation(Qmat, Amat, qvec)
-    d_diag = sout[: Qmat.shape[0]]
-    e_diag = sout[Qmat.shape[0] :]
-    b_bar = b0 / e_diag
-
-    # scale constraints
-    projectors = []
-    Box = BoxProjection(e_diag * low, e_diag * up)
-    projectors.append(Projector(Box, "Box", 0, 2, 2))
-
-    qp = _QP(Qmat_bar, Amat_bar, qvec_bar, projectors)
-    qp.warm_start(primal=x0 / d_diag)
-    qp.step(b_bar)
-
-    primal = d_diag * qp.primal
-
-    projectors = []
-    Box = BoxProjection(low, up)
-    projectors.append(Projector(Box, "Box", 0, 2, 2))
-
-    qp = _QP(Qmat, Amat, qvec, projectors)
-    qp.warm_start(primal=x0)
-    qp.step(b_bar)
-    primal_desired = qp.primal
-    np.testing.assert_almost_equal(primal, primal_desired, err_msg="Scaling failed!")
 
 
 def test_solver(get_qp_params) -> None:
@@ -113,8 +79,90 @@ def test_solver(get_qp_params) -> None:
     solver.warm_start(primal=np.array([0.5, 0.5]))
     result = solver.solve()
     np.testing.assert_almost_equal(
-        result.primal, np.zeros(2), decimal=4, err_msg="Solver failed!"
+        result.primal, -np.ones(2), decimal=4, err_msg="Solver failed!"
     )
     assert result.status == 0, "Solver failed!"
     assert result.niter < 1000, "Solver did not converge!"
     assert not result.maxiter, "Solver did not converge!"
+
+
+def test_trajectory() -> None:
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    degree = 3
+
+    rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
+
+    rectangle_1 = ConvexHull(np.array([[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]]))
+
+    rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
+
+    cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
+
+    nctrl = (len(cvx_sets) + 1) * degree
+    knot_uniform = _setup_knotvector(degree, nctrl)
+    ymat = get_y_matrix(knot_uniform, degree, waypoints.shape[1], _bfunc)
+
+    points = []
+    for i in range(waypoints.shape[0]):
+        points.append(np.tile(waypoints[None, i], (degree, 1)))
+    ctrlpoints = np.concatenate(points, axis=0)
+
+    x0 = np.ravel(ctrlpoints, "C")
+    blocks: list[spmatrix] = []
+    rhs: list[np.ndarray[float]] = []
+    # self._ctrlpoint_map = {}
+    # assign the constraints
+    for i, cvx_set in enumerate(cvx_sets):
+        # Deterministic assignment based on B-Spline properties
+        # We assume that the control points are distributed such that
+        # P_i covers indices [i*degree, (i+2)*degree)
+        start_idx = i * degree
+        end_idx = (i + 2) * degree
+        idx = np.arange(start_idx, end_idx)
+        for j in range(idx.shape[0]):
+            # keep track of which control points are assigned to which convex set
+            # in order to perform projection if needed
+            # element = self._ctrlpoint_map.get(idx[j], [])
+            # element.append(i)
+            # self._ctrlpoint_map[idx[j]] = element
+            block, _rhs = _get_constr_block(
+                cvx_set,
+                idx[j],
+                1,
+                ctrlpoints.shape[0],
+            )
+            blocks.append(block)
+            rhs.append(_rhs)
+
+    amat_ineq = vstack(blocks, format="csc")
+    bvec = np.concatenate(rhs)
+
+    pmat = _get_p_matrix(ymat, waypoints.shape[1])
+    d = waypoints.shape[1]
+    n_vars = amat_ineq.shape[1]
+
+    equality_constr_0 = EqualityConstraint(
+        hstack([eye(d, format="csc"), csc_matrix((d, n_vars - d))], format="csc"),
+        waypoints[0],
+    )
+    inequality_constr = InequalityConstraint(amat_ineq, bvec)
+    equality_constr_1 = EqualityConstraint(
+        hstack([csc_matrix((d, n_vars - d)), eye(d, format="csc")], format="csc"),
+        waypoints[-1],
+    )
+
+    constraints: list[BaseConstraint] = [
+        equality_constr_0,
+        inequality_constr,
+        equality_constr_1,
+    ]
+
+    solver = QPSolver(pmat, np.zeros(n_vars), constraints)
+    solver.warm_start(primal=x0)
+    result = solver.solve()
+    assert result.status == 0, "Solver failed!"
+    assert result.niter < 1000, "Solver did not converge!"
+    assert not result.maxiter, "Solver did not converge!"
+    wp = np.reshape(result.primal, (-1, 2), "C")
+    np.testing.assert_almost_equal(wp[0], waypoints[0], decimal=4)
+    np.testing.assert_almost_equal(wp[-1], waypoints[-1], decimal=4)

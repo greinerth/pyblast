@@ -64,7 +64,7 @@ class SOCPProjection(BaseProjection):
     def __init__(self) -> None:
         super().__init__()
 
-    def project(self, s: np.ndarray[float, float]) -> np.ndarray[float]:
+    def project(self, s: np.ndarray[float]) -> np.ndarray[float]:
         """Perform SOCP projection. We assume inputs in the row major format,
            where the first index denotes the scalar component of the SOC constraint,
            the remaining components correspond the the SOC vectorial part
@@ -75,18 +75,21 @@ class SOCPProjection(BaseProjection):
         :rtype: np.ndarray[float]
         """
         out = np.zeros_like(s)
-        rhs = s[:, 0]
-        lhs = s[:, 1:]
-        norm = np.linalg.norm(lhs, axis=1)
-        idx = np.where(norm <= -rhs)[0]
-        out[idx, :] = 0.0
-        idx = np.where(norm <= rhs)[0]
-        out[idx, :] = s[idx, :]
-        idx = np.where(norm >= np.abs(rhs))[0]
-        _norm = norm[idx]
-        factor = 0.5 * (1.0 + rhs[idx] / _norm)
-        out[idx, 0] = factor * _norm
-        out[idx, 1:] = factor[:, None] * lhs[idx, :]
+        rhs = s[0]
+        lhs = s[1:]
+        norm = np.linalg.norm(lhs, axis=0)
+        if norm <= -rhs:
+            out[:] = 0.0
+        elif norm <= rhs:
+            out[:] = s[:]
+        elif norm >= np.abs(rhs):
+            factor = 0.5 * (1.0 - rhs / norm)
+            out[0] = factor * norm
+            out[1:] = factor * lhs
+        else:
+            msg = "SoC projection failed!"
+            raise ValueError(msg)
+
         return out
 
 

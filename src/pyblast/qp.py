@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 from dataclasses import dataclass
 
 import numpy as np
@@ -29,7 +30,6 @@ class Projector:
     name: str
     start_idx: int
     numel: int
-    dim: int
 
 
 class _QP:
@@ -67,12 +67,15 @@ class _QP:
         self._Qmat: csc_matrix = Qmat
         self._Amat: csc_matrix = Amat
         self._projectors: list[Projector] = projectors
-        self._rho: np.ndarray[float] = np.full(self._Qmat.shape[0], abs(rho_init))
+        self._rho: np.ndarray[float] = np.full(self._Amat.shape[0], abs(rho_init))
         self._sigma: float = abs(sigma)
         self._alpha: float = abs(alpha)
         self._primal: np.ndarray[float] = np.zeros(Qmat.shape[0])
         self._dual: np.ndarray[float] = np.zeros(Amat.shape[0])
         self._slack: np.ndarray[float] = np.zeros(Amat.shape[0])
+        self._nu = np.zeros_like(self._Amat.shape[1])
+
+        self._executor = concurrent.futures.ThreadPoolExecutor()
 
         topleft = Qmat + sigma * identity(Qmat.shape[0], format="csc")
         topright = Amat.T
@@ -90,6 +93,10 @@ class _QP:
         if numel != Amat.shape[0]:
             msg = "Number of s invalid!"
             raise ValueError(msg)
+
+    def __del__(self) -> None:
+        if hasattr(self, "_executor"):
+            self._executor.shutdown(wait=False)
 
     def warm_start(
         self,
@@ -132,7 +139,7 @@ class _QP:
         self._primal = _primal
         self._dual = _dual
         self._slack = _slack
-        self._nu = np.zeros_like(self._slack)
+
         return self
 
     def update(
@@ -213,7 +220,7 @@ class _QP:
         :return: Reference to _QP object
         :rtype: _QP
         """
-        top = self._sigma * self._primal
+        top = self._sigma * self._primal - self._qvec
         bottom = bvec - self._slack + self._dual / self._rho
         rhs = np.zeros(self._primal.shape[0] + self._slack.shape[0])
         rhs[: self._primal.shape[0]] = top
@@ -238,15 +245,19 @@ class _QP:
 
     def _project(self, v: np.ndarray[float]) -> np.ndarray[float]:
         out = np.zeros_like(v)
-        idx: int = 0
-        for projector in self._projectors:
-            dim = projector.dim
-            numel = projector.numel
-            start_idx = projector.start_idx
-            data = np.reshape(v[start_idx : start_idx + numel], (-1, dim), order="F")
-            project_s = projector.projection(data)
-            out[start_idx : start_idx + numel] = np.ravel(project_s, order="F")
-            idx += numel
+
+        def apply_projection(
+            projector: Projector,
+        ) -> tuple[int, int, np.ndarray[float]]:
+            start = projector.start_idx
+            end = start + projector.numel
+            return start, end, projector.projection(v[start:end])
+
+        for start, end, project_s in self._executor.map(
+            apply_projection, self._projectors
+        ):
+            out[start:end] = project_s
+
         return out
 
     @property
@@ -334,30 +345,29 @@ class QPSolver(_QP):
         projectors = []
         idx: int = 0
         for c in constraints:
-            dim = c.Aconstr.shape[0]
-            ediag = e_diag[idx : idx + dim]
+            numel = c.Aconstr.shape[0]
+            ediag = e_diag[idx : idx + numel]
             if isinstance(c, BoxConstraint):
                 projectors.append(
                     Projector(
                         BoxProjection(ediag * c.lower, ediag * c.upper),
                         "Box",
                         idx,
-                        dim,
-                        dim,
+                        numel,
                     )
                 )
             elif isinstance(c, InequalityConstraint):
                 projectors.append(
-                    Projector(PolyhedralProjection(), "Polyhedral", idx, dim, dim)
+                    Projector(PolyhedralProjection(), "Polyhedral", idx, numel)
                 )
             elif isinstance(c, EqualityConstraint):
-                projectors.append(Projector(ZeroProjection(), "Zero", idx, dim, dim))
+                projectors.append(Projector(ZeroProjection(), "Zero", idx, numel))
             elif isinstance(c, SoCConstraint):
-                projectors.append(Projector(SOCPProjection(), "SOCP", idx, dim, dim))
+                projectors.append(Projector(SOCPProjection(), "SOCP", idx, numel))
             else:
                 msg = "Invalid constraint type: " + type(c).__name__ + "!"
                 raise ValueError(msg)
-            idx += dim
+            idx += numel
         return projectors
 
     def solve(
@@ -400,7 +410,10 @@ class QPSolver(_QP):
 
             if (i + 1) % admm_rho_update == 0:
                 ds = self.slack - slack
-                rdual_tilde = self._rho * (self._Amat @ ds) / self._d_diag
+
+                rdual_tilde = (
+                    self._Qmat @ self.primal + self._qvec - self._Amat.T @ self.dual
+                )
                 rdual = rdual_tilde / self._d_diag / self._cost
                 rprimal_tilde = self._Amat @ self.primal + self.slack - self._b_bar
                 rprimal = rprimal_tilde / self._e_diag
@@ -465,7 +478,7 @@ class QPSolver(_QP):
                     max(
                         np.max(np.abs((self._Qmat @ self.primal) / self._d_diag)),
                         np.max(np.abs(self._qvec / self._d_diag)),
-                        np.max(np.abs((self._Amat @ self.dual) / self._d_diag)),
+                        np.max(np.abs((self._Amat.T @ self.dual) / self._d_diag)),
                     )
                     / self._cost
                 )
@@ -562,7 +575,7 @@ class QPSolver(_QP):
             max(
                 np.max(np.abs((self._Qmat @ self.primal) / self._d_diag)),
                 np.max(np.abs(self._qvec / self._d_diag)),
-                np.max(np.abs((self._Amat @ self.dual) / self._d_diag)),
+                np.max(np.abs((self._Amat.T @ self.dual) / self._d_diag)),
             )
             / self._cost
         )

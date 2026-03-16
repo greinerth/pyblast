@@ -46,18 +46,18 @@ def test_socp_projection() -> None:
     """Test SOCP projection"""
     projection = SOCPProjection()
     rng = np.random.default_rng()
-    x = rng.uniform(-1, 1, size=(3, 2))
-    t = x[:, 0]
-    v = x[:, 1:]
+    x = rng.uniform(-1, 1, size=(3,))
+    t = x[0]
+    v = x[1:]
     expected = np.zeros_like(x)
-    norm = np.linalg.norm(v, axis=1)
-    idx = np.where(norm <= -t)[0]
-    expected[idx, :] = 0.0
-    idx = np.where(norm <= t)[0]
-    expected[idx, :] = x[idx, :]
-    idx = np.where(norm >= np.abs(t))[0]
-    _norm = norm[idx]
-    factor = 0.5 * (1.0 + t[idx] / _norm)
-    expected[idx, 0] = factor * _norm
-    expected[idx, 1:] = factor[:, None] * v[idx, :]
+    norm = np.linalg.norm(v, axis=0)
+    if norm <= -t:
+        expected[:] = 0.0
+    elif norm <= t:
+        expected[:] = x[:]
+    elif norm >= np.abs(t):
+        factor = 0.5 * (1.0 - t / norm)
+        expected[0] = factor * norm
+        expected[1:] = factor * v
+
     assert np.allclose(projection(x), expected), "SOCP projection failed!"

@@ -57,6 +57,7 @@ class _QP:
         Qmat: csc_matrix,
         Amat: csc_matrix,
         qvec: np.ndarray[float],
+        bvec: np.ndarray[float],
         projectors: list[Projector],
         /,
         rho_init: float = 0.1,
@@ -72,7 +73,8 @@ class _QP:
         self._alpha: float = abs(alpha)
         self._primal: np.ndarray[float] = np.zeros(Qmat.shape[0])
         self._dual: np.ndarray[float] = np.zeros(Amat.shape[0])
-        self._slack: np.ndarray[float] = np.zeros(Amat.shape[0])
+        self._slack: np.ndarray[float] = bvec
+        self._bvec: np.ndarray[float] = bvec
         self._nu = np.zeros_like(self._Amat.shape[1])
 
         self._executor = concurrent.futures.ThreadPoolExecutor()
@@ -212,7 +214,7 @@ class _QP:
             self._factor.update(total)
         return self
 
-    def step(self, bvec: np.ndarray[float]) -> _QP:
+    def step(self) -> _QP:
         r"""Perform an ADMM step
 
         :param bvec: Stacked vector where :math:`Ax + s = b, s \in \mathcal{K}`
@@ -221,7 +223,7 @@ class _QP:
         :rtype: _QP
         """
         top = self._sigma * self._primal - self._qvec
-        bottom = bvec - self._slack + self._dual / self._rho
+        bottom = self._bvec - self._slack + self._dual / self._rho
         rhs = np.zeros(self._primal.shape[0] + self._slack.shape[0])
         rhs[: self._primal.shape[0]] = top
         rhs[self._primal.shape[0] :] = bottom
@@ -323,10 +325,9 @@ class QPSolver(_QP):
         b_bar = b0 / e_diag
 
         projectors = self._assemble_projectors(constraints, e_diag)
-        super().__init__(_Qmat, _Amat, _qvec, projectors, rho_init, sigma, alpha)
+        super().__init__(_Qmat, _Amat, _qvec, b_bar, projectors, rho_init, sigma, alpha)
         self._d_diag = d_diag
         self._e_diag = e_diag
-        self._b_bar = b_bar
         self._cost = _cost
 
     def _assemble_constraints(self, constraints: list[BaseConstraint]) -> csc_matrix:
@@ -402,20 +403,34 @@ class QPSolver(_QP):
         eps_denom = abs(eps_denom)
         mu = abs(mu)
 
+        # Precompute loop constants
+        d_diag_cost = self._d_diag * self._cost
+        max_abs_qvec_d_diag = np.max(np.abs(self._qvec / self._d_diag))
+        max_abs_bvec_e_diag = np.max(np.abs(self._bvec / self._e_diag))
+        mu_inv = 1.0 / mu
+
         for i in range(admm_max_iter):
-            slack = self.slack.copy()
-            primal = self.primal.copy()
-            dual = self.dual.copy()
-            self.step(self._b_bar)
+            check_convergence = (i + 1) % admm_rho_update == 0
+            is_last_iter = i == admm_max_iter - 1
 
-            if (i + 1) % admm_rho_update == 0:
-                ds = self.slack - slack
+            if check_convergence or is_last_iter:
+                slack = self.slack.copy()
+                primal = self.primal.copy()
+                dual = self.dual.copy()
 
-                rdual_tilde = (
-                    self._Qmat @ self.primal + self._qvec - self._Amat.T @ self.dual
-                )
-                rdual = rdual_tilde / self._d_diag / self._cost
-                rprimal_tilde = self._Amat @ self.primal + self.slack - self._b_bar
+            self.step()
+
+            if check_convergence:
+                dx_bar = self.primal - primal
+                dy_bar = self.dual - dual
+
+                Qmat_primal = self._Qmat @ self.primal
+                Amat_T_dual = self._Amat.T @ self.dual
+                Amat_primal = self._Amat @ self.primal
+
+                rdual_tilde = Qmat_primal + self._qvec - Amat_T_dual
+                rdual = rdual_tilde / d_diag_cost
+                rprimal_tilde = Amat_primal + self.slack - self._bvec
                 rprimal = rprimal_tilde / self._e_diag
 
                 result.primal = primal / self._d_diag
@@ -424,18 +439,15 @@ class QPSolver(_QP):
                 result.rdual = rdual
                 result.niter = i + 1
 
-                dx_bar = self.primal - primal
-                dy_bar = self.dual - dual
-
                 nu = self.nu
                 duality_gap = (
                     (
-                        0.5 * np.sum(self.primal * (self._Qmat @ self.primal))
-                        + self._qvec.dot(self.primal)
+                        0.5 * np.dot(self.primal, Qmat_primal)
+                        + np.dot(self._qvec, self.primal)
                     )
                     / self._cost
                     + 0.5 * self._sigma * np.linalg.norm(self._d_diag * dx_bar)
-                    + nu.dot(self.slack - self._b_bar)
+                    + np.dot(nu, self.slack - self._bvec)
                 )
                 result.duality_gap = duality_gap
 
@@ -446,7 +458,7 @@ class QPSolver(_QP):
                 p0 = np.max(
                     np.abs((self._Amat.T @ dy_bar) / self._d_diag / denom_primal)
                 )
-                p1 = np.dot(self._b_bar, dy_bar) / denom_primal
+                p1 = np.dot(self._bvec, dy_bar) / denom_primal
                 if p0 <= eps_primal and p1 <= -eps_primal:
                     result.status = 1  # primal infeasible
                     return result
@@ -455,11 +467,7 @@ class QPSolver(_QP):
                 denom_dx_bar = np.maximum(
                     np.max(np.abs(self._d_diag * dx_bar)), eps_denom
                 )
-                d0 = np.max(
-                    np.abs(
-                        (self._Qmat @ dx_bar) / self._d_diag / denom_dx_bar / self._cost
-                    )
-                )
+                d0 = np.max(np.abs((self._Qmat @ dx_bar) / d_diag_cost / denom_dx_bar))
                 d1 = np.dot(self._qvec, dx_bar) / denom_dx_bar / self._cost
                 d2 = self._Amat @ dx_bar
                 if d0 <= eps_dual and d1 <= -eps_dual and np.all(d2 <= 0.0):
@@ -467,18 +475,18 @@ class QPSolver(_QP):
                     return result
 
                 # check if problem has converged
-                abs_Amat_x_k = np.abs(self._Amat @ self.primal / self._e_diag)
+                abs_Amat_x_k = np.abs(Amat_primal / self._e_diag)
                 abs_s_k = np.abs(self.slack / self._e_diag)
                 p_rhs = eps_abs + eps_rel * max(
                     np.max(abs_Amat_x_k),
                     np.max(abs_s_k),
-                    np.max(np.abs(self._b_bar / self._e_diag)),
+                    max_abs_bvec_e_diag,
                 )
                 max_dual = (
                     max(
-                        np.max(np.abs((self._Qmat @ self.primal) / self._d_diag)),
-                        np.max(np.abs(self._qvec / self._d_diag)),
-                        np.max(np.abs((self._Amat.T @ self.dual) / self._d_diag)),
+                        np.max(np.abs(Qmat_primal / self._d_diag)),
+                        max_abs_qvec_d_diag,
+                        np.max(np.abs(Amat_T_dual / self._d_diag)),
                     )
                     / self._cost
                 )
@@ -495,23 +503,19 @@ class QPSolver(_QP):
                 w_dual = d_lhs / max_dual
                 rho_changed: bool = False
 
+                abs_rprimal = np.abs(rprimal)
+                abs_denom = np.maximum(abs_Amat_x_k, abs_s_k)
+
                 for p in self._projectors:
-                    # dim = p.dim
-                    numel = p.numel
                     start_idx = p.start_idx
-                    nominator = np.max(np.abs(rprimal[start_idx : start_idx + numel]))
-                    denom = max(
-                        np.max(abs_Amat_x_k[start_idx : start_idx + numel]),
-                        np.max(abs_s_k[start_idx : start_idx + numel]),
-                    )
+                    end_idx = start_idx + p.numel
+                    nominator = np.max(abs_rprimal[start_idx:end_idx])
+                    denom = np.max(abs_denom[start_idx:end_idx])
                     w_primal = nominator / denom
-                    s_i = np.sqrt(w_primal / w_dual)
-                    s_i_square = s_i * s_i
-                    if s_i_square > mu or s_i_square < 1.0 / mu:
+                    s_i_square = w_primal / w_dual
+                    if s_i_square > mu or s_i_square < mu_inv:
                         rho_changed = True
-                        self._rho[start_idx : start_idx + numel] = (
-                            self._rho[start_idx : start_idx + numel] * s_i
-                        )
+                        self._rho[start_idx:end_idx] *= np.sqrt(s_i_square)
 
                 if rho_changed:
                     self.update(rho=self._rho)
@@ -520,42 +524,43 @@ class QPSolver(_QP):
         result.maxiter = True
         result.niter = admm_max_iter
 
+        dx_bar = self.primal - primal
+        dy_bar = self.dual - dual
         ds = self.slack - slack
+
+        Qmat_primal = self._Qmat @ self.primal
+        Amat_T_dual = self._Amat.T @ self.dual
+        Amat_primal = self._Amat @ self.primal
+
         rdual_tilde = self._rho * (self._Amat @ ds) / self._d_diag
-        rdual = rdual_tilde / self._d_diag / self._cost
-        rprimal_tilde = self._Amat @ self.primal + self.slack - self._b_bar
+        rdual = rdual_tilde / d_diag_cost
+        rprimal_tilde = Amat_primal + self.slack - self._bvec
         rprimal = rprimal_tilde / self._e_diag
+
         result.primal = primal / self._d_diag
         result.dual = self._cost * (dual / self._e_diag)
         result.rprimal = rprimal
         result.rdual = rdual
-        dx_bar = self.primal - primal
-        dy_bar = self.dual - dual
         nu = self.nu
         duality_gap = (
-            (
-                0.5 * np.sum(self.primal * (self._Qmat @ self.primal))
-                + self._qvec.dot(self.primal)
-            )
+            (0.5 * np.dot(self.primal, Qmat_primal) + np.dot(self._qvec, self.primal))
             / self._cost
             + 0.5 * self._sigma * np.linalg.norm(self._d_diag * dx_bar)
-            + nu.dot(self.slack - self._b_bar)
+            + np.dot(nu, self.slack - self._bvec)
         )
         result.duality_gap = duality_gap
 
         # check for primal infeasiblity
         denom_primal = np.maximum(np.max(np.abs(self._e_diag * dy_bar)), eps_denom)
         p0 = np.max(np.abs((self._Amat.T @ dy_bar) / self._d_diag / denom_primal))
-        p1 = np.dot(self._b_bar, dy_bar) / denom_primal
+        p1 = np.dot(self._bvec, dy_bar) / denom_primal
         if p0 <= eps_primal and p1 <= -eps_primal:
             result.status = 1  # primal infeasible
             return result
 
         # check for dual infeasiblity
         denom_dx_bar = np.maximum(np.max(np.abs(self._d_diag * dx_bar)), eps_denom)
-        d0 = np.max(
-            np.abs((self._Qmat @ dx_bar) / self._d_diag / denom_dx_bar / self._cost)
-        )
+        d0 = np.max(np.abs((self._Qmat @ dx_bar) / d_diag_cost / denom_dx_bar))
         d1 = np.dot(self._qvec, dx_bar) / denom_dx_bar / self._cost
         d2 = self._Amat @ dx_bar
 
@@ -564,18 +569,18 @@ class QPSolver(_QP):
             return result
 
         # check if problem has converged
-        abs_Amat_x_k = np.abs(self._Amat @ self.primal / self._e_diag)
+        abs_Amat_x_k = np.abs(Amat_primal / self._e_diag)
         abs_s_k = np.abs(self.slack / self._e_diag)
         p_rhs = eps_abs + eps_rel * max(
             np.max(abs_Amat_x_k),
             np.max(abs_s_k),
-            np.max(np.abs(self._b_bar / self._e_diag)),
+            max_abs_bvec_e_diag,
         )
         max_dual = (
             max(
-                np.max(np.abs((self._Qmat @ self.primal) / self._d_diag)),
-                np.max(np.abs(self._qvec / self._d_diag)),
-                np.max(np.abs((self._Amat.T @ self.dual) / self._d_diag)),
+                np.max(np.abs(Qmat_primal / self._d_diag)),
+                max_abs_qvec_d_diag,
+                np.max(np.abs(Amat_T_dual / self._d_diag)),
             )
             / self._cost
         )

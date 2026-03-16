@@ -8,6 +8,7 @@ def ruiz_equibrilation(
     Qmat: csc_matrix,
     Amat: csc_matrix,
     qvec: np.ndarray[float],
+    /,
     delta_thresh: float = 1e-12,
     safeguards: tuple[float, float] = (1e-4, 1e4),
     eps_equil: float = 1e-6,

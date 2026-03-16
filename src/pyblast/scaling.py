@@ -42,7 +42,7 @@ def ruiz_equibrilation(
     safe_low, safe_high = safeguards
     eps_equil = abs(eps_equil)
     delta_thresh = abs(delta_thresh)
-    maxiter = abs(maxiter)
+    maxiter = max(maxiter, 1)
 
     for _ in range(maxiter):
         abs_amat_t: csc_matrix = abs(Aout.T)

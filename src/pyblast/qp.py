@@ -132,6 +132,7 @@ class _QP:
         self._primal = _primal
         self._dual = _dual
         self._slack = _slack
+        self._nu = np.zeros_like(self._slack)
         return self
 
     def update(
@@ -219,8 +220,8 @@ class _QP:
         rhs[self._primal.shape[0] :] = bottom
         result = self._factor.solve(rhs)
         x_tilde = result[: self._primal.shape[0]]
-        nu = result[self._primal.shape[0] :]
-        slack_tilde = self._slack - (nu + self._dual) / self._rho
+        self._nu = result[self._primal.shape[0] :]
+        slack_tilde = self._slack - (self._nu + self._dual) / self._rho
         primal = self._alpha * x_tilde + (1.0 - self._alpha) * self._primal
         v = (
             self._alpha * slack_tilde
@@ -264,6 +265,14 @@ class _QP:
     def projectors(self) -> list[Projector]:
         return self._projectors
 
+    @property
+    def rho(self) -> np.ndarray[float]:
+        return self._rho
+
+    @property
+    def nu(self) -> np.ndarray[float]:
+        return self._nu
+
 
 @dataclass
 class Result:
@@ -271,6 +280,7 @@ class Result:
     dual: np.ndarray[float]
     rprimal: np.ndarray[float]
     rdual: np.ndarray[float]
+    duality_gap: float
     maxiter: bool
     status: int
 
@@ -364,6 +374,7 @@ class QPSolver(_QP):
             np.zeros_like(self.dual),
             np.zeros_like(self.primal),
             np.zeros_like(self.dual),
+            float("inf"),
             False,
             -1,
         )
@@ -385,8 +396,21 @@ class QPSolver(_QP):
                 result.rprimal = rprimal
                 result.rdual = rdual
 
-                # check for primal infeasiblity
+                dx_bar = self.primal - primal
                 dy_bar = self.dual - dual
+                nu = self.nu
+                duality_gap = (
+                    (
+                        0.5 * np.sum(self.primal * (self._Qmat @ self.primal))
+                        + self._qvec.dot(self.primal)
+                    )
+                    / self._cost
+                    + 0.5 * self._sigma * np.linalg.norm(self._d_diag * dx_bar)
+                    + nu.dot(self.slack - self._b_bar)
+                )
+                result.duality_gap = duality_gap
+
+                # check for primal infeasiblity
                 denom_primal = np.max(np.abs(self._e_diag * dy_bar))
                 p0 = np.max(
                     np.abs((self._Amat.T @ dy_bar) / self._d_diag / denom_primal)
@@ -397,7 +421,6 @@ class QPSolver(_QP):
                     return result
 
                 # check for dual infeasiblity
-                dx_bar = self.primal - primal
                 denom_dx_bar = np.max(np.abs(self._d_diag * dx_bar))
                 d0 = np.max(
                     np.abs(
@@ -473,16 +496,29 @@ class QPSolver(_QP):
             result.rprimal = rprimal
             result.rdual = rdual
 
-            # check for primal infeasiblity
+            dx_bar = self.primal - primal
             dy_bar = self.dual - dual
+            nu = self.nu
+            duality_gap = (
+                (
+                    0.5 * np.sum(self.primal * (self._Qmat @ self.primal))
+                    + self._qvec.dot(self.primal)
+                )
+                / self._cost
+                + 0.5 * self._sigma * np.linalg.norm(self._d_diag * dx_bar)
+                + nu.dot(self.slack - self._b_bar)
+            )
+            result.duality_gap = duality_gap
+
+            # check for primal infeasiblity
             denom_primal = np.max(np.abs(self._e_diag * dy_bar))
             p0 = np.max(np.abs((self._Amat.T @ dy_bar) / self._d_diag / denom_primal))
             p1 = np.dot(self._b_bar, dy_bar) / denom_primal
             if p0 <= eps_primal and p1 <= -eps_primal:
                 result.status = 1  # primal infeasible
                 return result
+
             # check for dual infeasiblity
-            dx_bar = self.primal - primal
             denom_dx_bar = np.max(np.abs(self._d_diag * dx_bar))
             d0 = np.max(
                 np.abs((self._Qmat @ dx_bar) / self._d_diag / denom_dx_bar / self._cost)

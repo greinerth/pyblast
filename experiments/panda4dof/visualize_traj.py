@@ -188,7 +188,7 @@ def main() -> None:
             time = np.linspace(0, topt.time, args.nsamples)
             blast_effort_desired = np.zeros((4, args.nsamples))
             blast_effort = np.zeros((4, args.nsamples))
-            qdd_profile = np.zeros((4, args.nsamples))
+            blast_qdd_profile = np.zeros((4, args.nsamples))
 
             for i, s in enumerate(svals):
                 tau_desired = blast_ctrl.tau(s)[0]
@@ -197,13 +197,13 @@ def main() -> None:
                 qd = blast_ctrl.qd(s)[0]
                 qdd = blast_ctrl.qdd(s)[0]
                 tau = dynamics.tau(q, qd, qdd)
-                qdd_profile[:, i] = qdd[:4]
+                blast_qdd_profile[:, i] = qdd[:4]
                 blast_effort[:, i] = tau[:4]
 
             fig0, ax0 = (
-                plt.subplots(3, 1, figsize=(10, 12))
+                plt.subplots(3, 1, figsize=(10, 12), num="BLAST Joint Efforts")
                 if args.show_path_velocity
-                else plt.subplots(2, 1, figsize=(10, 6))
+                else plt.subplots(2, 1, figsize=(10, 6), num="BLAST Joint Efforts")
             )
             offset = int(args.show_path_velocity)
 
@@ -242,7 +242,7 @@ def main() -> None:
                 )
                 ax0[offset + 1].plot(
                     time,
-                    qdd_profile[j, :],
+                    blast_qdd_profile[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                     color=line.get_color(),
@@ -251,7 +251,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(qdd_profile[j, :] > qdd_u[j]),
+                    where=(blast_qdd_profile[j, :] > qdd_u[j]),
                     color="r",
                     alpha=0.5,
                     transform=ax0[offset + 1].get_xaxis_transform(),
@@ -260,7 +260,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(qdd_profile[j, :] < qdd_l[j]),
+                    where=(blast_qdd_profile[j, :] < qdd_l[j]),
                     color="r",
                     alpha=0.5,
                     transform=ax0[offset + 1].get_xaxis_transform(),
@@ -387,6 +387,8 @@ def main() -> None:
             scp_d = scp.derivative()
             scp_dd = scp_d.derivative()
             scp_effort = np.zeros((4, args.nsamples))
+            scp_qdd_profile = np.zeros((4, args.nsamples))
+
             for i, t in enumerate(time):
                 q_s = np.concatenate(
                     [
@@ -408,9 +410,9 @@ def main() -> None:
                 )
                 tau = dynamics.tau(q_s, qd_s, qdd_s)
                 scp_effort[:, i] = tau[:4]
-                qdd_profile[:, i] = qdd_s[:4]
+                scp_qdd_profile[:, i] = qdd_s[:4]
 
-            fig1, ax1 = plt.subplots(2, 1, figsize=(10, 6))
+            fig1, ax1 = plt.subplots(2, 1, figsize=(10, 6), num="SCP Joint Efforts")
             for j in range(4):
                 line = ax1[0].plot(
                     time,
@@ -439,7 +441,7 @@ def main() -> None:
                 )
                 ax1[1].plot(
                     time,
-                    qdd_profile[j, :],
+                    scp_qdd_profile[j, :],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                     color=line.get_color(),
@@ -448,8 +450,8 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(qdd_profile[j, :] > qdd_u[j]),
-                    color="r",
+                    where=(scp_qdd_profile[j, :] > qdd_u[j]),
+                    color="gray",
                     alpha=0.25,
                     transform=ax1[1].get_xaxis_transform(),
                 )
@@ -457,8 +459,8 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(qdd_profile[j, :] < qdd_l[j]),
-                    color="r",
+                    where=(scp_qdd_profile[j, :] < qdd_l[j]),
+                    color="gray",
                     alpha=0.25,
                     transform=ax1[1].get_xaxis_transform(),
                 )
@@ -475,8 +477,81 @@ def main() -> None:
                 ax1[1].axhline(
                     qdd_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
                 )
+            fig2, ax2 = plt.subplots(
+                2, 1, figsize=(10, 6), sharey=True, num="SCP+BLAST Joint Efforts"
+            )
+            time_scp = np.linspace(scp.initial_time, scp.final_time, args.nsamples)
+            time_blast = np.linspace(0, topt.time, args.nsamples)
 
-            ax1[0].set_xlabel("Time [s]", fontsize=15)
+            for i in range(4):
+                line_scp = ax2[0].plot(
+                    time_scp, scp_effort[i, :], label=f"Joint {i + 1}", linewidth=2.0
+                )[0]
+                line_blast = ax2[1].plot(
+                    time_blast,
+                    blast_effort[i, :],
+                    label=f"Joint {i + 1}",
+                    linewidth=2.0,
+                )[0]
+                ax2[0].axhline(
+                    tau_l[i], color=line_scp.get_color(), linestyle="--", linewidth=2.0
+                )
+                ax2[0].axhline(
+                    tau_u[i],
+                    color=line_scp.get_color(),
+                    linestyle="--",
+                    linewidth=2.0,
+                )
+                ax2[1].axhline(
+                    tau_l[i],
+                    color=line_blast.get_color(),
+                    linestyle="--",
+                    linewidth=2.0,
+                )
+                ax2[1].axhline(
+                    tau_u[i],
+                    color=line_blast.get_color(),
+                    linestyle="--",
+                    linewidth=2.0,
+                )
+                ax2[0].fill_between(
+                    time_scp,
+                    0,
+                    1,
+                    where=(scp_effort[i, :] > tau_u[i]),
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax2[0].get_xaxis_transform(),
+                )
+                ax2[0].fill_between(
+                    time_scp,
+                    0,
+                    1,
+                    where=(scp_effort[i, :] < tau_l[i]),
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax2[0].get_xaxis_transform(),
+                )
+                ax2[1].fill_between(
+                    time_blast,
+                    0,
+                    1,
+                    where=(blast_effort[i, :] > tau_u[i]),
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax2[1].get_xaxis_transform(),
+                )
+                ax2[1].fill_between(
+                    time_blast,
+                    0,
+                    1,
+                    where=(blast_effort[i, :] < tau_l[i]),
+                    color="gray",
+                    alpha=0.5,
+                    transform=ax2[1].get_xaxis_transform(),
+                )
+
+            # ax1[0].set_xlabel("Time [s]", fontsize=15)
             ax1[0].set_ylabel("Torque [Nm]", fontsize=15)
             ax1[0].grid()
             ax1[1].set_xlabel("Time [s]", fontsize=15)
@@ -484,6 +559,11 @@ def main() -> None:
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
             )
             ax1[1].grid()
+            ax2[0].set_ylabel("Torque [Nm]", fontsize=15)
+            ax2[0].grid()
+            ax2[1].set_ylabel("Torque [Nm]", fontsize=15)
+            ax2[1].set_xlabel("Time [s]", fontsize=15)
+            ax2[1].grid()
             # ax1[1].legend(loc="lower right")
             # fig0.suptitle("BLAST Joint Efforts")
             # fig1.suptitle("SCP Joint Efforts")
@@ -499,9 +579,22 @@ def main() -> None:
                 # bbox_to_anchor=(0.5, -0.3),
                 # ncol=4,
             )
+
+            handles, labels = ax2[0].get_legend_handles_labels()
+            ax2[0].legend(
+                handles,
+                labels,
+                loc="upper left",
+                frameon=True,
+                framealpha=1.0,
+                facecolor="white",
+                edgecolor="black",
+                # bbox_to_anchor=(0.5, -0.3),
+                # ncol=4,
+            )
             fig0.tight_layout()
             fig1.tight_layout()
-
+            fig2.tight_layout()
             path = Path(args.image_dir) / "scp"
 
             if not Path(path).exists():

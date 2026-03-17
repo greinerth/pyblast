@@ -304,12 +304,17 @@ def main() -> None:
                 ax0[0].grid()
 
             handles, labels = ax0[offset].get_legend_handles_labels()
-            ax0[offset + 1].legend(
+            ax0[offset].legend(
                 handles,
                 labels,
-                loc="upper center",
-                bbox_to_anchor=(0.5, -0.3),
-                ncol=4,
+                loc="upper left",
+                frameon=True,
+                framealpha=1.0,
+                facecolor="white",
+                edgecolor="black",
+                # borderaxespad=0.0,
+                # bbox_to_anchor=(0.5, -0.3),
+                # ncol=4,
             )
             path = Path(args.image_dir) / "blast"
 
@@ -483,12 +488,16 @@ def main() -> None:
             # fig0.suptitle("BLAST Joint Efforts")
             # fig1.suptitle("SCP Joint Efforts")
             handles, labels = ax1[0].get_legend_handles_labels()
-            ax1[1].legend(
+            ax1[0].legend(
                 handles,
                 labels,
-                loc="upper center",
-                bbox_to_anchor=(0.5, -0.3),
-                ncol=4,
+                loc="upper left",
+                frameon=True,
+                framealpha=1.0,
+                facecolor="white",
+                edgecolor="black",
+                # bbox_to_anchor=(0.5, -0.3),
+                # ncol=4,
             )
             fig0.tight_layout()
             fig1.tight_layout()

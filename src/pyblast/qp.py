@@ -104,7 +104,6 @@ class _QP:
         self,
         primal: np.ndarray[float] | None = None,
         dual: np.ndarray[float] | None = None,
-        slack: np.ndarray[float] | None = None,
     ) -> _QP:
         """Warm start the QP by setting internal variables.
            Warm starting also can be used to reset the variables.
@@ -114,17 +113,13 @@ class _QP:
         :type primal: np.ndarray[float] | None, optional
         :param dual: Dual variables, defaults to None
         :type dual: np.ndarray[float] | None, optional
-        :param slack: Slack variables, defaults to None
-        :type slack: np.ndarray[float] | None, optional
         :raises ValueError: If 'primal' has invalid shape
         :raises ValueError: If 'dual' has invalid shape
-        :raises ValueError: If 'slack' has invalid shape
         :return: Reference to _QP object
         :rtype: _QP
         """
         _primal = primal if primal is not None else self._primal
         _dual = dual if dual is not None else self._dual
-        _slack = slack if slack is not None else self._slack
 
         if _primal.shape[0] != self._Qmat.shape[0]:
             msg = f"Dimension of the primal does not match! Expected {self._Qmat.shape[0]}, got {_primal.shape[0]}!"
@@ -134,13 +129,9 @@ class _QP:
             msg = f"Dimension of the dual does not match! Expected {self._Amat.shape[0]}, got {_dual.shape[0]}!"
             raise ValueError(msg)
 
-        if _slack.shape[0] != self._Amat.shape[0]:
-            msg = f"Dimension of the slack does not match! Expected {self._Amat.shape[0]}, got {_slack.shape[0]}!"
-            raise ValueError(msg)
-
         self._primal = _primal
         self._dual = _dual
-        self._slack = _slack
+        self._slack = self._bvec - self._Amat @ self._primal
 
         return self
 
@@ -637,3 +628,22 @@ class QPSolver(_QP):
             result.status = 0  # converged
 
         return result
+
+    def warm_start(
+        self,
+        primal: np.ndarray[float] | None = None,
+        dual: np.ndarray[float] | None = None,
+    ) -> QPSolver:
+        """Warm start the optimization
+
+        :param primal: Initial estimate of the solution (primal), defaults to None
+        :type primal: np.ndarray[float] | None, optional
+        :param dual: Dual estimate of the solution, defaults to None
+        :type dual: np.ndarray[float] | None, optional
+        :return: Reference to QPSolver object
+        :rtype: QPSolver
+        """
+        x_tilde = primal / self._d_diag if primal is not None else self.primal
+        y_tilde = self._cost * (dual / self._e_diag) if dual is not None else self.dual
+        super().warm_start(x_tilde, y_tilde)
+        return self

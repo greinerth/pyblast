@@ -89,19 +89,31 @@ class SoCConstraint(BaseConstraint):
     """Second Order Cone constraint for ADMM"""
 
     def __init__(
-        self, Aconstr: csc_matrix, b: np.ndarray[float], c: np.ndarray[float], d: float
+        self,
+        Aconstr: csc_matrix,
+        b: np.ndarray[float],
+        c: np.ndarray[float] | csc_matrix,
+        d: float,
     ) -> None:
         super().__init__()
-        if c.shape[0] != Aconstr.shape[1]:
+        if isinstance(c, np.ndarray) and c.shape[0] != Aconstr.shape[1] and c.ndim == 1:
             msg = "Dimension mismatch between Aconstr and c!"
             raise ValueError(msg)
 
-        if Aconstr[0].shape[0] != b.shape[0]:
+        if (
+            isinstance(c, csc_matrix)
+            and c.shape[0] != 1
+            and Aconstr.shape[1] != c.shape[1]
+        ):
+            msg = "Dimension mismatch between Aconstr and c!"
+
+        if Aconstr.shape[0] != b.shape[0]:
             msg = "Dimension mismatch between Aconstr and b!"
             raise ValueError(msg)
 
-        cvec = csc_matrix(c)
-        self._Aconstr = vstack([cvec, Aconstr], format="csc")
+        cvec = csc_matrix(c) if isinstance(c, np.ndarray) else c
+
+        self._Aconstr = -vstack([cvec, Aconstr], format="csc")
         self._b = np.zeros(b.shape[0] + 1)
         self._b[:-1] = b
         self._b[-1] = d

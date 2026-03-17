@@ -554,7 +554,7 @@ class QPSolver(_QP):
                         rho_changed = True
                         self._rho[start_idx:end_idx] *= np.sqrt(s_i_square)
 
-                if rho_changed:
+                if rho_changed and not is_last_iter:
                     self.update(rho=self._rho)
 
         # maximum number of iterations reached

@@ -51,7 +51,7 @@ def ruiz_equibrilation(
         q_max: csc_matrix = abs_q.max(axis=0)
         a_max: csc_matrix = abs_a.max(axis=0)
         left_col_max = q_max.maximum(a_max)
-        right_col_max = abs_amat_t.max(axis=0)
+        right_col_max: csc_matrix = abs_amat_t.max(axis=0)
         deltas = np.ones(left_col_max.shape[1] + right_col_max.shape[1])
         total = hstack([left_col_max, right_col_max], format="csc")
         _, col, val = find(total > delta_thresh)

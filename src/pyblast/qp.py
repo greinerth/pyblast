@@ -389,7 +389,7 @@ class QPSolver(_QP):
 
     def solve(
         self,
-        admm_max_iter: int = 1000,
+        admm_max_iter: int = 100,
         admm_rho_update: int = 25,
         eps_primal: float = 1e-4,
         eps_dual: float = 1e-4,
@@ -400,7 +400,7 @@ class QPSolver(_QP):
     ) -> Result:
         """Solve the problem using ADMM
 
-        :param admm_max_iter: Maximum number of iterations, defaults to 1000
+        :param admm_max_iter: Maximum number of iterations, defaults to 100
         :type admm_max_iter: int, optional
         :param admm_rho_update: Number of iterations between rho updates (and convergence checks), defaults to 25
         :type admm_rho_update: int, optional
@@ -470,8 +470,8 @@ class QPSolver(_QP):
                 rprimal_tilde = Amat_primal + self.slack - self._bvec
                 rprimal = rprimal_tilde / self._e_diag
 
-                result.primal = primal / self._d_diag
-                result.dual = self._cost * (dual / self._e_diag)
+                result.primal = self.primal / self._d_diag
+                result.dual = self._cost * (self.dual / self._e_diag)
                 result.rprimal = rprimal
                 result.rdual = rdual
                 result.niter = i + 1
@@ -483,8 +483,8 @@ class QPSolver(_QP):
                         + np.dot(self._qvec, self.primal)
                     )
                     / self._cost
-                    + 0.5 * self._sigma * np.linalg.norm(self._d_diag * dx_bar)
-                    + np.dot(nu, self.slack - self._bvec)
+                    + 0.5 * self._sigma * np.sum(np.square(self._d_diag * dx_bar))
+                    - np.dot(nu, self.slack - self._bvec)
                 )
                 result.duality_gap = duality_gap
 
@@ -506,7 +506,7 @@ class QPSolver(_QP):
                 )
                 d0 = np.max(np.abs((self._Qmat @ dx_bar) / d_diag_cost / denom_dx_bar))
                 d1 = np.dot(self._qvec, dx_bar) / denom_dx_bar / self._cost
-                d2 = self._Amat @ dx_bar
+                d2 = (self._Amat @ dx_bar) / self._e_diag
                 if d0 <= eps_dual and d1 <= -eps_dual and np.all(d2 <= 0.0):
                     result.status = 2  # dual infeasible
                     return result

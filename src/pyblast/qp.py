@@ -221,18 +221,16 @@ class _QP:
         result = self._factor.solve(rhs)
         x_tilde = result[: self._primal.shape[0]]
         self._nu = result[self._primal.shape[0] :]
+        one_minus_alpha = 1.0 - self._alpha
+
         slack_tilde = self._slack - (self._nu + self._dual) / self._rho
-        primal = self._alpha * x_tilde + (1.0 - self._alpha) * self._primal
-        v = (
-            self._alpha * slack_tilde
-            + (1.0 - self._alpha) * self._slack
-            + self._dual / self._rho
-        )
+        primal = self._alpha * x_tilde + one_minus_alpha * self._primal
+        r = self._alpha * slack_tilde + one_minus_alpha * self._slack
+        v = r + self._dual / self._rho
+
         slack = self._project(v)
         self._primal = primal
-        self._dual = self._dual + self._rho * (
-            self._alpha * slack_tilde + (1 - self._alpha) * self._slack - slack
-        )
+        self._dual = self._dual + self._rho * (r - slack)
         self._slack = slack
         return self
 

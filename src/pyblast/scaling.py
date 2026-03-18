@@ -42,14 +42,14 @@ def ruiz_equibrilation(
     safe_low, safe_high = safeguards
     eps_equil = abs(eps_equil)
     delta_thresh = abs(delta_thresh)
-    maxiter = max(maxiter, 1)
+    maxiter = max(maxiter, 0)
 
     for _ in range(maxiter):
         abs_amat_t: csc_matrix = abs(Aout.T)
         abs_q: csc_matrix = abs(Qout)
         abs_a: csc_matrix = abs(Aout)
-        q_max = abs_q.max(axis=0)
-        a_max = abs_a.max(axis=0)
+        q_max: csc_matrix = abs_q.max(axis=0)
+        a_max: csc_matrix = abs_a.max(axis=0)
         left_col_max = q_max.maximum(a_max)
         right_col_max = abs_amat_t.max(axis=0)
         deltas = np.ones(left_col_max.shape[1] + right_col_max.shape[1])

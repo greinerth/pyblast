@@ -344,7 +344,9 @@ class QPSolver(_QP):
         self._e_diag = e_diag
         self._cost = _cost
 
-    def _assemble_constraints(self, constraints: list[BaseConstraint]) -> csc_matrix:
+    def _assemble_constraints(
+        self, constraints: list[BaseConstraint]
+    ) -> tuple[csc_matrix, np.ndarray]:
         atotal = []
         btotal = []
         for c in constraints:

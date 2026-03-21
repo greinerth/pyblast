@@ -26,7 +26,7 @@ from .qp import QPSolver
 from .scaling import ruiz_equibrilation
 
 
-class TimeSOCP:
+class ADMMTimeSOCP:
     r"""Calculate time optimal trajectory traversal using SOCP.
        Python implementation of original work described in
        https://ieeexplore.ieee.org/abstract/document/5256286
@@ -155,10 +155,10 @@ class TimeSOCP:
         idx += self._c.shape[0]
         self._idxmap["d"] = (idx, self._d.shape[0])
         idx += self._d.shape[0]
-        self._idxmap["e"] = (idx, np.multiply(self._e.shape))
-        idx += np.multiply(self._e.shape)
-        self._idxmap["taus"] = (idx, np.multiply(self._taus.shape))
-        idx += np.multiply(self._taus.shape)
+        self._idxmap["e"] = (idx, np.prod(self._e.shape))
+        idx += np.prod(self._e.shape)
+        self._idxmap["taus"] = (idx, np.prod(self._taus.shape))
+        self.update_trajectory(trajectory)
 
     def _get_x0(self) -> np.ndarray[float]:
         numel: int = 0
@@ -196,8 +196,9 @@ class TimeSOCP:
         )
         x0[idx : idx + num] = np.ravel(tau, "C")
         self._taus = tau
-
-        dinit = np.sum(1.0 + np.square(tau / self._tau_u[None]), axis=1) / cinit
+        dinit = np.sum(1.0 + np.square(tau / self._tau_u[None]), axis=1) / (
+            np.sqrt(binit[:-1]) + np.sqrt(binit[1:])
+        )
         self._d = dinit
         idx, num = self._idxmap["d"]
         x0[idx : idx + num] = dinit
@@ -210,13 +211,13 @@ class TimeSOCP:
         return x0
 
     def _get_sum_operator(self, n: int) -> csc_matrix:
-        mat_a: csc_matrix = eye(n, n - 1, format="csc")
-        mat_b: csc_matrix = eye(n, n - 1, k=1, format="csc")
+        mat_a: csc_matrix = eye(n - 1, n, format="csc")
+        mat_b: csc_matrix = eye(n - 1, n, k=1, format="csc")
         return mat_a + mat_b
 
     def _get_diff_operator(self, n: int) -> csc_matrix:
-        mat_a: csc_matrix = eye(n, n - 1, format="csc")
-        mat_b: csc_matrix = eye(n, n - 1, k=1, format="csc")
+        mat_a: csc_matrix = eye(n - 1, n, format="csc")
+        mat_b: csc_matrix = eye(n - 1, n, k=1, format="csc")
         return -mat_a + mat_b
 
     def _get_block_diag(self, mat: np.ndarray[float, float]) -> csc_matrix:
@@ -226,13 +227,14 @@ class TimeSOCP:
         # enforce equality constraints for actuation torques
         m_mat = self._get_block_diag(self._inertia_ds_params)
         c_mat = self._get_block_diag(self._coriolis_params)
+
         left = hstack(
             [m_mat, 0.5 * c_mat @ self._get_sum_operator(self._idxmap["b"][1])],
             format="csc",
         )
         numel = self._idxmap["c"][1] + self._idxmap["d"][1] + self._idxmap["e"][1]
         middle = csc_matrix((left.shape[0], numel))
-        right = -identity(self._taus.shape[0], format="csc")
+        right = -identity(middle.shape[0], format="csc")
         aconst = hstack([left, right, middle], format="csc")
         b = -np.ravel(self._gravity_params, "C")
         return EqualityConstraint(aconst, b)
@@ -461,13 +463,13 @@ class TimeSOCP:
             out.append(SoCConstraint(aconstr, b, cvec, 1.0))
         return out
 
-    def update_trajectory(self, trajectory: BaseTrajectory) -> TimeSOCP:
+    def update_trajectory(self, trajectory: BaseTrajectory) -> ADMMTimeSOCP:
         """Update the trajectory
 
         :param trajectory: New trajectory
         :type trajectory: BaseTrajectory
-        :return: Reference to the TimeSOCP object
-        :rtype: TimeSOCP
+        :return: Reference to the ADMMTimeSOCP object
+        :rtype: ADMMTimeSOCP
         """
         self._update_parameters(trajectory)
         x0 = self._get_x0()
@@ -544,11 +546,11 @@ class TimeSOCP:
         gravity = self._dynamics.gravity(self._trajectory.evaluate(s))
         return inertia @ ds, coriliolis, gravity
 
-    def solve(self, *args: Any, **kwargs: Any) -> TimeSOCP:
+    def solve(self, *args: Any, **kwargs: Any) -> ADMMTimeSOCP:
         """Solve the SOCP
 
-        :return: Reference to the TimeSOCP object
-        :rtype: TimeSOCP
+        :return: Reference to the ADMMTimeSOCP object
+        :rtype: ADMMTimeSOCP
         """
         if self._problem is not None:
             result = self._problem.solve(*args, **kwargs)
@@ -689,65 +691,3 @@ class TimeSOCP:
         msk = denom != 0.0
         out[msk] = delta_s[msk] / denom[msk]
         return 2.0 * float(np.sum(out))
-
-
-class TimeOptTrajectory(BaseTrajectory):
-    """Create time tractory from control points 'b', acceleration points 'a' and control vector 's'
-
-    :param b: 1D array of control points
-    :type b: np.ndarray[float]
-    :param a: 1D array of acceleration points
-    :type a: np.ndarray[float]
-    :param s: 1D array of control vector
-    :type s: np.ndarray[float]
-    """
-
-    def __init__(
-        self, b: np.ndarray[float], a: np.ndarray[float], s: np.ndarray[float]
-    ) -> None:
-        if b is None:
-            msg = "Control points 'b' are None! Optimization likely failed!"
-            raise ValueError(msg)
-        self._a = a
-        self._b = b
-        self._s = s
-        # print(s.shape, b.shape, a.shape)
-
-    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        """Get current value of the trajectory b(s)
-
-
-        :param s: Current value for computing b(s)
-        :type s: float | np.ndarray[float]
-        :return: b(s)
-        :rtype: np.ndarray[float]
-        """
-        b = self._b.copy()
-        b[np.isclose(b, 0)] = 0
-        return np.atleast_1d(np.interp(s, self._s, b))
-
-    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        """Get derivative b'(s)
-
-        :param s: Current value for computing b'(s)
-        :type s: float | np.ndarray[float]
-        :return: b'(s)
-        :rtype: np.ndarray[float]
-        """
-        s = np.atleast_1d(s)
-        indices = np.searchsorted(self._s, s, side="right") - 1
-        msk = (indices >= 0) & (indices < self._a.shape[0])
-        out = np.zeros_like(s)
-        out[msk] = 2.0 * self._a[indices[msk]]
-        # indices[~msk] = 0
-        return out
-
-    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        """Dummy method to be compatible to base class. It will return zeros only
-
-        :param s: Current value for computing b''(s)
-        :type s: float | np.ndarray[float]
-        :return: zeros
-        :rtype: np.ndarray[float]
-        """
-        return np.zeros_like(np.atleast_1d(s))

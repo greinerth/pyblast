@@ -23,6 +23,7 @@ from .constraints import (
     SoCConstraint,
 )
 from .qp import QPSolver
+from .scaling import ruiz_equibrilation
 
 
 class TimeSOCP:
@@ -230,7 +231,7 @@ class TimeSOCP:
             format="csc",
         )
         numel = self._idxmap["c"][1] + self._idxmap["d"][1] + self._idxmap["e"][1]
-        middle = csc_matrix(shape=(left.shape[0], numel))
+        middle = csc_matrix((left.shape[0], numel))
         right = -identity(self._taus.shape[0], format="csc")
         aconst = hstack([left, right, middle], format="csc")
         b = -np.ravel(self._gravity_params, "C")
@@ -246,13 +247,13 @@ class TimeSOCP:
             + self._idxmap["e"][1]
             + self._idxmap["taus"][1]
         )
-        right = csc_matrix(shape=(left.shape[0], numel))
+        right = csc_matrix((left.shape[0], numel))
         aconstr = hstack([left, middle, right], format="csc")
         b = np.zeros((aconstr.shape[0],))
         return EqualityConstraint(aconstr, b)
 
     def _get_b_eq_constr(self) -> EqualityConstraint:
-        left = csc_matrix(shape=(1, self._a.shape[0]))
+        left = csc_matrix((1, self._a.shape[0]))
         top_middle = eye(1, self._idxmap["b"][1], 0, format="csc")
         bottom_middle = eye(
             1, self._idxmap["b"][1], self._idxmap["b"][1] - 1, format="csc"
@@ -285,7 +286,7 @@ class TimeSOCP:
             + self._idxmap["e"][1]
             + self._idxmap["taus"][1]
         )
-        right = csc_matrix(shape=(left.shape[0], numel))
+        right = csc_matrix((left.shape[0], numel))
         aconstr = hstack([left, middle, right], "csc")
         lower = np.ravel(
             np.repeat(self._qdd_l[None], self._q_double_prime_params.shape[0], axis=0),
@@ -313,7 +314,7 @@ class TimeSOCP:
             + self._idxmap["c"][1]
             + self._idxmap["d"][1]
         )
-        left = csc_matrix(shape=(right.shape[0], numel))
+        left = csc_matrix((right.shape[0], numel))
         top = hstack([left, middle, -right])
         bottom = hstack([left, middle, right])
         aconstr = vstack([top, bottom])
@@ -329,7 +330,7 @@ class TimeSOCP:
             + self._idxmap["e"][1]
         )
         right = identity(self._idxmap["taus"][1], format="csc")
-        left = csc_matrix(shape=(right.shape[0], numel))
+        left = csc_matrix((right.shape[0], numel))
         aconstr = hstack([left, right], format="csc")
         lower = np.ravel(np.repeat(self._tau_l[None], self._taus.shape[0], axis=0), "C")
         upper = np.ravel(np.repeat(self._tau_u[None], self._taus.shape[0], axis=0), "C")
@@ -383,18 +384,16 @@ class TimeSOCP:
                 offsets=i * self._tau_u.shape[0],
                 format="csc",
             )
-            top = csc_matrix(shape=(1, numel))
-            middle_left = csc_matrix(shape=(B_k.shape[0], numel - B_k.shape[1]))
+            top = csc_matrix((1, numel))
+            middle_left = csc_matrix((B_k.shape[0], numel - B_k.shape[1]))
             middle = hstack([middle_left, B_k], format="csc")
             bottom_sum_op = eye(1, self._idxmap["c"][1], i, format="csc") + eye(
                 1, self._idxmap["c"][1], i + 1, format="csc"
             )
             bottom_minus = -eye(1, self._idxmap["d"][1], i, format="csc")
-            bottom_left = csc_matrix(
-                shape=(1, self._idxmap["a"][1] + self._idxmap["b"][1])
-            )
+            bottom_left = csc_matrix((1, self._idxmap["a"][1] + self._idxmap["b"][1]))
             bottom_right = csc_matrix(
-                shape=(1, self._idxmap["e"][1] + self._idxmap["taus"][1])
+                (1, self._idxmap["e"][1] + self._idxmap["taus"][1])
             )
             bottom = hstack(
                 [bottom_left, bottom_sum_op, bottom_minus, bottom_right], format="csc"
@@ -420,10 +419,10 @@ class TimeSOCP:
         for i in range(self._k):
             top_middle = 2.0 * eye(1, self._idxmap["c"][1], i, format="csc")
             top_left = csc_matrix(
-                shape=(1, self._idxmap["a"][1] + self._idxmap["b"][1]), format="csc"
+                (1, self._idxmap["a"][1] + self._idxmap["b"][1]), format="csc"
             )
             top_right = csc_matrix(
-                shape=(
+                (
                     1,
                     self._idxmap["c"][1]
                     + self._idxmap["d"][1]
@@ -436,7 +435,7 @@ class TimeSOCP:
             bottom_left = csc_matrix(shape=(1, self._idxmap["a"][1]))
             bottom_middle = eye(1, self._idxmap["b"][1], i)
             bottom_right = csc_matrix(
-                shape=(
+                (
                     1,
                     self._idxmap["c"][1]
                     + self._idxmap["d"][1]
@@ -472,32 +471,58 @@ class TimeSOCP:
         """
         self._update_parameters(trajectory)
         x0 = self._get_x0()
+        # constraints need to be updated after trajectory was updated
+        constr = [
+            self._get_tau_eq_constr(),
+            self._get_a_eq_constr(),
+            self._get_b_eq_constr(),
+            self._get_acc_box_constr(),
+            self._get_tau_box_constr(),
+            self._get_e_ineq_constr(),
+        ]
+        constr.extend(self._get_soc_0())
+        constr.extend(self._get_soc_1())
+        top = np.zeros(
+            (self._idxmap["a"][1] + self._idxmap["b"][1] + self._idxmap["c"][1],)
+        )
+        middle = np.concatenate(
+            [
+                2.0 * (self._s[1:] - self._s[:-1]),
+                np.ones((self._idxmap["e"][1],)),
+            ]
+        )
+        bottom = np.zeros((self._idxmap["taus"][1], 0))
+        qvec = np.concatenate([top, middle, bottom])
 
         if not self._init_done:
-            constr = [
-                self._get_tau_eq_constr(),
-                self._get_a_eq_constr(),
-                self._get_b_eq_constr(),
-                self._get_acc_box_constr(),
-                self._get_tau_box_constr(),
-                self._get_e_ineq_constr(),
-            ]
-            constr.extend(self._get_soc_0())
-            constr.extend(self._get_soc_1())
-            top = np.zeros(
-                (self._idxmap["a"][1] + self._idxmap["b"][1] + self._idxmap["c"][1],)
+            qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            self._problem = QPSolver(qmat, qvec, constr)
+            self._init_done = True
+
+        elif self._problem is not None:
+            # trajectory changed, we meed to trigger an update of the QP KKT matrix
+            Amat, b0 = self._problem._assemble_constraints(constr)
+            Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            _Qmat, _Amat, _qvec, _Sdiag, _cost = ruiz_equibrilation(
+                Qmat,
+                Amat,
+                qvec,
             )
-            middle = np.concatenate(
-                [
-                    2.0 * (self._s[1:] - self._s[:-1]),
-                    np.ones((self._idxmap["e"][1],)),
-                ]
+            d_diag = _Sdiag[: _Qmat.shape[0]]
+            e_diag = _Sdiag[_Qmat.shape[0] :]
+            b_bar = b0 / e_diag
+            self._problem.update(_Amat, _Qmat, qvec=_qvec)
+            self._problem._projectors = self._problem._assemble_projectors(
+                constr, e_diag
             )
-            bottom = np.zeros((self._idxmap["taus"][1], 0))
-            qvec = np.concatenate([top, middle, bottom])
-            Qmat = csc_matrix(shape=(x0.shape[0], x0.shape[0]))
-            del qvec
-            del Qmat
+            self._problem._e_diag = e_diag
+            self._problem._d_diag = d_diag
+            self._problem._bvec = b_bar
+            self._problem._slack = b_bar
+            self._problem._cost = _cost
+
+        if self._problem is not None:
+            self._problem.warm_start(x0)
 
         return self
 
@@ -526,7 +551,26 @@ class TimeSOCP:
         :rtype: TimeSOCP
         """
         if self._problem is not None:
-            self._problem.solve(*args, **kwargs)
+            result = self._problem.solve(*args, **kwargs)
+            if result.status == 1:
+                msg = "Problem is primal infeasible!"
+            if result.status == 2:
+                msg = "Problem is dual infeasible!"
+            if msg:
+                raise ValueError(msg)
+            primal = result.primal
+            idx, numel = self._idxmap["a"]
+            self._a = primal[idx : idx + numel]
+            idx, numel = self._idxmap["b"]
+            self._b = primal[idx : idx + numel]
+            idx, numel = self._idxmap["c"]
+            self._c = primal[idx : idx + numel]
+            idx, numel = self._idxmap["d"]
+            self._d = primal[idx : idx + numel]
+            idx, numel = self._idxmap["e"]
+            self._e = primal[idx : idx + numel].reshape(self._e.shape, order="C")
+            idx, numel = self._idxmap["taus"]
+            self._taus = primal[idx : idx + numel].reshape(self._taus.shape, order="C")
         return self
 
     @property

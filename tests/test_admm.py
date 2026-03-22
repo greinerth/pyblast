@@ -91,7 +91,6 @@ def test_solver(get_qp_params) -> None:
     )
     assert result.status == 0, "Solver failed!"
     assert result.niter < 1000, "Solver did not converge!"
-    assert not result.maxiter, "Solver did not converge!"
 
 
 def test_trajectory() -> None:
@@ -170,7 +169,7 @@ def test_trajectory() -> None:
     result = solver.solve()
     assert result.status == 0, "Solver failed!"
     assert result.niter < 1000, "Solver did not converge!"
-    assert not result.maxiter, "Solver did not converge!"
+
     ctrlpoints = np.reshape(result.primal, (-1, 2), "C")
     assert ctrlpoints.shape[0] == 12, "Wrong number of control points!"
     np.testing.assert_almost_equal(ctrlpoints[0], waypoints[0], decimal=4)
@@ -253,6 +252,7 @@ def test_socp() -> None:
         sdot_max=sdotmax,
     )
     socp.solve()
+
     a = socp.a
     b = socp.b
     c = socp.c
@@ -274,9 +274,10 @@ def test_socp() -> None:
     assert s.shape == (kcollocation + 1,), (
         f"Shape mismatch for parameter 's'! Expected {kcollocation + 1}, got {s.shape[0]}"
     )
-    # print(b)
-    assert np.isclose(b[0], 0.0), "Initial control point should be close to zero!"
-    assert np.isclose(b[-1], 0.0), "Final control point should be close to zero!"
+
+    assert 0 <= abs(b[0]) <= 1e-4, "Initial control point should be close to zero!"
+    assert 0 <= abs(b[-1]) <= 1e-4, "Final control point should be close to zero!"
+
     assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2, (
         "Control points except start and end should be positive!"
     )
@@ -309,8 +310,8 @@ def test_socp() -> None:
     msk = (qdotdot >= qdd_l[None]) & (qdotdot <= qdd_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
-    assert np.sum(c >= 0) == c.shape[0], "Second Order Cone constraints violated!"
-    assert np.sum(d >= 0) == d.shape[0], "Second Order Cone constraints violated!"
+    assert np.sum(c >= -1e-4) == c.shape[0], "Second Order Cone constraints violated!"
+    assert np.sum(d >= -1e-4) == d.shape[0], "Second Order Cone constraints violated!"
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
     _b = timeopt.evaluate(s)

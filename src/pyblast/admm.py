@@ -16,6 +16,7 @@ from scipy.sparse import (
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
 from .constraints import (
+    BaseConstraint,
     BoxConstraint,
     EqualityConstraint,
     InequalityConstraint,
@@ -140,6 +141,8 @@ class ADMMTimeSOCP:
         self._q_prime_params = np.zeros((self._k, self._qdd_u.shape[0]))
         self._q_double_prime_params = np.zeros((self._k, self._qdd_u.shape[0]))
         self._problem: QPSolver | None = None
+        self._constr: list[BaseConstraint] = []
+
         self._rng = np.random.default_rng()
 
         self._init_done: bool = False
@@ -538,20 +541,7 @@ class ADMMTimeSOCP:
         self._update_parameters(trajectory)
         x0 = self._get_x0()
         # constraints need to be updated after trajectory was updated
-        constr = [
-            self._get_tau_eq_constr(),
-            self._get_a_eq_constr(),
-            self._get_b_eq_constr(),
-            self._get_b_box_constr(),
-            self._get_c_ineq_constr(),
-            self._get_d_ineq_constr(),
-            self._get_e_ineq_constr(),
-            self._get_e_positivity_constr(),
-            self._get_acc_box_constr(),
-            self._get_tau_box_constr(),
-        ]
-        constr.extend(self._get_soc_0())
-        constr.extend(self._get_soc_1())
+
         top = np.zeros(
             (self._idxmap["a"][1] + self._idxmap["b"][1] + self._idxmap["c"][1],)
         )
@@ -564,14 +554,30 @@ class ADMMTimeSOCP:
         bottom = np.zeros((self._idxmap["taus"][1],))
         qvec = np.concatenate([top, middle, bottom])
 
-        if not self._init_done:
+        if not self._constr:
+            self._constr = [
+                self._get_tau_eq_constr(),
+                self._get_acc_box_constr(),
+                self._get_a_eq_constr(),
+                self._get_b_eq_constr(),
+                self._get_b_box_constr(),
+                self._get_c_ineq_constr(),
+                self._get_d_ineq_constr(),
+                self._get_e_ineq_constr(),
+                self._get_e_positivity_constr(),
+                self._get_tau_box_constr(),
+            ]
+            self._constr.extend(self._get_soc_0())
+            self._constr.extend(self._get_soc_1())
             qmat = csc_matrix((x0.shape[0], x0.shape[0]))
-            self._problem = QPSolver(qmat, qvec, constr)
+            self._problem = QPSolver(qmat, qvec, self._constr)
             self._init_done = True
 
         elif self._problem is not None:
             # trajectory changed, we meed to trigger an update of the QP KKT matrix
-            Amat, b0, socp_blocks = self._problem._assemble_constraints(constr)
+            self._constr[0] = self._get_tau_eq_constr()
+            self._constr[1] = self._get_acc_box_constr()
+            Amat, b0, socp_blocks = self._problem._assemble_constraints(self._constr)
             Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
 
             _Qmat, _Amat, _qvec, _Sdiag, _cost = ruiz_equibrilation(
@@ -582,7 +588,7 @@ class ADMMTimeSOCP:
             b_bar = b0 * e_diag
             self._problem.update(_Amat, _Qmat, qvec=_qvec)
             self._problem._projectors = self._problem._assemble_projectors(
-                constr, e_diag
+                self._constr, e_diag
             )
             self._problem._e_diag = e_diag
             self._problem._d_diag = d_diag

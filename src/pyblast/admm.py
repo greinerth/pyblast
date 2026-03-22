@@ -335,12 +335,12 @@ class ADMMTimeSOCP:
         diff = -amat + bmat
 
         taus = np.repeat(
-            np.reciprocal(np.abs(self._tau_u[None])), self._taus.shape[0], axis=0
+            np.reciprocal(np.abs(self._tau_u[None])), self._taus.shape[0] - 1, axis=0
         )
         vec = np.ravel(taus, "C")
         diag_inv = diags(vec, format="csc")
 
-        right = diff @ diag_inv
+        right = diag_inv @ diff
         middle = -identity(self._idxmap["e"][1])
         numel = (
             self._idxmap["a"][1]

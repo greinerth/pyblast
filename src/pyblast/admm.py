@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import cvxpy as cp
 import numpy as np
 from scipy.sparse import (
     block_diag,
@@ -227,9 +226,11 @@ class ADMMTimeSOCP:
         # enforce equality constraints for actuation torques
         m_mat = self._get_block_diag(self._inertia_ds_params)
         c_mat = self._get_block_diag(self._coriolis_params)
-
+        amat = eye(self._b.shape[0] - 1, self._b.shape[0], format="csc")
+        bmat = eye(self._b.shape[0] - 1, self._b.shape[0], k=1, format="csc")
+        sumop = amat + bmat
         left = hstack(
-            [m_mat, 0.5 * c_mat @ self._get_sum_operator(self._idxmap["b"][1])],
+            [m_mat, 0.5 * c_mat @ sumop],
             format="csc",
         )
         numel = self._idxmap["c"][1] + self._idxmap["d"][1] + self._idxmap["e"][1]
@@ -242,7 +243,9 @@ class ADMMTimeSOCP:
     def _get_a_eq_constr(self) -> EqualityConstraint:
         ds = self._s[1:] - self._s[:-1]
         left: csc_matrix = -2.0 * diags(ds, format="csc")
-        middle = self._get_diff_operator(self._idxmap["b"][1])
+        amat = eye(self._b.shape[0] - 1, self._b.shape[0], format="csc")
+        bmat = eye(self._b.shape[0] - 1, self._b.shape[0], k=1, format="csc")
+        diffop = -amat + bmat
         numel = (
             self._idxmap["c"][1]
             + self._idxmap["d"][1]
@@ -250,23 +253,21 @@ class ADMMTimeSOCP:
             + self._idxmap["taus"][1]
         )
         right = csc_matrix((left.shape[0], numel))
-        aconstr = hstack([left, middle, right], format="csc")
+        aconstr = hstack([left, diffop, right], format="csc")
         b = np.zeros((aconstr.shape[0],))
         return EqualityConstraint(aconstr, b)
 
     def _get_b_eq_constr(self) -> EqualityConstraint:
         left = csc_matrix((1, self._a.shape[0]))
         top_middle = eye(1, self._idxmap["b"][1], 0, format="csc")
-        bottom_middle = eye(
-            1, self._idxmap["b"][1], self._idxmap["b"][1] - 1, format="csc"
-        )
+        bottom_middle = eye(1, self._idxmap["b"][1], format="csc")
         right = csc_matrix(
             (
                 1,
-                self._idxmap["c"][1],
-                self._idxmap["d"][1],
-                self._idxmap["e"][1],
-                self._idxmap["taus"][1],
+                self._idxmap["c"][1]
+                + self._idxmap["d"][1]
+                + self._idxmap["e"][1]
+                + self._idxmap["taus"][1],
             )
         )
         top = hstack([left, top_middle, right], format="csc")
@@ -275,13 +276,31 @@ class ADMMTimeSOCP:
         b = np.array([self._sdot_start_square, self._sdot_final_square])
         return EqualityConstraint(aconstr, b)
 
+    def _get_b_box_constr(self) -> BoxConstraint:
+        middle = identity(self._idxmap["b"][1], format="csc")
+        left = csc_matrix((middle.shape[0], self._idxmap["a"][1]))
+        right = csc_matrix(
+            (
+                middle.shape[0],
+                self._idxmap["c"][1]
+                + self._idxmap["d"][1]
+                + self._idxmap["e"][1]
+                + self._idxmap["taus"][1],
+            )
+        )
+        aconstr = hstack([left, middle, right], format="csc")
+        return BoxConstraint(
+            np.zeros_like(self._b),
+            np.ones_like(self._b) * self._sdot_max_square,
+            aconstr,
+        )
+
     def _get_acc_box_constr(self) -> BoxConstraint:
         left = self._get_block_diag(self._q_prime_params)
-        middle = (
-            0.5
-            * self._get_block_diag(self._q_double_prime_params)
-            @ self._get_sum_operator(self._idxmap["b"][1])
-        )
+        amat = eye(self._b.shape[0] - 1, self._b.shape[0], format="csc")
+        bmat = eye(self._b.shape[0] - 1, self._b.shape[0], k=1, format="csc")
+        sumop = amat + bmat
+        middle = 0.5 * self._get_block_diag(self._q_double_prime_params) @ sumop
         numel = (
             self._idxmap["c"][1]
             + self._idxmap["d"][1]
@@ -301,14 +320,27 @@ class ADMMTimeSOCP:
         return BoxConstraint(lower, upper, aconstr)
 
     def _get_e_ineq_constr(self) -> InequalityConstraint:
-        vec = np.ravel(
-            np.repeat(
-                np.reciprocal(np.abs(self._tau_u[None])), self._taus.shape[0] - 1
-            ),
-            "C",
+        amat = eye(
+            self._tau_l.shape[0] * (self._k - 1),
+            self._tau_l.shape[0] * self._k,
+            k=0,
+            format="csc",
         )
+        bmat = eye(
+            self._tau_l.shape[0] * (self._k - 1),
+            self._tau_l.shape[0] * self._k,
+            k=self._tau_l.shape[0],
+            format="csc",
+        )
+        diff = -amat + bmat
+
+        taus = np.repeat(
+            np.reciprocal(np.abs(self._tau_u[None])), self._taus.shape[0], axis=0
+        )
+        vec = np.ravel(taus, "C")
         diag_inv = diags(vec, format="csc")
-        right = diag_inv @ self._get_diff_operator(self._idxmap["taus"][1])
+
+        right = diff @ diag_inv
         middle = -identity(self._idxmap["e"][1])
         numel = (
             self._idxmap["a"][1]
@@ -316,6 +348,7 @@ class ADMMTimeSOCP:
             + self._idxmap["c"][1]
             + self._idxmap["d"][1]
         )
+
         left = csc_matrix((right.shape[0], numel))
         top = hstack([left, middle, -right])
         bottom = hstack([left, middle, right])
@@ -395,7 +428,10 @@ class ADMMTimeSOCP:
             bottom_minus = -eye(1, self._idxmap["d"][1], i, format="csc")
             bottom_left = csc_matrix((1, self._idxmap["a"][1] + self._idxmap["b"][1]))
             bottom_right = csc_matrix(
-                (1, self._idxmap["e"][1] + self._idxmap["taus"][1])
+                (
+                    1,
+                    self._idxmap["e"][1] + self._idxmap["taus"][1],
+                )
             )
             bottom = hstack(
                 [bottom_left, bottom_sum_op, bottom_minus, bottom_right], format="csc"
@@ -403,7 +439,7 @@ class ADMMTimeSOCP:
             a_constr = vstack([top, middle, bottom], "csc")
             b = np.zeros((a_constr.shape[0],))
             b[0] = 2.0
-            cvec_sum = np.zeros((self._idxmap["e"][1],))
+            cvec_sum = np.zeros((self._idxmap["c"][1],))
             cvec_sum[i] = 1.0
             cvec_sum[i + 1] = 1.0
             cvec_d = np.zeros((self._idxmap["d"][1],))
@@ -411,7 +447,6 @@ class ADMMTimeSOCP:
             cvec_left = np.zeros((self._idxmap["a"][1] + self._idxmap["b"][1],))
             cvec_right = np.zeros((self._idxmap["e"][1] + self._idxmap["taus"][1],))
             cvec = np.concatenate([cvec_left, cvec_sum, cvec_d, cvec_right])
-
             out.append(SoCConstraint(a_constr, b, cvec, 0.0))
 
         return out
@@ -420,21 +455,17 @@ class ADMMTimeSOCP:
         out: list[SoCConstraint] = []
         for i in range(self._k):
             top_middle = 2.0 * eye(1, self._idxmap["c"][1], i, format="csc")
-            top_left = csc_matrix(
-                (1, self._idxmap["a"][1] + self._idxmap["b"][1]), format="csc"
-            )
+            top_left = csc_matrix((1, self._idxmap["a"][1] + self._idxmap["b"][1]))
             top_right = csc_matrix(
                 (
                     1,
-                    self._idxmap["c"][1]
-                    + self._idxmap["d"][1]
+                    +self._idxmap["d"][1]
                     + self._idxmap["e"][1]
                     + self._idxmap["taus"][1],
                 ),
-                format="csc",
             )
             top = hstack([top_left, top_middle, top_right])
-            bottom_left = csc_matrix(shape=(1, self._idxmap["a"][1]))
+            bottom_left = csc_matrix((1, self._idxmap["a"][1]))
             bottom_middle = eye(1, self._idxmap["b"][1], i)
             bottom_right = csc_matrix(
                 (
@@ -478,6 +509,7 @@ class ADMMTimeSOCP:
             self._get_tau_eq_constr(),
             self._get_a_eq_constr(),
             self._get_b_eq_constr(),
+            self._get_b_box_constr(),
             self._get_acc_box_constr(),
             self._get_tau_box_constr(),
             self._get_e_ineq_constr(),
@@ -490,10 +522,10 @@ class ADMMTimeSOCP:
         middle = np.concatenate(
             [
                 2.0 * (self._s[1:] - self._s[:-1]),
-                np.ones((self._idxmap["e"][1],)),
+                self._gamma_2 * np.ones((self._idxmap["e"][1],)),
             ]
         )
-        bottom = np.zeros((self._idxmap["taus"][1], 0))
+        bottom = np.zeros((self._idxmap["taus"][1],))
         qvec = np.concatenate([top, middle, bottom])
 
         if not self._init_done:
@@ -554,11 +586,12 @@ class ADMMTimeSOCP:
         """
         if self._problem is not None:
             result = self._problem.solve(*args, **kwargs)
+            msg = ""
             if result.status == 1:
                 msg = "Problem is primal infeasible!"
             if result.status == 2:
                 msg = "Problem is dual infeasible!"
-            if msg:
+            if len(msg) > 0:
                 raise ValueError(msg)
             primal = result.primal
             idx, numel = self._idxmap["a"]
@@ -641,7 +674,7 @@ class ADMMTimeSOCP:
         return self._s
 
     @property
-    def problem(self) -> cp.Problem:
+    def problem(self) -> QPSolver | None:
         """Get the convex problem
 
         :return: Problem

@@ -248,6 +248,7 @@ def test_socp() -> None:
         tau_u,
         dynamics,
         trajectory,
+        gamma_1=0.0,
         gamma_2=1e-6,
         sdot_max=sdotmax,
     )
@@ -273,7 +274,7 @@ def test_socp() -> None:
     assert s.shape == (kcollocation + 1,), (
         f"Shape mismatch for parameter 's'! Expected {kcollocation + 1}, got {s.shape[0]}"
     )
-
+    # print(b)
     assert np.isclose(b[0], 0.0), "Initial control point should be close to zero!"
     assert np.isclose(b[-1], 0.0), "Final control point should be close to zero!"
     assert np.sum(b[1:-1] >= 0.0) == b.shape[0] - 2, (

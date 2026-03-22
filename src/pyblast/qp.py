@@ -350,6 +350,7 @@ class QPSolver(_QP):
         atotal = []
         btotal = []
         for c in constraints:
+            # print(c.Aconstr.shape)
             atotal.append(c.Aconstr)
             btotal.append(c.b)
         Atotal = vstack(atotal, format="csc")

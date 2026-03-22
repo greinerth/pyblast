@@ -67,7 +67,12 @@ def ruiz_equibrilation(
         abs_qout: csc_matrix = abs(Qout)
         abs_qout_max = abs_qout.max(axis=0)
         _, col, val = find(abs_qout_max > 0)
-        gamma = np.reciprocal(np.maximum(val.mean(), np.max(np.abs(qout))))
+        absqoutmax = np.max(np.abs(qout))
+        gamma = (
+            np.reciprocal(np.maximum(val.mean(), absqoutmax))
+            if val.shape[0] > 0
+            else np.reciprocal(absqoutmax)
+        )
         Qout = Qout * gamma
         qout = qout * gamma
         sout = deltas * sout

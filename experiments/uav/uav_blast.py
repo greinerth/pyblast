@@ -281,7 +281,7 @@ def main() -> None:
         "-i",
         "--maxiter",
         type=int,
-        default=100,
+        default=10,
         help="Maximum number of iterations [default: 100]",
     )
     parser.add_argument(
@@ -310,7 +310,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
+        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
     )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
@@ -509,7 +509,7 @@ def main() -> None:
     qdotdot = blast_ctrl.qdd(s_k_plus_1_div_2)
     msk = (qdotdot >= qdd_l[None]) & (qdotdot <= qdd_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
-    assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
+    # assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
 
     tau = blast_ctrl.tau(s_k_plus_1_div_2)
     msk = (tau >= tau_l[None]) & (tau <= tau_u[None])

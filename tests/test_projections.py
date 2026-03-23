@@ -56,7 +56,7 @@ def test_socp_projection() -> None:
     elif norm <= t:
         expected[:] = x[:]
     elif norm >= np.abs(t):
-        factor = 0.5 * (1.0 - t / norm)
+        factor = 0.5 * (1.0 + t / norm)
         expected[0] = factor * norm
         expected[1:] = factor * v
 

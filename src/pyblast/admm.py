@@ -567,15 +567,20 @@ class ADMMTimeSOCP:
             ]
             self._constr.extend(self._get_soc_0())
             self._constr.extend(self._get_soc_1())
-            qmat = csc_matrix((x0.shape[0], x0.shape[0]))
-            self._problem = QPSolver(qmat, qvec, self._constr)
+            # Qmat = 1e-9 * identity(x0.shape[0], format="csc")
+            Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            self._problem = QPSolver(Qmat, qvec, self._constr)
+            self._problem.warm_start(x0)
+            return self
 
-        elif self._problem is not None:
+        if self._problem is not None:
             # trajectory changed, we meed to trigger an update of the QP KKT matrix
             self._constr[0] = self._get_tau_eq_constr()
             self._constr[1] = self._get_acc_box_constr()
             Amat, b0, socp_blocks = self._problem._assemble_constraints(self._constr)
             Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            # Qmat = 1e-9 * identity(x0.shape[0], format="csc")
+            # csc_matrix((x0.shape[0], x0.shape[0]))
 
             _Qmat, _Amat, _qvec, _Sdiag, _cost = ruiz_equibrilation(
                 Qmat, Amat, qvec, socp_blocks=socp_blocks
@@ -583,18 +588,28 @@ class ADMMTimeSOCP:
             d_diag = _Sdiag[: _Qmat.shape[0]]
             e_diag = _Sdiag[_Qmat.shape[0] :]
             b_bar = b0 * e_diag
-            self._problem.update(_Qmat, _Amat, qvec=_qvec)
+            dual = self._problem.dual
+            primal = self._problem.primal
+
             self._problem._projectors = self._problem._assemble_projectors(
                 self._constr, e_diag
             )
+
             self._problem._e_diag = e_diag
             self._problem._d_diag = d_diag
             self._problem._bvec = b_bar
             self._problem._slack = b_bar
             self._problem._cost = _cost
 
-        if self._problem is not None:
-            self._problem.warm_start(x0)
+            self._problem.update(
+                _Qmat, _Amat, qvec=_qvec, rho=np.ones_like(dual) * 0.01
+            )
+            # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
+            self._problem.warm_start(primal, np.zeros_like(dual))
+
+        # if self._problem is not None:
+        #     # y0 = self._problem.dual
+        #     self._problem.warm_start(x0, y0)
 
         return self
 
@@ -638,23 +653,31 @@ class ADMMTimeSOCP:
             self._a = primal[idx : idx + numel]
             idx, numel = self._idxmap["b"]
             self._b = primal[idx : idx + numel]
-            self._b[0] = self._sdot_start_square
-            self._b[-1] = self._sdot_final_square
-            self._b[1:-1] = np.clip(self._b[1:-1], 0.0, self._sdot_max_square)
+            # self._b[0] = self._sdot_start_square
+            # self._b[-1] = self._sdot_final_square
+            # self._b[1:-1] = np.clip(self._b[1:-1], 0.0, self._sdot_max_square)
             idx, numel = self._idxmap["c"]
-            self._c = np.clip(primal[idx : idx + numel], 0.0, np.inf)
+            self._c = primal[
+                idx : idx + numel
+            ]  # np.clip(primal[idx : idx + numel], 0.0, np.inf)
             idx, numel = self._idxmap["d"]
-            self._d = np.clip(primal[idx : idx + numel], 0.0, np.inf)
+            self._d = primal[
+                idx : idx + numel
+            ]  # np.clip(primal[idx : idx + numel], 0.0, np.inf)
             idx, numel = self._idxmap["e"]
-            self._e = np.clip(
-                primal[idx : idx + numel].reshape(self._e.shape, order="C"), 0.0, np.inf
-            )
+            self._e = primal[idx : idx + numel].reshape(
+                self._e.shape, order="C"
+            )  # np.clip(
+            # primal[idx : idx + numel].reshape(self._e.shape, order="C"), 0.0, np.inf
+            # )
             idx, numel = self._idxmap["taus"]
-            self._taus = np.clip(
-                primal[idx : idx + numel].reshape(self._taus.shape, order="C"),
-                self._tau_l[None],
-                self._tau_u[None],
-            )
+            self._taus = primal[idx : idx + numel].reshape(
+                self._taus.shape, order="C"
+            )  # np.clip(
+            # primal[idx : idx + numel].reshape(self._taus.shape, order="C"),
+            # self._tau_l[None],
+            # self._tau_u[None],
+            # )
 
         return self
 

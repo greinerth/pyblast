@@ -65,34 +65,85 @@ class SOCPProjection(BaseProjection):
         super().__init__()
         self._eps_denom = abs(eps_denom)
 
-    def project(self, s: np.ndarray[float]) -> np.ndarray[float]:
-        """Perform SOCP projection. We assume inputs in the row major format,
-           where the first index denotes the scalar component of the SOC constraint,
-           the remaining components correspond the the SOC vectorial part
+    def project(self, s: np.ndarray) -> np.ndarray:
+        v0 = s[0]
+        v1 = s[1:]
+        norm_v1 = np.linalg.norm(v1)  # Use linalg.norm, NOT manual squaring!
 
-        :param s: 2D array of shape (n, m) where n is the number of SOC constraints and m is the dimension of the SOC constraint (1 + dimension of vectorial part)
-        :type s: np.ndarray[float, float]
-        :return: Projected slack variable of shape (n, m)
-        :rtype: np.ndarray[float]
-        """
+        if norm_v1 <= -v0:
+            # 1. Vector is perfectly outside the cone (or at the exact origin)
+            # Projects exactly to the origin.
+            return np.zeros_like(s)
+
+        if norm_v1 <= v0:
+            # 2. Vector is perfectly inside the cone
+            # Projects to itself.
+            return s.copy()
+
+        # 3. Vector is on the boundary.
+        # PROOF OF SAFETY: Because it bypassed `norm_v1 <= -v0` and `norm_v1 <= v0`,
+        # we are mathematically guaranteed that norm_v1 > 0.0 here! Division is 100% safe.
+        scale = (v0 + norm_v1) / (2.0 * norm_v1)
         out = np.zeros_like(s)
-        rhs = s[0]
-        lhs = s[1:]
-        norm = max(np.linalg.norm(lhs, axis=0), self._eps_denom)
-
-        if norm <= -rhs:
-            out[:] = 0.0
-        elif norm <= rhs:
-            out[:] = s[:]
-        elif norm >= np.abs(rhs):
-            factor = 0.5 * (1.0 + rhs / norm)
-            out[0] = factor * norm
-            out[1:] = factor * lhs
-        else:
-            msg = "SoC projection failed!"
-            raise ValueError(msg)
-
+        out[0] = (v0 + norm_v1) / 2.0
+        out[1:] = scale * v1 if norm_v1 > self._eps_denom else np.zeros_like(v1)
         return out
+
+    # def project(self, v: np.ndarray) -> np.ndarray:
+    #     # FORENSIC TRAP 1: Catch BOTH NaNs and Infs entering the projector
+    #     if not np.isfinite(v).all():
+    #         print(
+    #             f"🚨 TRAP 1: The input 'v' was ALREADY poisoned before the math started!"
+    #         )
+    #         print(f"v: {v}")
+    #         raise ValueError("Input to SOC Projector is not finite.")
+
+    #     v0 = v[0]
+    #     v1 = v[1:]
+    #     norm_v1 = np.linalg.norm(v1)
+
+    #     # FORENSIC TRAP 2: Did the norm overflow? (Happens if v1 > 1e154)
+    #     if not np.isfinite(norm_v1):
+    #         print(f"🚨 TRAP 2: np.linalg.norm overflowed to Inf!")
+    #         print(f"Max value in v1: {np.max(np.abs(v1))}")
+    #         raise ValueError("Norm overflow.")
+
+    #     # The Safe Branches
+    #     if norm_v1 <= -v0:
+    #         return np.zeros_like(v)
+
+    #     elif norm_v1 <= v0:
+    #         return v.copy()
+
+    #     else:
+    #         # FORENSIC TRAP 3: The impossible division by zero
+    #         denom = 2.0 * norm_v1
+    #         if denom == 0.0:
+    #             print(
+    #                 f"🚨 TRAP 3: Denominator is perfectly zero inside the else-block!"
+    #             )
+    #             print(f"v0: {v0}, norm_v1: {norm_v1}")
+    #             raise ValueError("Impossible mathematical state reached.")
+
+    #         scale = (v0 + norm_v1) / denom
+
+    #         # FORENSIC TRAP 4: Did the scaling factor explode?
+    #         if not np.isfinite(scale):
+    #             print(f"🚨 TRAP 4: The 'scale' calculation yielded Inf or NaN!")
+    #             print(f"v0: {v0}, norm_v1: {norm_v1}, denom: {denom}")
+    #             raise ValueError("Scale calculation poisoned.")
+
+    #         out = np.zeros_like(v)
+    #         out[0] = (v0 + norm_v1) / 2.0
+    #         out[1:] = scale * v1
+
+    #         # FORENSIC TRAP 5: Did the vector multiplication overflow?
+    #         if not np.isfinite(out).all():
+    #             print(f"🚨 TRAP 5: The final multiplication created an Inf/NaN!")
+    #             print(f"scale: {scale}, v1 max: {np.max(np.abs(v1))}")
+    #             raise ValueError("Output multiplication poisoned.")
+
+    #         return out
 
 
 class PolyhedralProjection(BaseProjection):

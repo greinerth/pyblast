@@ -116,4 +116,4 @@ class SoCConstraint(BaseConstraint):
         self._Aconstr = -vstack([cvec, Aconstr], format="csc")
         self._b = np.zeros(b.shape[0] + 1)
         self._b[0] = d
-        self._b[:-1] = b
+        self._b[1:] = b

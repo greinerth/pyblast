@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import qdldl
-from scipy.sparse import csc_matrix, diags, hstack, identity, vstack
+from scipy.sparse import csc_matrix, diags, hstack, identity, triu, vstack
 
 from .constraints import (
     BaseConstraint,
@@ -22,6 +22,8 @@ from .projections import (
     ZeroProjection,
 )
 from .scaling import ruiz_equibrilation
+
+np.seterr(invalid="raise", divide="raise", over="raise")
 
 
 @dataclass
@@ -84,7 +86,8 @@ class _QP:
         bottomright = diags(np.full(Amat.shape[0], -(1.0 / rho_init)), format="csc")
         top = hstack([topleft, topright], format="csc")
         bottom = hstack([bottomleft, bottomright], format="csc")
-        total = vstack([top, bottom], format="csc")
+        total = triu(vstack([top, bottom], format="csc"), format="csc")
+        total.sort_indices()
         self._factor = qdldl.Solver(total)
         numel: int = 0
 
@@ -200,7 +203,12 @@ class _QP:
             bottomright = diags(-np.reciprocal(self._rho), format="csc")
             top = hstack([topleft, topright], format="csc")
             bottom = hstack([bottomleft, bottomright], format="csc")
-            total = vstack([top, bottom], format="csc")
+            total: triu = triu(vstack([top, bottom], format="csc"), format="csc")
+            total.sort_indices()
+            row, col = total.nonzero()
+            if np.any(np.isnan(total[row, col])):
+                msg = "NaN in KKT matrix!"
+                raise ValueError(msg)
             self._factor.update(total)
         return self
 
@@ -212,24 +220,26 @@ class _QP:
         :return: Reference to _QP object
         :rtype: _QP
         """
+        dual_div_rho = self._dual / self._rho
         top = self._sigma * self._primal - self._qvec
-        bottom = self._bvec - self._slack + self._dual / self._rho
+        bottom = self._bvec - self._slack + dual_div_rho
         rhs = np.zeros(self._primal.shape[0] + self._slack.shape[0])
         rhs[: self._primal.shape[0]] = top
         rhs[self._primal.shape[0] :] = bottom
+
         result = self._factor.solve(rhs)
 
         x_tilde = result[: self._primal.shape[0]]
         nu = result[self._primal.shape[0] :]
+
         one_minus_alpha = 1.0 - self._alpha
 
         # update variables
         primal = self._alpha * x_tilde + one_minus_alpha * self._primal
-        slack_tilde = self._slack - (nu + self._dual) / self._rho
+        slack_tilde = self._slack - (nu / self._rho + dual_div_rho)
         alpha_s_k_plus_1 = one_minus_alpha * self._slack + self._alpha * slack_tilde
 
-        # perform projection
-        v = alpha_s_k_plus_1 + self._dual / self._rho
+        v = alpha_s_k_plus_1 + dual_div_rho
         slack = self._project(v)
 
         self._primal = primal
@@ -417,7 +427,7 @@ class QPSolver(_QP):
         eps_abs: float = 1e-4,
         eps_denom: float = 1e-9,
         mu: float = 5.0,
-        rho_safeguards: tuple[float, float] = (1e-3, 1e3),
+        rho_safeguards: tuple[float, float] = (1e-6, 1e10),
     ) -> Result:
         """Solve the problem using ADMM
 
@@ -586,7 +596,7 @@ class QPSolver(_QP):
 
                 abs_rprimal = np.abs(rprimal)
                 abs_rdual = np.abs(rdual)
-                w_dual = np.max(abs_rdual) / max_dual
+                w_dual = np.max(abs_rdual) / max(max_dual, eps_denom)
 
                 # abs_denom = np.maximum(abs_Amat_x_k, abs_s_k)
                 if w_dual < eps_denom:
@@ -601,15 +611,19 @@ class QPSolver(_QP):
                         np.max(abs_Amat_x_k_e_diag[start_idx:end_idx]),
                         np.max(abs_s_k_e_diag[start_idx:end_idx]),
                         np.max(abs_bvec_e_diag[start_idx:end_idx]),
+                        eps_denom,
                     )
 
                     w_primal = nominator_primal / max(denom_primal, eps_denom)
 
                     s_i_square = w_primal / w_dual
+                    # print(i, s_i_square, w_primal, w_dual)
                     if s_i_square > mu or s_i_square < mu_inv:
                         rho_changed = True
                         rho_update = self._rho[start_idx:end_idx] * np.sqrt(s_i_square)
-                        self._rho[start_idx:end_idx] = np.clip(rho_update, 1e-6, 1e6)
+                        self._rho[start_idx:end_idx] = np.clip(
+                            rho_update, rho_sg_low, rho_sg_high
+                        )
 
                 if rho_changed and not is_last_iter:
                     self.update(rho=self._rho)

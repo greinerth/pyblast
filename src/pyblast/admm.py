@@ -589,7 +589,7 @@ class ADMMTimeSOCP:
             e_diag = _Sdiag[_Qmat.shape[0] :]
             b_bar = b0 * e_diag
             dual = self._problem.dual
-            primal = self._problem.primal
+            # primal = self._problem.primal
 
             self._problem._projectors = self._problem._assemble_projectors(
                 self._constr, e_diag
@@ -605,7 +605,7 @@ class ADMMTimeSOCP:
                 _Qmat, _Amat, qvec=_qvec, rho=np.ones_like(dual) * 0.01
             )
             # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
-            self._problem.warm_start(primal, np.zeros_like(dual))
+            self._problem.warm_start(x0, np.zeros_like(dual))
 
         # if self._problem is not None:
         #     # y0 = self._problem.dual

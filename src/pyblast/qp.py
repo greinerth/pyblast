@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import concurrent.futures
 from dataclasses import dataclass
 
 import numpy as np
@@ -77,8 +76,7 @@ class _QP:
         self._dual: np.ndarray[float] = np.zeros(Amat.shape[0])
         self._slack: np.ndarray[float] = bvec
         self._bvec: np.ndarray[float] = bvec
-
-        self._executor = concurrent.futures.ThreadPoolExecutor()
+        self._rhs = np.zeros(self._primal.shape[0] + self._slack.shape[0])
 
         topleft = Qmat + sigma * identity(Qmat.shape[0], format="csc")
         topright = Amat.T
@@ -97,10 +95,6 @@ class _QP:
         if numel != Amat.shape[0]:
             msg = "Number of s invalid!"
             raise ValueError(msg)
-
-    def __del__(self) -> None:
-        if hasattr(self, "_executor"):
-            self._executor.shutdown(wait=False)
 
     def warm_start(
         self,
@@ -223,11 +217,10 @@ class _QP:
         dual_div_rho = self._dual / self._rho
         top = self._sigma * self._primal - self._qvec
         bottom = self._bvec - self._slack + dual_div_rho
-        rhs = np.zeros(self._primal.shape[0] + self._slack.shape[0])
-        rhs[: self._primal.shape[0]] = top
-        rhs[self._primal.shape[0] :] = bottom
+        self._rhs[: self._primal.shape[0]] = top
+        self._rhs[self._primal.shape[0] :] = bottom
 
-        result = self._factor.solve(rhs)
+        result = self._factor.solve(self._rhs)
 
         x_tilde = result[: self._primal.shape[0]]
         nu = result[self._primal.shape[0] :]
@@ -250,17 +243,10 @@ class _QP:
     def _project(self, v: np.ndarray[float]) -> np.ndarray[float]:
         out = np.zeros_like(v)
 
-        def apply_projection(
-            projector: Projector,
-        ) -> tuple[int, int, np.ndarray[float]]:
-            start = projector.start_idx
-            end = start + projector.numel
-            return start, end, projector.projection(v[start:end])
-
-        for start, end, project_s in self._executor.map(
-            apply_projection, self._projectors
-        ):
-            out[start:end] = project_s
+        for p in self._projectors:
+            start = p.start_idx
+            end = start + p.numel
+            out[start:end] = p.projection(v[start:end])
 
         return out
 

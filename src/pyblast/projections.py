@@ -40,6 +40,8 @@ class BoxProjection(BaseProjection):
     :type upper: np.ndarray[float, float]
     """
 
+    __slots__ = ("_lower", "_upper")
+
     def __init__(
         self, lower: np.ndarray[float, float], upper: np.ndarray[float, float]
     ) -> None:
@@ -61,7 +63,9 @@ class BoxProjection(BaseProjection):
 class SOCPProjection(BaseProjection):
     """Second Order Cone Projection"""
 
-    def __init__(self, eps_denom: float = 1e-6) -> None:
+    __slots__ = ("_eps_denom",)
+
+    def __init__(self, eps_denom: float = 1e-12) -> None:
         super().__init__()
         self._eps_denom = abs(eps_denom)
 

@@ -5,6 +5,8 @@ from scipy.sparse import csc_matrix, eye, vstack
 
 
 class BaseConstraint:
+    __slots__ = ("_Aconstr", "_b")
+
     def __init__(self) -> None:
         super().__init__()
         self._Aconstr: csc_matrix  # | None = None
@@ -21,6 +23,8 @@ class BaseConstraint:
 
 class BoxConstraint(BaseConstraint):
     """Box constraint for ADMM"""
+
+    __slots__ = ("_lower", "_upper")
 
     def __init__(
         self,

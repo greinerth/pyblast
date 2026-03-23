@@ -158,36 +158,35 @@ def get_xi_matrix(
         and approximation error
     :rtype: spmatrix
     """
-
-    with Pool(processes=min(mproc, cpu_count())) as pool:
-        m = knot_vector.shape[0] - 1
-        n = m - degree - 1
-        # unique_knots = knot_vector[degree:-degree]
-        y_flat = np.zeros(n * (n + 1) // 2)
-        # err = 0.0
-        tasks = (
-            (
-                knot_vector,
-                degree,
-                b_func,
-                i,  # np.searchsorted(knot_vector, unique_knots[i], side="right") - 1,
-                # eps,
-            )
-            for i in range(degree, m - degree)
+    m = knot_vector.shape[0] - 1
+    n = m - degree - 1
+    y_flat = np.zeros(n * (n + 1) // 2)
+    tasks = [
+        (
+            knot_vector,
+            degree,
+            b_func,
+            i,
         )
+        for i in range(degree, m - degree)
+    ]
 
-        for res in pool.starmap(_integrate_knot_span, tasks):
-            y_flat += res
-            # err = max(err, _err)
+    if mproc > 1 and len(tasks) > 100:
+        with Pool(processes=min(mproc, cpu_count())) as pool:
+            for res in pool.starmap(_integrate_knot_span, tasks):
+                y_flat += res
+    else:
+        for task in tasks:
+            y_flat += _integrate_knot_span(*task)
 
-        row, col = np.triu_indices(n)
+    row, col = np.triu_indices(n)
 
-        _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
-        return (
-            _out
-            + _out.T
-            - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
-        )
+    _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
+    return (
+        _out
+        + _out.T
+        - diags(_out.diagonal(), dtype=y_flat.dtype, format="csc", shape=_out.shape)
+    )
 
 
 def get_y_matrix(

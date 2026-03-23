@@ -145,8 +145,6 @@ class ADMMTimeSOCP:
 
         self._rng = np.random.default_rng()
 
-        self._init_done: bool = False
-
         self._idxmap: dict[str, tuple[int, int]] = {}
         idx = 0
         self._idxmap["a"] = (idx, self._a.shape[0])
@@ -571,7 +569,6 @@ class ADMMTimeSOCP:
             self._constr.extend(self._get_soc_1())
             qmat = csc_matrix((x0.shape[0], x0.shape[0]))
             self._problem = QPSolver(qmat, qvec, self._constr)
-            self._init_done = True
 
         elif self._problem is not None:
             # trajectory changed, we meed to trigger an update of the QP KKT matrix
@@ -586,7 +583,7 @@ class ADMMTimeSOCP:
             d_diag = _Sdiag[: _Qmat.shape[0]]
             e_diag = _Sdiag[_Qmat.shape[0] :]
             b_bar = b0 * e_diag
-            self._problem.update(_Amat, _Qmat, qvec=_qvec)
+            self._problem.update(_Qmat, _Amat, qvec=_qvec)
             self._problem._projectors = self._problem._assemble_projectors(
                 self._constr, e_diag
             )

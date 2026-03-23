@@ -218,18 +218,22 @@ class _QP:
         rhs[: self._primal.shape[0]] = top
         rhs[self._primal.shape[0] :] = bottom
         result = self._factor.solve(rhs)
+
         x_tilde = result[: self._primal.shape[0]]
         nu = result[self._primal.shape[0] :]
         one_minus_alpha = 1.0 - self._alpha
 
-        slack_tilde = self._slack - (nu + self._dual) / self._rho
+        # update variables
         primal = self._alpha * x_tilde + one_minus_alpha * self._primal
-        r = self._alpha * slack_tilde + one_minus_alpha * self._slack
-        v = r + self._dual / self._rho
+        slack_tilde = self._slack - (nu + self._dual) / self._rho
+        alpha_s_k_plus_1 = one_minus_alpha * self._slack + self._alpha * slack_tilde
 
+        # perform projection
+        v = alpha_s_k_plus_1 + self._dual / self._rho
         slack = self._project(v)
+
         self._primal = primal
-        self._dual = self._dual + self._rho * (r - slack)
+        self._dual = self._dual + self._rho * (alpha_s_k_plus_1 - slack)
         self._slack = slack
         return self
 
@@ -413,7 +417,7 @@ class QPSolver(_QP):
         eps_abs: float = 1e-4,
         eps_denom: float = 1e-9,
         mu: float = 5.0,
-        rho_safeguards: tuple[float, float] = (1e-6, 1e6),
+        rho_safeguards: tuple[float, float] = (1e-3, 1e3),
     ) -> Result:
         """Solve the problem using ADMM
 

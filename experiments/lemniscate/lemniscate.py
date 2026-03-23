@@ -14,8 +14,9 @@ from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 from scsplanning import biconvex
 
-from pyblast import BLAST, BLASTControl, TimeOptTrajectory
+from pyblast import BLASTControl, TimeOptTrajectory
 from pyblast.basedynamics import BaseDynamics
+from pyblast.blast_admm import BLASTADMM as BLAST
 from pyblast.metrics import compute_hausdorff_distance
 
 
@@ -188,7 +189,7 @@ def main() -> None:
     scp_hausdorff = compute_hausdorff_distance(
         safe_sets,
         ctrl_points,
-        solver="MOSEK",
+        # solver="MOSEK",
     )
     wps = np.zeros((len(safe_sets) + 1, 3))
     for i in range(1, len(safe_sets)):
@@ -217,7 +218,8 @@ def main() -> None:
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
         sdot_max=0.15,
-        solver="MOSEK",
+        admm_max_iter=50,
+        # solver="MOSEK",
         # max_iter=10,
     )
     dt_blast = default_timer() - t0

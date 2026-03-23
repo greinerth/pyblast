@@ -61,8 +61,9 @@ class BoxProjection(BaseProjection):
 class SOCPProjection(BaseProjection):
     """Second Order Cone Projection"""
 
-    def __init__(self) -> None:
+    def __init__(self, eps_denom: float = 1e-6) -> None:
         super().__init__()
+        self._eps_denom = abs(eps_denom)
 
     def project(self, s: np.ndarray[float]) -> np.ndarray[float]:
         """Perform SOCP projection. We assume inputs in the row major format,
@@ -77,13 +78,14 @@ class SOCPProjection(BaseProjection):
         out = np.zeros_like(s)
         rhs = s[0]
         lhs = s[1:]
-        norm = np.linalg.norm(lhs, axis=0)
+        norm = max(np.linalg.norm(lhs, axis=0), self._eps_denom)
+
         if norm <= -rhs:
             out[:] = 0.0
         elif norm <= rhs:
             out[:] = s[:]
         elif norm >= np.abs(rhs):
-            factor = 0.5 * (1.0 - rhs / norm)
+            factor = 0.5 * (1.0 + rhs / norm)
             out[0] = factor * norm
             out[1:] = factor * lhs
         else:

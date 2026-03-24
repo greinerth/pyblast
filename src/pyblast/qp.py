@@ -532,11 +532,11 @@ class QPSolver(_QP):
                     d2_valid = False
 
                 # 2. Inequalities (Recession cone is (-inf, 0])
-                if np.any(d2[self._is_ineq_cone] > eps_dual):
-                    d2_valid = False
+                if d2_valid:
+                    d2 = np.any(d2[self._is_ineq_cone] > eps_dual)
 
                 # 3. SOCP (Recession cone is the cone itself)
-                if self._socp_slices:
+                if self._socp_slices and d2_valid:
                     for slc in self._socp_slices:
                         d2_socp = d2[slc]
                         t = d2_socp[0]  # The scalar part
@@ -544,6 +544,7 @@ class QPSolver(_QP):
                         if np.linalg.norm(x) + t > eps_dual:
                             d2_valid = False
                             break
+
                 if d0 <= eps_dual and d1 <= -eps_dual and d2_valid:
                     result.status = 2  # dual infeasible
                     return result

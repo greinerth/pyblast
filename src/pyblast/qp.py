@@ -199,10 +199,6 @@ class _QP:
             bottom = hstack([bottomleft, bottomright], format="csc")
             total: triu = triu(vstack([top, bottom], format="csc"), format="csc")
             total.sort_indices()
-            row, col = total.nonzero()
-            if np.any(np.isnan(total[row, col])):
-                msg = "NaN in KKT matrix!"
-                raise ValueError(msg)
             self._factor.update(total)
         return self
 

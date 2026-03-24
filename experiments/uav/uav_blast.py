@@ -14,7 +14,8 @@ from scipy.interpolate import BSpline
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
-from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+from pyblast.blast import BLASTControl, TimeOptTrajectory
+from pyblast.blast_admm import BLASTADMM as BLAST
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
@@ -486,7 +487,7 @@ def main() -> None:
         gamma_2=gamma_2,
         sdot_max=sdot_max,
         # eps=eps,
-        solver="MOSEK",
+        # solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
         # verbose=True,

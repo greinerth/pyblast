@@ -601,7 +601,8 @@ class ADMMTimeSOCP:
             self._problem._bvec = b_bar
             self._problem._slack = b_bar
             self._problem._cost = _cost
-            rho_init = np.ones_like(self._problem.rho) * 0.01
+            # print(_cost)
+            rho_init = np.ones_like(self._problem._rho) * 0.1
             self._problem.update(_Qmat, _Amat, qvec=_qvec, rho=rho_init)
             # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
             self._problem.warm_start(primal, dual)

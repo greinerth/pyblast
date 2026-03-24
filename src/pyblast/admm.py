@@ -244,8 +244,8 @@ class ADMMTimeSOCP:
     def _get_a_eq_constr(self) -> EqualityConstraint:
         ds = self._s[1:] - self._s[:-1]
         left: csc_matrix = -2.0 * diags(ds, format="csc")
-        amat = eye(self._b.shape[0] - 1, self._b.shape[0], format="csc")
-        bmat = eye(self._b.shape[0] - 1, self._b.shape[0], k=1, format="csc")
+        amat = eye(self._idxmap["a"][1], self._idxmap["b"][1], format="csc")
+        bmat = eye(self._idxmap["a"][1], self._idxmap["b"][1], k=1, format="csc")
         diffop = -amat + bmat
         numel = (
             self._idxmap["c"][1]
@@ -257,6 +257,23 @@ class ADMMTimeSOCP:
         aconstr = hstack([left, diffop, right], format="csc")
         b = np.zeros((aconstr.shape[0],))
         return EqualityConstraint(aconstr, b)
+
+    def _get_a_box_constr(self) -> BoxConstraint:
+        ds = self._s[1:] - self._s[:-1]
+        bmax = self._sdot_max_square
+        upper = bmax / ds / 2.0
+        lower = -upper
+        left = identity(self._idxmap["a"][1], format="csc")
+        numel = (
+            self._idxmap["b"][1]
+            + self._idxmap["c"][1]
+            + self._idxmap["d"][1]
+            + self._idxmap["e"][1]
+            + self._idxmap["taus"][1]
+        )
+        right = csc_matrix((left.shape[0], numel))
+        aconstr = hstack([left, right], format="csc")
+        return BoxConstraint(lower, upper, aconstr)
 
     def _get_b_eq_constr(self) -> EqualityConstraint:
         left = csc_matrix((1, self._a.shape[0]))
@@ -367,10 +384,10 @@ class ADMMTimeSOCP:
         )
         diff = -amat + bmat
 
-        taus = np.repeat(
+        taus_inv = np.repeat(
             np.reciprocal(np.abs(self._tau_u[None])), self._taus.shape[0] - 1, axis=0
         )
-        vec = np.ravel(taus, "C")
+        vec = np.ravel(taus_inv, "C")
         diag_inv = diags(vec, format="csc")
 
         right = diag_inv @ diff
@@ -537,26 +554,14 @@ class ADMMTimeSOCP:
         :rtype: ADMMTimeSOCP
         """
         self._update_parameters(trajectory)
-        x0 = self._get_x0()
-        # constraints need to be updated after trajectory was updated
-
-        top = np.zeros(
-            (self._idxmap["a"][1] + self._idxmap["b"][1] + self._idxmap["c"][1],)
-        )
-        middle = np.concatenate(
-            [
-                2.0 * (self._s[1:] - self._s[:-1]),
-                self._gamma_2 * np.ones((self._idxmap["e"][1],)),
-            ]
-        )
-        bottom = np.zeros((self._idxmap["taus"][1],))
-        qvec = np.concatenate([top, middle, bottom])
 
         if not self._constr:
+            x0 = self._get_x0()
             self._constr = [
                 self._get_tau_eq_constr(),
                 self._get_acc_box_constr(),
                 self._get_a_eq_constr(),
+                self._get_a_box_constr(),
                 self._get_b_eq_constr(),
                 self._get_b_box_constr(),
                 self._get_c_ineq_constr(),
@@ -569,19 +574,31 @@ class ADMMTimeSOCP:
             self._constr.extend(self._get_soc_1())
             # Qmat = 1e-9 * identity(x0.shape[0], format="csc")
             Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            top = np.zeros(
+                (self._idxmap["a"][1] + self._idxmap["b"][1] + self._idxmap["c"][1],)
+            )
+            middle = np.concatenate(
+                [
+                    2.0 * (self._s[1:] - self._s[:-1]),
+                    self._gamma_2 * np.ones((self._idxmap["e"][1],)),
+                ]
+            )
+            bottom = np.zeros((self._idxmap["taus"][1],))
+            qvec = np.concatenate([top, middle, bottom])
             self._problem = QPSolver(Qmat, qvec, self._constr)
             self._problem.warm_start(x0)
             return self
 
         if self._problem is not None:
-            # trajectory changed, we meed to trigger an update of the QP KKT matrix
+            # constraints need to be updated after trajectory was updated
             self._constr[0] = self._get_tau_eq_constr()
             self._constr[1] = self._get_acc_box_constr()
             Amat, b0, socp_blocks = self._problem._assemble_constraints(self._constr)
-            Qmat = csc_matrix((x0.shape[0], x0.shape[0]))
+            n = self._problem.primal.shape[0]
+            Qmat = csc_matrix((n, n))
             # Qmat = 1e-9 * identity(x0.shape[0], format="csc")
             # csc_matrix((x0.shape[0], x0.shape[0]))
-
+            qvec = self._problem._qvec / self._problem._d_diag / self._problem._cost
             _Qmat, _Amat, _qvec, _Sdiag, _cost = ruiz_equibrilation(
                 Qmat, Amat, qvec, socp_blocks=socp_blocks
             )
@@ -592,17 +609,20 @@ class ADMMTimeSOCP:
             primal = self._problem._d_diag * self._problem.primal
             dual = (self._problem._e_diag * self._problem.dual) / self._problem._cost
 
+            _qvec = _cost * d_diag * _qvec
+
             self._problem._projectors = self._problem._assemble_projectors(
                 self._constr, e_diag
             )
 
+            # print(_cost)
+            # rho_init = np.ones_like(self._problem._rho) * 0.1
+            rho_init = self._problem._rho * np.square(self._problem._e_diag / e_diag)
             self._problem._e_diag = e_diag
             self._problem._d_diag = d_diag
             self._problem._bvec = b_bar
             self._problem._slack = b_bar
             self._problem._cost = _cost
-            # print(_cost)
-            rho_init = np.ones_like(self._problem._rho) * 0.1
             self._problem.update(_Qmat, _Amat, qvec=_qvec, rho=rho_init)
             # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
             self._problem.warm_start(primal, dual)

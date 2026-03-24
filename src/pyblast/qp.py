@@ -407,7 +407,7 @@ class QPSolver(_QP):
         eps_dual: float = 1e-4,
         eps_rel: float = 1e-4,
         eps_abs: float = 1e-4,
-        eps_denom: float = 1e-9,
+        eps_denom: float = 1e-6,
         mu: float = 5.0,
         rho_safeguards: tuple[float, float] = (1e-6, 1e10),
     ) -> Result:

@@ -100,6 +100,7 @@ class _QP:
         self,
         primal: np.ndarray[float] | None = None,
         dual: np.ndarray[float] | None = None,
+        slack: np.ndarray[float] | None = None,
     ) -> _QP:
         """Warm start the QP by setting internal variables.
            Warm starting also can be used to reset the variables.
@@ -109,6 +110,8 @@ class _QP:
         :type primal: np.ndarray[float] | None, optional
         :param dual: Dual variables, defaults to None
         :type dual: np.ndarray[float] | None, optional
+        :param slack: Slack variables, defaults to None
+        :type slack: np.ndarray[float] | None, optional
         :raises ValueError: If 'primal' has invalid shape
         :raises ValueError: If 'dual' has invalid shape
         :return: Reference to _QP object
@@ -127,7 +130,14 @@ class _QP:
 
         self._primal = _primal
         self._dual = _dual
-        self._slack = self._bvec - self._Amat @ self._primal
+
+        if slack is not None:
+            if slack.shape[0] != self._Amat.shape[0]:
+                msg = f"Dimension of the slack does not match! Expected {self._Amat.shape[0]}, got {slack.shape[0]}!"
+                raise ValueError(msg)
+            self._slack = slack
+        else:
+            self._slack = self._bvec - self._Amat @ self._primal
 
         return self
 
@@ -407,7 +417,7 @@ class QPSolver(_QP):
         eps_dual: float = 1e-4,
         eps_rel: float = 1e-4,
         eps_abs: float = 1e-4,
-        eps_denom: float = 1e-6,
+        eps_denom: float = 1e-9,
         mu: float = 5.0,
         rho_safeguards: tuple[float, float] = (1e-6, 1e10),
     ) -> Result:
@@ -528,8 +538,8 @@ class QPSolver(_QP):
                     d2_valid = False
 
                 # 2. Inequalities (Recession cone is (-inf, 0])
-                if d2_valid:
-                    d2 = np.any(d2[self._is_ineq_cone] > eps_dual)
+                if d2_valid and np.any(d2[self._is_ineq_cone] > eps_dual):
+                    d2_valid = False
 
                 # 3. SOCP (Recession cone is the cone itself)
                 if self._socp_slices and d2_valid:
@@ -620,6 +630,7 @@ class QPSolver(_QP):
         self,
         primal: np.ndarray[float] | None = None,
         dual: np.ndarray[float] | None = None,
+        slack: np.ndarray[float] | None = None,
     ) -> QPSolver:
         """Warm start the optimization
 
@@ -627,10 +638,13 @@ class QPSolver(_QP):
         :type primal: np.ndarray[float] | None, optional
         :param dual: Dual estimate of the solution, defaults to None
         :type dual: np.ndarray[float] | None, optional
+        :param slack: Slack estimate of the solution, defaults to None
+        :type slack: np.ndarray[float] | None, optional
         :return: Reference to QPSolver object
         :rtype: QPSolver
         """
         x_tilde = primal / self._d_diag if primal is not None else self.primal
         y_tilde = self._cost * (dual / self._e_diag) if dual is not None else self.dual
-        super().warm_start(x_tilde, y_tilde)
+        s_tilde = slack * self._e_diag if slack is not None else None
+        super().warm_start(x_tilde, y_tilde, s_tilde)
         return self

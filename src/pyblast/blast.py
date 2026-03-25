@@ -79,11 +79,11 @@ class BLAST:
         k_collocation: int = -1,
         # eps: float = 1e-8,
         time_threshold: float = 1e-3,
-        gamma_0: float = 1e-6,
+        # gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        gamma_0_scale: float = 2.0,
-        lambda_smooth: float = 1e-6,
+        # gamma_0_scale: float = 2.0,
+        # lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 1.0,
@@ -141,7 +141,7 @@ class BLAST:
             dummy.evaluate,
             mproc=mproc,
             # eps=eps,
-            lamb=lambda_smooth,
+            # lamb=lambda_smooth,
             osqp_settings=osqp_settings,
         )
         try:
@@ -177,8 +177,8 @@ class BLAST:
 
         prev_ttime = 0.0
         # prev_time_variation = np.inf
-        gamma = abs(gamma_0)
-        gamma_scale = abs(gamma_0_scale)
+        # gamma = abs(gamma_0)
+        # gamma_scale = abs(gamma_0_scale)
         init: bool = False
 
         for self._iter in range(maxiter):
@@ -191,13 +191,13 @@ class BLAST:
                 time_variation = float("inf")
             else:
                 time_variation = ttime - prev_ttime
-                gamma = (
-                    gamma * gamma_scale
-                    if time_variation > 0  # prev_time_variation
-                    else gamma / gamma_scale
-                )
+                # gamma = (
+                #     gamma * gamma_scale
+                #     if time_variation > 0  # prev_time_variation
+                #     else gamma / gamma_scale
+                # )
             ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth
+                timeopttraj.evaluate,  # gamma=gamma, lamb=lambda_smooth
             )
             try:
                 ctrlpointopt.solve()
@@ -217,7 +217,7 @@ class BLAST:
             msg_list = [
                 f"Iteration {self._iter}",
                 f"error: {self._err:.4f}",
-                f"gamma: {gamma:2e}",
+                # f"gamma: {gamma:2e}",
                 f"optimal time: {ttime:.4f}",
             ]
             msg = " - ".join(msg_list)

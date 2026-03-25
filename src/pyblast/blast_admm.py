@@ -32,7 +32,7 @@ class BLASTADMM:
     def __init__(
         self,
         dynamics: BaseDynamics,
-        # qd_u: np.ndarray[float],
+        qd_u: np.ndarray[float],
         qdd_l: np.ndarray[float],
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
@@ -41,7 +41,7 @@ class BLASTADMM:
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
-        # self._qd_u: np.ndarray[float] = qd_u
+        self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
@@ -61,10 +61,10 @@ class BLASTADMM:
         k_collocation: int = -1,
         # eps: float = 1e-8,
         time_threshold: float = 1e-3,
-        gamma_0: float = 1e-6,
+        # gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        gamma_0_scale: float = 2.0,
+        # gamma_0_scale: float = 2.0,
         lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
@@ -125,6 +125,8 @@ class BLASTADMM:
             # eps=eps,
             lamb=lambda_smooth,
             osqp_settings=osqp_settings,
+            # qd_l=-self._qd_u,
+            # qd_u=self._qd_u,
         )
         try:
             ctrlpointopt.solve()
@@ -159,8 +161,8 @@ class BLASTADMM:
 
         prev_ttime = 0.0
         # prev_time_variation = np.inf
-        gamma = abs(gamma_0)
-        gamma_scale = abs(gamma_0_scale)
+        # gamma = abs(gamma_0)
+        # gamma_scale = abs(gamma_0_scale)
         init: bool = False
 
         for self._iter in range(maxiter):
@@ -173,13 +175,13 @@ class BLASTADMM:
                 time_variation = float("inf")
             else:
                 time_variation = ttime - prev_ttime
-                gamma = (
-                    gamma * gamma_scale
-                    if time_variation > 0  # prev_time_variation
-                    else gamma / gamma_scale
-                )
+                # gamma = (
+                #     gamma * gamma_scale
+                #     if time_variation > 0  # prev_time_variation
+                #     else gamma / gamma_scale
+                # )
             ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth
+                timeopttraj.evaluate,  # gamma=gamma, lamb=lambda_smooth
             )
             try:
                 ctrlpointopt.solve()
@@ -199,7 +201,7 @@ class BLASTADMM:
             msg_list = [
                 f"Iteration {self._iter}",
                 f"error: {self._err:.4f}",
-                f"gamma: {gamma:2e}",
+                # f"gamma: {gamma:2e}",
                 f"optimal time: {ttime:.4f}",
             ]
             msg = " - ".join(msg_list)

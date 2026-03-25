@@ -31,8 +31,8 @@ def get_design_vector(
 ) -> np.ndarray[float]:
     r"""Get the design vector of a B-Spline at position 's'.
 
-    :param x: B-Spline parameter 's'
-    :type x: float
+    :param s: B-Spline parameter 's'
+    :type s: float
     :param knot_vector: Knot vector for the B-Spline
     :type knot_vector: np.ndarray[float]
     :param degree: Polynomial degree of the B-Spline
@@ -381,12 +381,16 @@ class CtrlPointOpt:
         /,
         mproc: int = 8,
         # eps: float = 1e-8,
-        lamb: float = 0.5 * 1e-3,
+        # lamb: float = 0.5 * 1e-3,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
+        # qd_l: np.ndarray[float] | None = None,
+        # qd_u: np.ndarray[float] | None = None,
     ):
-        self._amat: spmatrix
-        self._bvec: np.ndarray[float]
+        self._amat: list[csc_matrix] = []
+        # self._bvec: list[np.ndarray[float]] = []
+        self._lb: list[np.ndarray[float]] = []
+        self._ub: list[np.ndarray[float]] = []
         self._knotvector: np.ndarray[float]
         self._mproc: int
         self._waypoints: np.ndarray[float, float]
@@ -395,6 +399,10 @@ class CtrlPointOpt:
         self._x0: np.ndarray[float]
         self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
+        # self._qd_l: np.ndarray[float] | None = None
+        # self._qd_u: np.ndarray[float] | None = None
+        # self._npolys: int = 0
+
         # self._polytopes: (
         #     list[np.ndarray[float, float]] | tuple[np.ndarray[float, float]]
         # ) = cvx_polytopes
@@ -408,7 +416,7 @@ class CtrlPointOpt:
             mproc=mproc,
             # eps=eps,
             x0=x0,
-            lamb=lamb,
+            # lamb=lamb,
             osqp_settings=osqp_settings,
         )
 
@@ -454,6 +462,38 @@ class CtrlPointOpt:
         res = mat_a + mat_b
         return res.T @ res
 
+    def _get_velocity_constr(
+        self,
+        bfunc: Callable[[float], float],
+        kpolytopes: int,
+        time: np.ndarray[float],
+        lb: np.ndarray[float],
+        ub: np.ndarray[float],
+    ) -> tuple[csc_matrix, np.ndarray[float], np.ndarray[float]]:
+        nctrl = self._degree * (kpolytopes + 1)
+        dim = self._waypoints.shape[1]
+
+        constraints: list[csc_matrix] = []
+        for t in time:
+            d = get_design_vector(t, self._knotvector, self._degree) * np.sqrt(
+                np.abs(bfunc(t))
+            )
+            constr = kron(csc_matrix(d), eye(self._waypoints.shape[1]), "csc")
+            constraints.append(constr)
+
+        cols = dim * nctrl
+        rows = cols - dim
+        amat = eye(rows, cols, format="csc")
+        bmat = eye(rows, cols, k=dim, format="csc")
+        diffop = -amat + bmat
+        outconstr = self._degree * vstack(constraints, format="csc")
+        amat = eye(outconstr.shape[1], nctrl * dim, format="csc")
+        bmat = eye(outconstr.shape[1], nctrl * dim, dim, format="csc")
+        diffop = -amat + bmat
+        lb = np.ravel(np.repeat(lb[None], outconstr.shape[0] // dim, axis=0), "C")
+        ub = np.ravel(np.repeat(ub[None], outconstr.shape[0] // dim, axis=0), "C")
+        return outconstr @ diffop, lb, ub
+
     def update_problem(
         self,
         degree: int,
@@ -463,8 +503,8 @@ class CtrlPointOpt:
         /,
         mproc: int = 8,
         # eps: float = 1e-8,
-        gamma: float = 1e-6,
-        lamb: float = 1e-6,
+        # gamma: float = 1e-6,
+        # lamb: float = 1e-6,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ) -> CtrlPointOpt:
@@ -566,7 +606,7 @@ class CtrlPointOpt:
 
         d = self._waypoints.shape[1]
         n_vars = amat_ineq.shape[1]
-        self._amat = vstack(
+        amat = vstack(
             [
                 hstack([eye(d), csc_matrix((d, n_vars - d))]),
                 amat_ineq,
@@ -574,14 +614,16 @@ class CtrlPointOpt:
             ]
         ).tocsc()
 
-        self._ub = np.concatenate(
+        ub = np.concatenate(
             [
                 self._waypoints[0],
                 bvec,
                 self._waypoints[-1],
             ]
         )
-        self._lb = np.concatenate(
+        self._ub.append(ub)
+
+        lb = np.concatenate(
             [
                 self._waypoints[0],
                 -np.inf * np.ones_like(bvec),
@@ -593,29 +635,30 @@ class CtrlPointOpt:
             osqp_settings = {"verbose": False}
 
         self._osqp_settings = osqp_settings
-        gamma = abs(gamma)
-        lamb = abs(lamb)
+        # gamma = abs(gamma)
+        # lamb = abs(lamb)
 
-        if gamma > 0:
-            pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
-            dvec = -gamma * self._x0
-        else:
-            dvec = np.zeros(pmat.shape[1])
+        # if gamma > 0:
+        #     pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+        #     dvec = -gamma * self._x0
+        # else:
+        dvec = np.zeros(pmat.shape[1])
 
-        if lamb > 0:
-            pmat = pmat + lamb * self._get_diff_penalty_matrix(
-                self._x0.shape[0] // ctrldim, ctrldim
-            )
+        # if lamb > 0:
+        #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
+        #         self._x0.shape[0] // ctrldim, ctrldim
+        #     )
 
         self._problem.setup(
             P=pmat,
             q=dvec,
-            A=self._amat,
-            l=self._lb,
-            u=self._ub,
+            A=amat,
+            l=lb,
+            u=ub,
             **osqp_settings,
         )
         self._problem.warm_start(x=self._x0)
+
         # self._problem.update
 
         return self
@@ -672,8 +715,8 @@ class CtrlPointOpt:
         self,
         b_func: Callable[[float], float],
         # eps: float = 1e-8,
-        gamma: float = 1e-6,
-        lamb: float = 1e-6,
+        # gamma: float = 1e-6,
+        # lamb: float = 1e-6,
     ) -> CtrlPointOpt:
         """Update bfunc which controls the time traversal of the trajectory
 
@@ -699,30 +742,24 @@ class CtrlPointOpt:
             mproc=self._mproc,  # , eps=eps
         )
 
-        gamma = abs(gamma)
-        lamb = abs(lamb)
+        # gamma = abs(gamma)
+        # lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
 
-        if gamma > 0:
-            pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
-            dvec = -gamma * self._x0
-        else:
-            dvec = np.zeros(pmat.shape[1])
+        # if gamma > 0:
+        #     pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
+        #     dvec = -gamma * self._x0
+        # else:
+        #     dvec = np.zeros(pmat.shape[1])
 
-        if lamb > 0:
-            pmat = pmat + lamb * self._get_diff_penalty_matrix(
-                self._x0.shape[0] // ctrldim, ctrldim
-            )
+        # if lamb > 0:
+        #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
+        #         self._x0.shape[0] // ctrldim, ctrldim
+        #     )
 
-        # print(pmat.shape)
-
-        self._problem.setup(
+        self._problem.update(
             P=pmat,
-            q=dvec,
-            A=self._amat,
-            l=self._lb,
-            u=self._ub,
-            **self._osqp_settings,
+            # q=dvec,
         )
         # self._problem.update(Px=triu(pmat).data, q=dvec)
         self._problem.warm_start(x=self._x0, y=self._y0)

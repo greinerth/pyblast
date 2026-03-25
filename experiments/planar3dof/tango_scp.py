@@ -83,13 +83,13 @@ def main() -> None:
         help="Maximum number of iterations [default: 10]",
     )
 
-    parser.add_argument(
-        "-g",
-        "--gamma",
-        type=float,
-        default=1e-6,
-        help="Initial proximal operator parameter [default: 1e-6]",
-    )
+    # parser.add_argument(
+    #     "-g",
+    #     "--gamma",
+    #     type=float,
+    #     default=1e-6,
+    #     help="Initial proximal operator parameter [default: 1e-6]",
+    # )
     parser.add_argument(
         "-t",
         "--timevar",
@@ -97,19 +97,19 @@ def main() -> None:
         default=1e-3,
         help="Time variation threshold [default: 1e-3]",
     )
-    parser.add_argument(
-        "-s",
-        "--gamma_scale",
-        type=float,
-        default=2.0,
-        help="Gamma scaling factor [default: 2.0]",
-    )
-    parser.add_argument(
-        "--lambda_smooth",
-        type=float,
-        default=1.0,
-        help="Smoothness weight for B-Spline optimization [default: 1.0]",
-    )
+    # parser.add_argument(
+    #     "-s",
+    #     "--gamma_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Gamma scaling factor [default: 2.0]",
+    # )
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1.0,
+    #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    # )
     parser.add_argument(
         "--bspline_degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
@@ -154,19 +154,19 @@ def main() -> None:
 
     maxiter: int = min(max(args.maxiter, 1), 100)
     # eps: float = abs(args.eps)
-    gamma: float = abs(args.gamma)
+    # gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     bspline_degree: int = min(max(args.bspline_degree, 2), 10)
     bezier_degree: int = min(max(args.bezier_degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nswp_tt, 1), 100)
-    lambda_smooth: float = abs(args.lambda_smooth)
+    # lambda_smooth: float = abs(args.lambda_smooth)
     mproc: int = min(max(args.mproc, 1), 32)
 
     pv.global_theme.allow_empty_mesh = True
@@ -330,7 +330,7 @@ def main() -> None:
         # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
-        gamma_0=gamma,
+        # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         osqp_settings={"verbose": False, "polish": True},
@@ -340,8 +340,8 @@ def main() -> None:
         maxiter=maxiter,
         time_threshold=timevar,
         # eps=eps,
-        gamma_0_scale=gamma_scale,
-        lambda_smooth=lambda_smooth,
+        # gamma_0_scale=gamma_scale,
+        # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
 

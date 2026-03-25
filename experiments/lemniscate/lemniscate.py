@@ -213,7 +213,7 @@ def main() -> None:
         safe_sets,
         wps,
         maxiter=10,
-        lambda_smooth=5.0,
+        # lambda_smooth=5.0,
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
         sdot_max=0.15,

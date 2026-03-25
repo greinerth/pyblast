@@ -71,13 +71,13 @@ def main() -> None:
         default=100,
         help="Maximum number of iterations [default: 100]",
     )
-    parser.add_argument(
-        "-g",
-        "--gamma",
-        type=float,
-        default=1e-6,
-        help="Initial proximal operator parameter [default: 1e-6]",
-    )
+    # parser.add_argument(
+    #     "-g",
+    #     "--gamma",
+    #     type=float,
+    #     default=1e-6,
+    #     help="Initial proximal operator parameter [default: 1e-6]",
+    # )
     parser.add_argument(
         "-t",
         "--timevar",
@@ -85,13 +85,13 @@ def main() -> None:
         default=1e-3,
         help="Time variation threshold [default: 1e-3]",
     )
-    parser.add_argument(
-        "-s",
-        "--gamma_scale",
-        type=float,
-        default=2.0,
-        help="Gamma scaling factor [default: 2.0]",
-    )
+    # parser.add_argument(
+    #     "-s",
+    #     "--gamma_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Gamma scaling factor [default: 2.0]",
+    # )
     parser.add_argument(
         "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
@@ -105,12 +105,12 @@ def main() -> None:
     parser.add_argument(
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
     )
-    parser.add_argument(
-        "--lambda_smooth",
-        type=float,
-        default=1.0,
-        help="Smoothness weight for B-Spline optimization [default: 1.0]",
-    )
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1.0,
+    #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    # )
     parser.add_argument(
         "--mproc", type=int, default=8, help="Number of processes [default: 8]"
     )
@@ -122,16 +122,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    gamma: float = abs(args.gamma)
+    # gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     degree: int = min(max(args.degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
 
-    lambda_smooth = abs(args.lambda_smooth)
+    # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
     npoints = min(max(args.npoints, 1), 1024)
 
@@ -260,7 +260,7 @@ def main() -> None:
         safe_polytopes,
         # waypoints_with_orientation,
         waypoints,
-        gamma_0=gamma,
+        # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         sdot_max=sdot_max,
@@ -276,8 +276,8 @@ def main() -> None:
             # "scaling": 1,
         },
         time_threshold=timevar,
-        gamma_0_scale=gamma_scale,
-        lambda_smooth=lambda_smooth,
+        # gamma_0_scale=gamma_scale,
+        # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
     blast_bspline = bspline.get_b_spline()

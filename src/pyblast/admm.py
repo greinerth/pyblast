@@ -608,6 +608,7 @@ class ADMMTimeSOCP:
             # dual = self._problem.dual
             primal = self._problem._d_diag * self._problem.primal
             dual = (self._problem._e_diag * self._problem.dual) / self._problem._cost
+            slack = self._problem.slack / self._problem._e_diag
 
             _qvec = _cost * d_diag * _qvec
 
@@ -621,11 +622,10 @@ class ADMMTimeSOCP:
             self._problem._e_diag = e_diag
             self._problem._d_diag = d_diag
             self._problem._bvec = b_bar
-            self._problem._slack = b_bar
             self._problem._cost = _cost
             self._problem.update(_Qmat, _Amat, qvec=_qvec, rho=rho_init)
             # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
-            self._problem.warm_start(primal, dual)
+            self._problem.warm_start(primal, dual, slack)
 
         # if self._problem is not None:
         #     # y0 = self._problem.dual

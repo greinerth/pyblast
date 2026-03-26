@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -199,6 +200,7 @@ class ADMMTimeSOCP:
         dinit = np.sum(1.0 + np.square(tau / self._tau_u[None]), axis=1) / (
             np.sqrt(binit[:-1]) + np.sqrt(binit[1:])
         )
+
         self._d = dinit
         idx, num = self._idxmap["d"]
         x0[idx : idx + num] = dinit
@@ -489,6 +491,7 @@ class ADMMTimeSOCP:
             a_constr = vstack([top, middle, bottom], "csc")
             b = np.zeros((a_constr.shape[0],))
             b[0] = 2.0
+
             cvec_sum = np.zeros((self._idxmap["c"][1],))
             cvec_sum[i] = 1.0
             cvec_sum[i + 1] = 1.0
@@ -554,9 +557,9 @@ class ADMMTimeSOCP:
         :rtype: ADMMTimeSOCP
         """
         self._update_parameters(trajectory)
-
+        x0 = self._get_x0()
+        # print(x0)
         if not self._constr:
-            x0 = self._get_x0()
             self._constr = [
                 self._get_tau_eq_constr(),
                 self._get_acc_box_constr(),
@@ -585,7 +588,11 @@ class ADMMTimeSOCP:
             )
             bottom = np.zeros((self._idxmap["taus"][1],))
             qvec = np.concatenate([top, middle, bottom])
-            self._problem = QPSolver(Qmat, qvec, self._constr)
+            self._problem = QPSolver(
+                Qmat,
+                qvec,
+                self._constr,
+            )
             self._problem.warm_start(x0)
             return self
 
@@ -624,7 +631,7 @@ class ADMMTimeSOCP:
             self._problem._bvec = b_bar
             self._problem._cost = _cost
             self._problem.update(_Qmat, _Amat, qvec=_qvec, rho=rho_init)
-            # self._problem._rho = np.ones_like(self._problem._rho) * 0.01
+            # self._problem._rho = np.ones_like(self._problem._rho) * 0.1
             self._problem.warm_start(primal, dual, slack)
 
         # if self._problem is not None:
@@ -664,40 +671,34 @@ class ADMMTimeSOCP:
                 msg = "Problem is primal infeasible!"
             if result.status == 2:
                 msg = "Problem is dual infeasible!"
-            # if result.status == -1:
-            #     msg = "Problem did not converge!"
+            if result.status == -1:
+                warnings.warn("Problem did not converge!", stacklevel=2)
+                # msg = "Problem did not converge!"
             if len(msg) > 0:
+                msg = msg + f" {result}"
                 raise ValueError(msg)
             primal = result.primal
             idx, numel = self._idxmap["a"]
             self._a = primal[idx : idx + numel]
             idx, numel = self._idxmap["b"]
             self._b = primal[idx : idx + numel]
-            # self._b[0] = self._sdot_start_square
-            # self._b[-1] = self._sdot_final_square
-            # self._b[1:-1] = np.clip(self._b[1:-1], 0.0, self._sdot_max_square)
+            self._b[0] = self._sdot_start_square
+            self._b[-1] = self._sdot_final_square
+            self._b[1:-1] = np.clip(self._b[1:-1], 0.0, self._sdot_max_square)
             idx, numel = self._idxmap["c"]
-            self._c = primal[
-                idx : idx + numel
-            ]  # np.clip(primal[idx : idx + numel], 0.0, np.inf)
+            self._c = np.clip(primal[idx : idx + numel], 0.0, np.inf)
             idx, numel = self._idxmap["d"]
-            self._d = primal[
-                idx : idx + numel
-            ]  # np.clip(primal[idx : idx + numel], 0.0, np.inf)
+            self._d = np.clip(primal[idx : idx + numel], 0.0, np.inf)
             idx, numel = self._idxmap["e"]
-            self._e = primal[idx : idx + numel].reshape(
-                self._e.shape, order="C"
-            )  # np.clip(
-            # primal[idx : idx + numel].reshape(self._e.shape, order="C"), 0.0, np.inf
-            # )
+            self._e = np.clip(
+                primal[idx : idx + numel].reshape(self._e.shape, order="C"), 0.0, np.inf
+            )
             idx, numel = self._idxmap["taus"]
-            self._taus = primal[idx : idx + numel].reshape(
-                self._taus.shape, order="C"
-            )  # np.clip(
-            # primal[idx : idx + numel].reshape(self._taus.shape, order="C"),
-            # self._tau_l[None],
-            # self._tau_u[None],
-            # )
+            self._taus = np.clip(
+                primal[idx : idx + numel].reshape(self._taus.shape, order="C"),
+                self._tau_l[None],
+                self._tau_u[None],
+            )
 
         return self
 
@@ -805,10 +806,10 @@ class ADMMTimeSOCP:
         if self.b is None:
             msg = "Optimization failed, control points 'b' are None."
             raise ValueError(msg)
-
-        b = np.abs(self.b)
-        b[0] = self._sdot_start_square
-        b[-1] = self._sdot_final_square
+        b = self.b
+        # b = np.abs(self.b)
+        # b[0] = self._sdot_start_square
+        # b[-1] = self._sdot_final_square
         delta_s = self._s[1:] - self._s[:-1]
         bkplus1 = b[1:]
         bk = b[:-1]

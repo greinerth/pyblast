@@ -120,19 +120,19 @@ def main() -> None:
 
         if blast_ttotal > 0:
             sdot_max = h5f["sdot_max"][()]
-            gamma_tr = h5f["gamma_tr"][()]
-            gamma_tr_scale = h5f["gamma_tr_scale"][()]
+            # gamma_tr = h5f["gamma_tr"][()]
+            # gamma_tr_scale = h5f["gamma_tr_scale"][()]
             bspline_degree = h5f["bspline_degree"][()]
             max_iter = h5f["blast_maxiter"][()]
-            lambda_smooth = h5f["lambda_smooth"][()]
+            # lambda_smooth = h5f["lambda_smooth"][()]
 
             logging.info("blast_ttotal: %s", blast_ttotal)
             logging.info("sdot_max: %s", sdot_max)
             logging.info("max_iter: %s", max_iter)
-            logging.info("gamma_tr: %s", gamma_tr)
-            logging.info("gamma_tr_scale: %s", gamma_tr_scale)
+            # logging.info("gamma_tr: %s", gamma_tr)
+            # logging.info("gamma_tr_scale: %s", gamma_tr_scale)
             logging.info("bspline_degree: %s", bspline_degree)
-            logging.info("lambda_smooth: %s\n", lambda_smooth)
+            # logging.info("lambda_smooth: %s\n", lambda_smooth)
 
             hulls_in = []
 
@@ -173,10 +173,10 @@ def main() -> None:
                     [gcs_wp, np.repeat(PAD[None], gcs_wp.shape[0], axis=0)], axis=1
                 ),
                 maxiter=max_iter,
-                gamma_0=gamma_tr,
-                gamma_0_scale=gamma_tr_scale,
+                # gamma_0=gamma_tr,
+                # gamma_0_scale=gamma_tr_scale,
                 gamma_1=0.0,
-                lambda_smooth=lambda_smooth,
+                # lambda_smooth=lambda_smooth,
                 sdot_max=sdot_max,
                 solver="MOSEK",
                 verbose=False,

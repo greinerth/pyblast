@@ -8,6 +8,7 @@ from test_bsplineopt import _bfunc
 from test_socp import Particle2D
 
 from pyblast.admm import ADMMTimeSOCP
+from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import (
     BSplineTrajectory,
     CtrlPointBSpline,
@@ -227,7 +228,7 @@ def test_socp() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _bfunc, mproc=8)
+    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=8)
     opt.solve()
     trajectory = BSplineTrajectory(opt.get_b_spline())
 
@@ -315,6 +316,6 @@ def test_socp() -> None:
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
     _b = timeopt.evaluate(s)
-    _a = 0.5 * timeopt.ds(s[:-1])  # a = 0.5*b'(s)
+    _a = timeopt.ds(s[:-1])  # a = 0.5*b'(s)
     np.testing.assert_almost_equal(_b, b)
     np.testing.assert_almost_equal(_a, a)

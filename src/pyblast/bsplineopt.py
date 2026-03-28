@@ -399,7 +399,7 @@ class CtrlPointOpt:
         degree: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
-        b_func: Callable[[float], float],
+        tsocp: BaseTrajectory,
         /,
         mproc: int = 8,
         # eps: float = 1e-8,
@@ -434,7 +434,7 @@ class CtrlPointOpt:
             degree,
             cvx_polytopes,
             waypoints,
-            b_func,
+            tsocp,
             mproc=mproc,
             # eps=eps,
             x0=x0,
@@ -564,7 +564,7 @@ class CtrlPointOpt:
         degree: int,
         cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]],
         waypoints: np.ndarray[float, float],
-        b_func: Callable[[float], float],
+        tsocp: BaseTrajectory,
         /,
         mproc: int = 8,
         # eps: float = 1e-8,
@@ -615,7 +615,7 @@ class CtrlPointOpt:
             knot_uniform,
             degree,
             waypoints.shape[1],
-            b_func,
+            tsocp.evaluate,
             mproc=mproc,  # , eps=eps
         )
 
@@ -776,9 +776,9 @@ class CtrlPointOpt:
         # self._x0 = np.ravel(ctrlpoints, "C")
         return res
 
-    def update_bfunc(
+    def update_tsocp(
         self,
-        b_func: Callable[[float], float],
+        tsocp: BaseTrajectory,
         # eps: float = 1e-8,
         # gamma: float = 1e-6,
         # lamb: float = 1e-6,
@@ -803,7 +803,7 @@ class CtrlPointOpt:
             self._knotvector,
             self._degree,
             ctrldim,
-            b_func,
+            tsocp.evaluate,
             mproc=self._mproc,  # , eps=eps
         )
 

@@ -138,7 +138,7 @@ class BLAST:
             degree,
             cvx_polytopes,
             waypoints,
-            dummy.evaluate,
+            dummy,
             mproc=mproc,
             # eps=eps,
             # lamb=lambda_smooth,
@@ -196,8 +196,8 @@ class BLAST:
                 #     if time_variation > 0  # prev_time_variation
                 #     else gamma / gamma_scale
                 # )
-            ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate,  # gamma=gamma, lamb=lambda_smooth
+            ctrlpointopt.update_tsocp(
+                timeopttraj,  # gamma=gamma, lamb=lambda_smooth
             )
             try:
                 ctrlpointopt.solve()

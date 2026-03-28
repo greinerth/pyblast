@@ -446,7 +446,8 @@ class TimeOptTrajectory(BaseTrajectory):
         indices = np.searchsorted(self._s, s, side="right") - 1
         msk = (indices >= 0) & (indices < self._a.shape[0])
         out = np.zeros_like(s)
-        out[msk] = 2.0 * self._a[indices[msk]]
+        # out[msk] = 2.0 * self._a[indices[msk]]
+        out[msk] = self._a[indices[msk]]
         # indices[~msk] = 0
         return out
 

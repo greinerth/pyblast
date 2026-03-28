@@ -58,6 +58,28 @@ def get_design_vector(
     return out
 
 
+def _get_acc_design_vectors(
+    s: float, knot_vector: np.ndarray[float], degree: int, /
+) -> tuple[np.ndarray[float], np.ndarray[float]]:
+    s = np.atleast_1d(s)
+    m = knot_vector.shape[0] - 1
+    n = m - degree - 1
+    out1 = np.zeros((n - 1,))
+    out2 = np.zeros((n - 1,))
+    for i in range(n - 1):
+        denom1 = knot_vector[i + degree + 1] - knot_vector[i + 2]
+        denom2 = knot_vector[i + degree + 2] - knot_vector[i + 2]
+        denom3 = knot_vector[i + degree + 1] - knot_vector[i + 1]
+        coeffs = np.zeros((n - 1,))
+        coeffs[i] = 1.0
+        spline = BSpline.construct_fast(knot_vector[2:-2], coeffs, degree - 2, False)
+        if denom1 > 0 and denom2 > 0:
+            out1[i] = spline(s) / (denom1 * denom2)
+        if denom1 > 0 and denom3 > 0:
+            out2[i] = spline(s) / (denom1 * denom3)
+    return out1, out2
+
+
 def _integrate_knot_span(
     knot_vector: np.ndarray[float],
     degree: int,
@@ -493,6 +515,49 @@ class CtrlPointOpt:
         lb = np.ravel(np.repeat(lb[None], outconstr.shape[0] // dim, axis=0), "C")
         ub = np.ravel(np.repeat(ub[None], outconstr.shape[0] // dim, axis=0), "C")
         return outconstr @ diffop, lb, ub
+
+    def _get_acc_constr(
+        self,
+        afunc: Callable[[float], float],
+        bfunc: Callable[[float], float],
+        kpolytopes: int,
+        time: np.ndarray[float],
+        lb: np.ndarray[float],
+        ub: np.ndarray[float],
+    ) -> tuple[csc_matrix, np.ndarray[float], np.ndarray[float]]:
+        nctrl = self._degree * (kpolytopes + 1)
+        dim = self._waypoints.shape[1]
+        p_times_pminus1 = self._degree * (self._degree - 1)
+
+        constraints: list[csc_matrix] = []
+        for t in time:
+            d0 = get_design_vector(t, self._knotvector, self._degree)
+            d1, d2 = _get_acc_design_vectors(t, self._knotvector, self._degree)
+            n0 = kron(csc_matrix(d0), eye(dim), "csc")
+            n_bar = kron(csc_matrix(d1), eye(dim), "csc")
+            n_hat = kron(csc_matrix(d2), eye(dim), "csc")
+            amat_left = eye(n_bar.shape[0], (nctrl - 1) * dim, format="csc")
+            bmat_left = eye(n_bar.shape[0], (nctrl - 1) * dim, dim, format="csc")
+            diffop_left = -amat_left + bmat_left
+            d_bar = hstack(
+                [csc_matrix((n_bar.shape[0]), dim), diffop_left], format="csc"
+            )
+            d_hat = hstack(
+                [diffop_left, csc_matrix((n_hat.shape[0]), dim)], format="csc"
+            )
+            left = p_times_pminus1 * (n_bar @ d_bar - n_hat @ d_hat) * bfunc(t)
+            amat_right = eye(n0.shape[0], nctrl * dim, format="csc")
+            bmat_right = eye(n0.shape[0], nctrl * dim, dim, format="csc")
+            diffop = -amat_right + bmat_right
+            right = self._degree * (n0 @ diffop) * afunc(t)
+            constr = left + right
+            constraints.append(constr)
+
+        outcontrs = vstack(constraints, format="csc")
+        reps = outcontrs.shape[0] // dim
+        lb = np.ravel(np.repeat(lb[None], reps, axis=0), "C")
+        ub = np.ravel(np.repeat(ub[None], reps, axis=0), "C")
+        return outcontrs, lb, ub
 
     def update_problem(
         self,

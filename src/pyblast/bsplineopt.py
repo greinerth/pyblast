@@ -484,7 +484,7 @@ class CtrlPointOpt:
 
     def _get_velocity_constr(
         self,
-        bfunc: Callable[[float], float],
+        bfunc: Callable[[np.ndarray[float]], np.ndarray[float]],
         kpolytopes: int,
         time: np.ndarray[float],
         lb: np.ndarray[float],
@@ -500,7 +500,7 @@ class CtrlPointOpt:
             amat = eye(_constr.shape[1], nctrl * dim, format="csc")
             bmat = eye(_constr.shape[1], nctrl * dim, dim, format="csc")
             diffop = -amat + bmat
-            constr = self._degree * ((np.sqrt(bfunc(t))[0] * _constr) @ diffop)
+            constr = self._degree * ((np.sqrt(bfunc(t)[0]) * _constr) @ diffop)
             constraints.append(constr)
         _out = vstack(constraints, format="csc")
         reps = _out.shape[0] // dim
@@ -522,8 +522,7 @@ class CtrlPointOpt:
         p_times_pminus1 = self._degree * (self._degree - 1)
 
         constraints: list[csc_matrix] = []
-        for i in range(time.shape[0]):
-            t = time[i]
+        for t in time:
             d0 = get_design_vector(t, self._knotvector, self._degree) * bfunc(t)[0]
             d1, d2 = _get_acc_design_vectors(t, self._knotvector, self._degree)
             n0 = kron(csc_matrix(d0), eye(dim), "csc")

@@ -50,7 +50,7 @@ class BLAST:
     def __init__(
         self,
         dynamics: BaseDynamics,
-        # qd_u: np.ndarray[float],
+        qd_u: np.ndarray[float],
         qdd_l: np.ndarray[float],
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
@@ -59,7 +59,7 @@ class BLAST:
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
-        # self._qd_u: np.ndarray[float] = qd_u
+        self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
@@ -143,6 +143,10 @@ class BLAST:
             # eps=eps,
             # lamb=lambda_smooth,
             osqp_settings=osqp_settings,
+            # qd_l = -self._qd_u,
+            # qd_u=self._qd_u,
+            # qdd_l=self._qdd_l,
+            # qdd_u=self._qdd_u,
         )
         try:
             ctrlpointopt.solve()
@@ -198,6 +202,10 @@ class BLAST:
                 # )
             ctrlpointopt.update_tsocp(
                 timeopttraj,  # gamma=gamma, lamb=lambda_smooth
+                qdd_l=self._qdd_l,
+                qdd_u=self._qdd_u,
+                qd_l=-self._qd_u,
+                qd_u=self._qd_u,
             )
             try:
                 ctrlpointopt.solve()

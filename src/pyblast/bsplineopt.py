@@ -61,7 +61,6 @@ def get_design_vector(
 def _get_acc_design_vectors(
     s: float, knot_vector: np.ndarray[float], degree: int, /
 ) -> tuple[np.ndarray[float], np.ndarray[float]]:
-    s = np.atleast_1d(s)
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
     out1 = np.zeros((n - 1,))
@@ -406,8 +405,6 @@ class CtrlPointOpt:
         # lamb: float = 0.5 * 1e-3,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
-        # qd_l: np.ndarray[float] | None = None,
-        # qd_u: np.ndarray[float] | None = None,
     ):
         self._amat: list[csc_matrix] = []
         # self._bvec: list[np.ndarray[float]] = []
@@ -421,9 +418,10 @@ class CtrlPointOpt:
         self._x0: np.ndarray[float]
         self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
+        self._cnstr_mapper: dict[str, int] = {}
         # self._qd_l: np.ndarray[float] | None = None
         # self._qd_u: np.ndarray[float] | None = None
-        # self._npolys: int = 0
+        self._npolys: int = 0
 
         # self._polytopes: (
         #     list[np.ndarray[float, float]] | tuple[np.ndarray[float, float]]
@@ -497,29 +495,23 @@ class CtrlPointOpt:
 
         constraints: list[csc_matrix] = []
         for t in time:
-            d = get_design_vector(t, self._knotvector, self._degree) * np.sqrt(
-                np.abs(bfunc(t))
-            )
-            constr = kron(csc_matrix(d), eye(self._waypoints.shape[1]), "csc")
+            d = get_design_vector(t, self._knotvector, self._degree)
+            _constr = kron(csc_matrix(d), eye(self._waypoints.shape[1]), "csc")
+            amat = eye(_constr.shape[1], nctrl * dim, format="csc")
+            bmat = eye(_constr.shape[1], nctrl * dim, dim, format="csc")
+            diffop = -amat + bmat
+            constr = self._degree * ((np.sqrt(bfunc(t))[0] * _constr) @ diffop)
             constraints.append(constr)
-
-        cols = dim * nctrl
-        rows = cols - dim
-        amat = eye(rows, cols, format="csc")
-        bmat = eye(rows, cols, k=dim, format="csc")
-        diffop = -amat + bmat
-        outconstr = self._degree * vstack(constraints, format="csc")
-        amat = eye(outconstr.shape[1], nctrl * dim, format="csc")
-        bmat = eye(outconstr.shape[1], nctrl * dim, dim, format="csc")
-        diffop = -amat + bmat
-        lb = np.ravel(np.repeat(lb[None], outconstr.shape[0] // dim, axis=0), "C")
-        ub = np.ravel(np.repeat(ub[None], outconstr.shape[0] // dim, axis=0), "C")
-        return outconstr @ diffop, lb, ub
+        _out = vstack(constraints, format="csc")
+        reps = _out.shape[0] // dim
+        _lb = np.ravel(np.repeat(lb[None], reps, axis=0), "C")
+        _ub = np.ravel(np.repeat(ub[None], reps, axis=0), "C")
+        return _out, _lb, _ub
 
     def _get_acc_constr(
         self,
-        afunc: Callable[[float], float],
-        bfunc: Callable[[float], float],
+        afunc: Callable[[np.array[float]], np.array[float]],
+        bfunc: Callable[[np.array[float]], np.array[float]],
         kpolytopes: int,
         time: np.ndarray[float],
         lb: np.ndarray[float],
@@ -530,26 +522,27 @@ class CtrlPointOpt:
         p_times_pminus1 = self._degree * (self._degree - 1)
 
         constraints: list[csc_matrix] = []
-        for t in time:
-            d0 = get_design_vector(t, self._knotvector, self._degree)
+        for i in range(time.shape[0]):
+            t = time[i]
+            d0 = get_design_vector(t, self._knotvector, self._degree) * bfunc(t)[0]
             d1, d2 = _get_acc_design_vectors(t, self._knotvector, self._degree)
             n0 = kron(csc_matrix(d0), eye(dim), "csc")
             n_bar = kron(csc_matrix(d1), eye(dim), "csc")
             n_hat = kron(csc_matrix(d2), eye(dim), "csc")
-            amat_left = eye(n_bar.shape[0], (nctrl - 1) * dim, format="csc")
-            bmat_left = eye(n_bar.shape[0], (nctrl - 1) * dim, dim, format="csc")
+            amat_left = eye(n_bar.shape[1], (nctrl - 1) * dim, format="csc")
+            bmat_left = eye(n_bar.shape[1], (nctrl - 1) * dim, dim, format="csc")
             diffop_left = -amat_left + bmat_left
             d_bar = hstack(
-                [csc_matrix((n_bar.shape[0]), dim), diffop_left], format="csc"
+                [csc_matrix((n_bar.shape[1], dim)), diffop_left], format="csc"
             )
             d_hat = hstack(
-                [diffop_left, csc_matrix((n_hat.shape[0]), dim)], format="csc"
+                [diffop_left, csc_matrix((n_hat.shape[1], dim))], format="csc"
             )
-            left = p_times_pminus1 * (n_bar @ d_bar - n_hat @ d_hat) * bfunc(t)
-            amat_right = eye(n0.shape[0], nctrl * dim, format="csc")
-            bmat_right = eye(n0.shape[0], nctrl * dim, dim, format="csc")
-            diffop = -amat_right + bmat_right
-            right = self._degree * (n0 @ diffop) * afunc(t)
+            left = p_times_pminus1 * (n_bar @ d_bar - n_hat @ d_hat)
+            amat_right = eye(n0.shape[1], nctrl * dim, format="csc")
+            bmat_right = eye(n0.shape[1], nctrl * dim, dim, format="csc")
+            diffop_right = -amat_right + bmat_right
+            right = self._degree * (n0 @ diffop_right) * afunc(t)[0]
             constr = left + right
             constraints.append(constr)
 
@@ -623,6 +616,7 @@ class CtrlPointOpt:
         self._mproc = mproc
         self._waypoints = waypoints
         self._degree = degree
+        self._npolys = len(cvx_polytopes)
 
         if x0 is None:
             points = []
@@ -679,6 +673,9 @@ class CtrlPointOpt:
             ]
         ).tocsc()
 
+        self._amat.append(amat)
+        cnstr_idx = 0
+
         ub = np.concatenate(
             [
                 self._waypoints[0],
@@ -695,6 +692,9 @@ class CtrlPointOpt:
                 self._waypoints[-1],
             ]
         )
+
+        self._lb.append(lb)
+        self._cnstr_mapper["polyhedral"] = cnstr_idx
 
         if osqp_settings is None:
             osqp_settings = {"verbose": False}
@@ -779,6 +779,11 @@ class CtrlPointOpt:
     def update_tsocp(
         self,
         tsocp: BaseTrajectory,
+        /,
+        qd_l: np.ndarray[float] | None = None,
+        qd_u: np.ndarray[float] | None = None,
+        qdd_l: np.ndarray[float] | None = None,
+        qdd_u: np.ndarray[float] | None = None,
         # eps: float = 1e-8,
         # gamma: float = 1e-6,
         # lamb: float = 1e-6,
@@ -806,7 +811,59 @@ class CtrlPointOpt:
             tsocp.evaluate,
             mproc=self._mproc,  # , eps=eps
         )
+        cnstr_updated: bool = False
+        if qd_l is not None and qd_u is not None:
+            pplus1 = self._degree + 1
+            time = self._knotvector[pplus1:-pplus1]
+            # diff = time[1:] - time[:-1]
+            # tin = time[:-1] + diff / 2.0
+            amat_vel, lb_vel, ub_vel = self._get_velocity_constr(
+                tsocp.evaluate,
+                self._npolys,
+                time,
+                qd_l,
+                qd_u,
+            )
+            idx = self._cnstr_mapper.get("velocity", None)
+            if idx is not None:
+                self._amat[idx] = amat_vel
+                self._lb[idx] = lb_vel
+                self._ub[idx] = ub_vel
+            else:
+                self._amat.append(amat_vel)
+                self._lb.append(lb_vel)
+                self._ub.append(ub_vel)
+                contr_idx = len(self._amat) - 1
+                self._cnstr_mapper["velocity"] = contr_idx
 
+            cnstr_updated = True
+
+        if qdd_l is not None and qdd_u is not None:
+            pplus1 = self._degree + 1
+            time = self._knotvector[pplus1:-pplus1]
+            # diff = time[1:] - time[:-1]
+            # tin = time[:-1] + diff / 2.0
+            amat_acc, lb_acc, ub_acc = self._get_acc_constr(
+                tsocp.ds,
+                tsocp.evaluate,
+                self._npolys,
+                time,
+                qdd_l,
+                qdd_u,
+            )
+            idx = self._cnstr_mapper.get("acceleration", None)
+            if idx is not None:
+                self._amat[idx] = amat_acc
+                self._lb[idx] = lb_acc
+                self._ub[idx] = ub_acc
+            else:
+                self._amat.append(amat_acc)
+                self._lb.append(lb_acc)
+                self._ub.append(ub_acc)
+                contr_idx = len(self._amat) - 1
+                self._cnstr_mapper["acceleration"] = contr_idx
+
+            cnstr_updated = True
         # gamma = abs(gamma)
         # lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
@@ -821,11 +878,22 @@ class CtrlPointOpt:
         #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
         #         self._x0.shape[0] // ctrldim, ctrldim
         #     )
+        if cnstr_updated:
+            ain = vstack(self._amat, format="csc")
+            lin = np.concatenate(self._lb)
+            uin = np.concatenate(self._ub)
 
-        self._problem.update(
-            P=pmat,
-            # q=dvec,
-        )
+            self._problem.update(
+                P=pmat,
+                A=ain,
+                l=lin,
+                u=uin,
+            )
+        else:
+            self._problem.update(
+                P=pmat,
+                # q=dvec,
+            )
         # self._problem.update(Px=triu(pmat).data, q=dvec)
         self._problem.warm_start(x=self._x0, y=self._y0)
         return self

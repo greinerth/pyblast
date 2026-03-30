@@ -112,6 +112,7 @@ class TimeSOCP:
         self._d = cp.Variable(self._k, "d")
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
+        # self._tvars = cp.Variable(self._k, "t")
         # n_joints = self._tau_l.shape[0]
         self._inertia_ds_params = cp.Parameter(
             (self._k, self._tau_l.shape[0]), name="inertia_ds"
@@ -137,11 +138,14 @@ class TimeSOCP:
         objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
         self._objective = objective_0 + objective_1
         self._update_parameters(trajectory)
+        # qprime_dot_taus = cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
         constr = (
             self._get_constr_0()
             + self._get_constr_1()
             + self._get_constr_2()
             + [self._b >= 0.0, self._b <= self._sdot_max_square]
+            # [-self._tvars <= qprime_dot_taus, qprime_dot_taus <= self._tvars] +
+            # [self._tvars >= 0.0]
         )
 
         self._problem = cp.Problem(cp.Minimize(self._objective), constr)

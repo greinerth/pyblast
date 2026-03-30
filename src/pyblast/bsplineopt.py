@@ -810,16 +810,19 @@ class CtrlPointOpt:
             tsocp.evaluate,
             mproc=self._mproc,  # , eps=eps
         )
-        cnstr_updated: bool = False
-        if qd_l is not None and qd_u is not None:
-            pplus1 = self._degree + 1
-            time = self._knotvector[pplus1:-pplus1]
-            # diff = time[1:] - time[:-1]
-            # tin = time[:-1] + diff / 2.0
+
+        update_vel = qd_l is not None and qd_u is not None
+        update_acc = qdd_l is not None and qdd_u is not None
+
+        if update_vel or update_acc:
+            time = self._knotvector[self._degree + 1 : -(self._degree + 1)]
+            tin = (time[:-1] + time[1:]) / 2.0
+
+        if update_vel:
             amat_vel, lb_vel, ub_vel = self._get_velocity_constr(
                 tsocp.evaluate,
                 self._npolys,
-                time,
+                tin,
                 qd_l,
                 qd_u,
             )
@@ -835,13 +838,8 @@ class CtrlPointOpt:
                 contr_idx = len(self._amat) - 1
                 self._cnstr_mapper["velocity"] = contr_idx
 
-            cnstr_updated = True
-
-        if qdd_l is not None and qdd_u is not None:
-            pplus1 = self._degree + 1
-            time = self._knotvector[pplus1:-pplus1]
-            # diff = time[1:] - time[:-1]
-            # tin = time[:-1] + diff / 2.0
+        if update_acc:
+            tin = (time[:-1] + time[1:]) / 2.0
             amat_acc, lb_acc, ub_acc = self._get_acc_constr(
                 tsocp.ds,
                 tsocp.evaluate,
@@ -862,7 +860,6 @@ class CtrlPointOpt:
                 contr_idx = len(self._amat) - 1
                 self._cnstr_mapper["acceleration"] = contr_idx
 
-            cnstr_updated = True
         # gamma = abs(gamma)
         # lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
@@ -877,7 +874,7 @@ class CtrlPointOpt:
         #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
         #         self._x0.shape[0] // ctrldim, ctrldim
         #     )
-        if cnstr_updated:
+        if update_vel or update_acc:
             ain = vstack(self._amat, format="csc")
             lin = np.concatenate(self._lb)
             uin = np.concatenate(self._ub)

@@ -564,13 +564,13 @@ class ADMMTimeSOCP:
                 self._get_tau_eq_constr(),
                 self._get_acc_box_constr(),
                 self._get_a_eq_constr(),
-                self._get_a_box_constr(),
+                # self._get_a_box_constr(),
                 self._get_b_eq_constr(),
                 self._get_b_box_constr(),
-                self._get_c_ineq_constr(),
-                self._get_d_ineq_constr(),
+                # self._get_c_ineq_constr(),
+                # self._get_d_ineq_constr(),
                 self._get_e_ineq_constr(),
-                self._get_e_positivity_constr(),
+                # self._get_e_positivity_constr(),
                 self._get_tau_box_constr(),
             ]
             self._constr.extend(self._get_soc_0())
@@ -613,9 +613,9 @@ class ADMMTimeSOCP:
             e_diag = _Sdiag[_Qmat.shape[0] :]
             b_bar = b0 * e_diag
             # dual = self._problem.dual
-            primal = self._problem._d_diag * self._problem.primal
-            dual = (self._problem._e_diag * self._problem.dual) / self._problem._cost
-            slack = self._problem.slack / self._problem._e_diag
+            # primal = self._problem._d_diag * self._problem.primal
+            # dual = (self._problem._e_diag * self._problem.dual) / self._problem._cost
+            # slack = self._problem.slack / self._problem._e_diag
 
             _qvec = _cost * d_diag * _qvec
 
@@ -623,16 +623,15 @@ class ADMMTimeSOCP:
                 self._constr, e_diag
             )
 
-            # print(_cost)
-            # rho_init = np.ones_like(self._problem._rho) * 0.1
-            rho_init = self._problem._rho * np.square(self._problem._e_diag / e_diag)
             self._problem._e_diag = e_diag
             self._problem._d_diag = d_diag
             self._problem._bvec = b_bar
             self._problem._cost = _cost
-            self._problem.update(_Qmat, _Amat, qvec=_qvec, rho=rho_init)
+            self._problem.update(
+                _Qmat, _Amat, qvec=_qvec, rho=np.ones_like(self._problem._rho) * 0.1
+            )
             # self._problem._rho = np.ones_like(self._problem._rho) * 0.1
-            self._problem.warm_start(primal, dual, slack)
+            self._problem.warm_start(x0, np.zeros_like(self._problem.dual), b0)
 
         # if self._problem is not None:
         #     # y0 = self._problem.dual

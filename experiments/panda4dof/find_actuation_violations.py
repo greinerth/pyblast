@@ -39,11 +39,13 @@ def main() -> None:
 
     dynamics = PandaDynamics(PandaRobot())
 
+    qd_u = dynamics.robot.joint_velocity_limits
     qdd_u = dynamics.robot.joint_acceleration_limits
     qdd_l = -qdd_u
     tau_u = dynamics.robot.torque_limits_upper
     tau_l = dynamics.robot.torque_limits_lower
 
+    qd_u[5:] = 0
     qdd_l[5:] = 0
     qdd_u[5:] = 0
 
@@ -79,7 +81,7 @@ def main() -> None:
         logging.info("bezier_degree: %s", bezier_degree)
         # logging.info("lambda_smooth: %s\n", lambda_smooth)
 
-        blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
+        blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
         blast_flagged_trials = []
         scp_flagged_trials = []
 

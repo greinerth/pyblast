@@ -193,24 +193,24 @@ def main() -> None:
     parser.add_argument(
         "--bezier_degree", type=int, default=7, help="Beziér degree, defaults to 7"
     )
-    parser.add_argument(
-        "--lambda_smooth",
-        type=float,
-        default=1e-3,
-        help="Smoothness weight, defaults to 1e-3",
-    )
-    parser.add_argument(
-        "--gamma_tr",
-        type=float,
-        default=0.1,
-        help="Trust region parameter, defaults to 0.1",
-    )
-    parser.add_argument(
-        "--gamma_tr_scale",
-        type=float,
-        default=2.0,
-        help="Trust region scaling factor, defaults to 2.0",
-    )
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1e-3,
+    #     help="Smoothness weight, defaults to 1e-3",
+    # )
+    # parser.add_argument(
+    #     "--gamma_tr",
+    #     type=float,
+    #     default=0.1,
+    #     help="Trust region parameter, defaults to 0.1",
+    # )
+    # parser.add_argument(
+    #     "--gamma_tr_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Trust region scaling factor, defaults to 2.0",
+    # )
     parser.add_argument(
         "--blast_maxiter",
         type=int,
@@ -303,11 +303,13 @@ def main() -> None:
         output_path = output_path / timestamp
         output_path.mkdir(parents=True, exist_ok=True)
 
+        qd_u = robot.joint_velocity_limits
         qdd_l = -robot.joint_acceleration_limits
         qdd_u = robot.joint_acceleration_limits
         tau_l = robot.torque_limits_lower
         tau_u = robot.torque_limits_upper
 
+        qd_u[5:] = 0
         qdd_l[5:] = 0
         qdd_u[5:] = 0
         # tau_l[5:] = 0
@@ -319,11 +321,11 @@ def main() -> None:
             h5f.create_dataset("n_trials", data=cstart.shape[0])
             h5f.create_dataset("bspline_degree", data=args.bspline_degree)
             h5f.create_dataset("bezier_degree", data=args.bezier_degree)
-            h5f.create_dataset("lambda_smooth", data=args.lambda_smooth)
+            # h5f.create_dataset("lambda_smooth", data=args.lambda_smooth)
             h5f.create_dataset("sdot_max", data=args.sdot_max)
             h5f.create_dataset("blast_maxiter", data=args.blast_maxiter)
-            h5f.create_dataset("gamma_tr", data=args.gamma_tr)
-            h5f.create_dataset("gamma_tr_scale", data=args.gamma_tr_scale)
+            # h5f.create_dataset("gamma_tr", data=args.gamma_tr)
+            # h5f.create_dataset("gamma_tr_scale", data=args.gamma_tr_scale)
             h5f.create_dataset("rounding", data=args.rounding, dtype=bool)
 
             for i in tqdm(
@@ -388,6 +390,7 @@ def main() -> None:
                         )
                         blast = BLAST(
                             robot_dynamics,
+                            qd_u,
                             qdd_l,
                             qdd_u,
                             tau_l,

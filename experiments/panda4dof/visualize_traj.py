@@ -163,7 +163,7 @@ def main() -> None:
                 )
                 hulls_in.append(np.concatenate([equation, upper, lower], axis=0))
 
-            blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
+            blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
 
             spp_opt, topt = blast.solve(
                 bspline_degree,

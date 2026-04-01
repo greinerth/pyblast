@@ -64,6 +64,8 @@ class TimeSOCP:
         sdot_final: float = 0.0,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
+        gamma_3: float = 0.0,
+        gamma_4: float = 1e-3,
         sdot_max: float = 1.0,
     ) -> None:
         # if qd_u.ndim != 1:
@@ -104,6 +106,8 @@ class TimeSOCP:
         self._s = np.linspace(0.0, 1.0, self._k + 1)
         self._gamma_1 = abs(gamma_1)
         self._gamma_2 = abs(gamma_2)
+        self._gamma_3 = abs(gamma_3)
+        self._gamma_4 = abs(gamma_4)
         self._sdot_max_square = sdot_max * sdot_max
 
         self._a = cp.Variable(self._k, "a")
@@ -118,7 +122,7 @@ class TimeSOCP:
             (self._k, self._tau_l.shape[0]), name="inertia_ds"
         )
         self._energy_params = cp.Parameter(self._k, name="energy")
-        self._tenergy = cp.Variable(self._k, name="t_kinetic")
+        # self._tenergy = cp.Variable(self._k, name="t_kinetic")
 
         self._coriolis_params = cp.Parameter(
             (self._k, self._tau_l.shape[0]), name="coriolis"
@@ -138,7 +142,10 @@ class TimeSOCP:
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
         e_flat = cp.reshape(self._e, (-1,), order="C")
-        objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
+        objective_1 = self._gamma_2 * cp.sum(e_flat)
+        # collocs = (self._b[:-1] + self._b[1:]) / 2.0
+        # objective_2 = gamma_3 * (collocs @ self._energy_params)
+
         self._objective = objective_0 + objective_1
         self._update_parameters(trajectory)
         # qprime_dot_taus = cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
@@ -146,12 +153,21 @@ class TimeSOCP:
             self._get_constr_0()
             + self._get_constr_1()
             + self._get_constr_2()
-            + self._get_constr_3()
-            + self._get_constr_4()
+            # + self._get_constr_3()
+            # + self._get_constr_4()
             + [self._b >= 0.0, self._b <= self._sdot_max_square]
             # [-self._tvars <= qprime_dot_taus, qprime_dot_taus <= self._tvars] +
             # [self._tvars >= 0.0]
         )
+        if self._gamma_3 > 0.0:
+            # constr.extend(self._get_constr_3())
+            self._objective += self._gamma_3 * cp.sum(
+                cp.multiply((self._b[:-1] + self._b[1:]) / 2.0, self._energy_params)
+            )
+        if self._gamma_4 > 0.0:
+            # constr.extend(self._get_constr_4())
+            self._objective += self._gamma_4 * cp.sum(self._ttau)
+            constr.extend(self._get_constr_4())
 
         self._problem = cp.Problem(cp.Minimize(self._objective), constr)
 
@@ -285,16 +301,18 @@ class TimeSOCP:
 
         return constr
 
-    def _get_constr_3(self) -> list[cp.Constraint]:
-        collocs = (self._b[:-1] + self._b[1:]) / 2.0
-        return [
-            cp.multiply(self._energy_params, collocs) <= self._tenergy,
-            self._tenergy >= 0.0,
-        ]
+    # def _get_constr_3(self) -> list[cp.Constraint]:
+    #     collocs = (self._b[:-1] + self._b[1:]) / 2.0
+    #     return [
+    #         cp.multiply(self._energy_params, collocs) <= self._tenergy,
+    #         self._tenergy >= 0.0,
+    #     ]
 
     def _get_constr_4(self) -> list[cp.Constraint]:
+        qprimedot_taus = cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
         return [
-            cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1) <= self._ttau,
+            qprimedot_taus >= -self._ttau,
+            qprimedot_taus <= self._ttau,
             self._ttau >= 0.0,
         ]
 

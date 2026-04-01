@@ -202,10 +202,10 @@ class BLAST:
                 # )
             ctrlpointopt.update_tsocp(
                 timeopttraj,  # gamma=gamma, lamb=lambda_smooth
-                qdd_l=self._qdd_l,
-                qdd_u=self._qdd_u,
-                qd_l=-self._qd_u,
-                qd_u=self._qd_u,
+                # qdd_l=self._qdd_l,
+                # qdd_u=self._qdd_u,
+                # qd_l=-self._qd_u,
+                # qd_u=self._qd_u,
             )
             try:
                 ctrlpointopt.solve()

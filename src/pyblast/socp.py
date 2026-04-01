@@ -294,8 +294,7 @@ class TimeSOCP:
 
     def _get_constr_4(self) -> list[cp.Constraint]:
         return [
-            cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
-            <= self._tenergy,
+            cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1) <= self._ttau,
             self._ttau >= 0.0,
         ]
 

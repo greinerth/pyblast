@@ -839,7 +839,6 @@ class CtrlPointOpt:
                 self._cnstr_mapper["velocity"] = contr_idx
 
         if update_acc:
-            tin = (time[:-1] + time[1:]) / 2.0
             amat_acc, lb_acc, ub_acc = self._get_acc_constr(
                 tsocp.ds,
                 tsocp.evaluate,

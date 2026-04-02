@@ -64,7 +64,7 @@ class TimeSOCP:
         sdot_final: float = 0.0,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        gamma_3: float = 0.0,
+        gamma_3: float = 1e-6,
         gamma_4: float = 1e-3,
         sdot_max: float = 1.0,
     ) -> None:

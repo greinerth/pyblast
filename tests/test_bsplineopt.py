@@ -10,7 +10,7 @@ from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstac
 from scipy.spatial import ConvexHull
 
 from pyblast.bsplineopt import (
-    CtrlPointOpt,
+    CtrlPointBSpline,
     _compute_gradient,
     _construct_constraints,
     _get_constr_block,
@@ -106,8 +106,8 @@ def test_xi_matrix(knotvector) -> None:
         - diags(_expected.diagonal(), shape=_expected.shape, dtype=_expected.dtype)
     )
 
-    out, err = get_xi_matrix(knotvector, degree, _bfunc)
-    assert err < 1e-8
+    out = get_xi_matrix(knotvector, degree, _bfunc)
+
     np.testing.assert_allclose(out.todense(), expected.todense())
 
     xi = out.todense()
@@ -126,10 +126,10 @@ def test_xi_matrix(knotvector) -> None:
 def test_y_matrix(knotvector) -> None:
     "Test Y-matrix used for optimization"
     degree = 3
-    out, _ = get_xi_matrix(knotvector, degree, _bfunc)
+    out = get_xi_matrix(knotvector, degree, _bfunc)
     numel = out.shape[0]
 
-    y_mat, _ = get_y_matrix(knotvector, degree, 3, _bfunc)
+    y_mat = get_y_matrix(knotvector, degree, 3, _bfunc)
     assert y_mat.shape[0] == y_mat.shape[1]
     assert y_mat.shape[0] == numel * 3
     assert y_mat.shape[1] == numel * 3
@@ -360,7 +360,7 @@ def test_global_constraints() -> None:
 def test_gradient(knotvector) -> None:
     """Test the gradient for optimization"""
     ctrldim = 3
-    ymat, _ = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
+    ymat = get_y_matrix(knotvector, 3, ctrldim, _bfunc)
 
     m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
     m1_top_right = csr_matrix((ctrldim, ymat.shape[1]), dtype=ymat.dtype)
@@ -404,7 +404,7 @@ def test_optimizer() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointOpt(3, cvx_sets, waypoints, _bfunc, mproc=8)
+    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _bfunc, mproc=8)
     res = opt.solve()
     assert isinstance(res, SimpleNamespace), "Expected result of type SimpleNamespace!"
     # assert res.success, res.message
@@ -418,3 +418,8 @@ def test_optimizer() -> None:
     ctrl = np.reshape(res.x, (2, -1), "F").T
     np.testing.assert_almost_equal(ctrl[0], waypoints[0], decimal=6)
     np.testing.assert_almost_equal(ctrl[-1], waypoints[-1], decimal=6)
+
+    assert opt.compute_path_energy(b_func=_bfunc) > 0.0
+
+    np.testing.assert_almost_equal(opt.control_points[0], waypoints[0], decimal=6)
+    np.testing.assert_almost_equal(opt.control_points[-1], waypoints[-1], decimal=6)

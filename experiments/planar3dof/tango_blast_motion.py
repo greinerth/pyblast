@@ -190,18 +190,17 @@ if __name__ == "__main__":
 
     blast = BLAST(
         robot_dynamics,
-        robot_dynamics.robot.joint_velocity_limits,
         -robot_dynamics.robot.joint_acceleration_limits,
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        128,
     )
 
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
         4,
+        # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,

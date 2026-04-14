@@ -44,8 +44,9 @@ def ttrain(
     k0 = ttcrosskw.get("k0", 100)
     e_trunc = ttcrosskw.get("e_trunc", 1e-12)
     r_init = ttcrosskw.get("r_init", 4)
+    seed = ttcrosskw.get("seed", 42)
     cache: dict[str, Any] = ttcrosskw.get("cache", {})
-    idx_train = teneva.sample_tt(ttdim, r_init)[0]
+    idx_train = teneva.sample_tt(ttdim, r_init, seed=seed)[0]
 
     y_valid = pdf(idx_train)
     ttcores = teneva.anova(idx_train, y_valid, r_init)
@@ -81,10 +82,13 @@ def genarate_configs_and_obstacles(
     /,
     alpha_pdf: float = 0.9,
     alpha_inv_pdf: float = 0.9,
+    seed: int | None = 42,
 ) -> tuple[np.ndarray[int, int], np.ndarray[int, int]]:
-    idx_configs = np.unique(tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf), axis=0)
+    idx_configs = np.unique(
+        tt_sample_prio(ttcores_pdf, kbest, alpha=alpha_pdf, seed=seed), axis=0
+    )
     idx_obstacles = np.unique(
-        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf), axis=0
+        tt_sample_prio(ttcores_inv_pdf, nobst, alpha=alpha_inv_pdf, seed=seed), axis=0
     )
 
     scores_configs = pdf(idx_configs)
@@ -118,11 +122,15 @@ def draw_3dof_configs(
     llength: np.ndarray | list[float],
     color: pv.Color,
     jcolor: pv.Color,
+    start_color: pv.Color | None = None,
+    end_color: pv.Color | None = None,
+    jcolor_start: pv.Color | None = None,
+    jcolor_end: pv.Color | None = None,
 ) -> None:
     l1, l2, l3 = llength
 
     lines_link1, lines_link2, lines_link3 = [], [], []
-    points_j01, points_j2, points_j3 = [], [], []
+    points_j1, points_j2, points_j3 = [], [], []
     for i in range(configs.shape[0]):
         q1, q2, q3 = configs[i]
         x0 = l1 * np.cos(q1)
@@ -135,44 +143,164 @@ def draw_3dof_configs(
         lines_link1.append(pv.Line([0, 0, 0], [x0, y0, 0]))
         lines_link2.append(pv.Line([x0, y0, 0], [x1, y1, 0]))
         lines_link3.append(pv.Line([x1, y1, 0], [x2, y2, 0]))
-        points_j01.extend([[0, 0, 0], [x0, y0, 0]])
+        points_j1.extend([[0, 0, 0], [x0, y0, 0]])
         points_j2.append([x1, y1, 0])
         points_j3.append([x2, y2, 0])
 
+    if start_color is not None:
+        plotter.add_mesh(
+            lines_link1[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=6,
+        )
+
+        plotter.add_mesh(
+            lines_link2[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=4,
+        )
+
+        plotter.add_mesh(
+            lines_link3[0],
+            color=start_color.float_rgb,
+            opacity=start_color.opacity / 255.0,
+            line_width=2,
+        )
+
+    if end_color is not None:
+        plotter.add_mesh(
+            lines_link1[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=6,
+        )
+
+        plotter.add_mesh(
+            lines_link2[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=4,
+        )
+
+        plotter.add_mesh(
+            lines_link3[-1],
+            color=end_color.float_rgb,
+            opacity=end_color.opacity / 255.0,
+            line_width=2,
+        )
+
+    if jcolor_start is not None:
+        plotter.add_points(
+            np.array(points_j1[0])[None],
+            render_points_as_spheres=True,
+            point_size=6,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j2[0])[None],
+            render_points_as_spheres=True,
+            point_size=4,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j3[0])[None],
+            render_points_as_spheres=True,
+            point_size=2,
+            color=jcolor_start.float_rgb,
+            opacity=jcolor_start.opacity / 255.0,
+        )
+
+    if jcolor_end is not None:
+        plotter.add_points(
+            np.array(points_j1[-1])[None],
+            render_points_as_spheres=True,
+            point_size=6,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j2[-1])[None],
+            render_points_as_spheres=True,
+            point_size=4,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+        plotter.add_points(
+            np.array(points_j3[-1])[None],
+            render_points_as_spheres=True,
+            point_size=2,
+            color=jcolor_end.float_rgb,
+            opacity=jcolor_end.opacity / 255.0,
+        )
+
+    if start_color is None and end_color is None:
+        _lines_link1 = pv.MultiBlock(lines_link1)
+        _lines_link2 = pv.MultiBlock(lines_link2)
+        _lines_link3 = pv.MultiBlock(lines_link3)
+        _points_j1 = np.array(points_j1)
+        _points_j2 = np.array(points_j2)
+        _points_j3 = np.array(points_j3)
+    elif start_color is not None and end_color is not None:
+        _lines_link1 = pv.MultiBlock(lines_link1[1:-1])
+        _lines_link2 = pv.MultiBlock(lines_link2[1:-1])
+        _lines_link3 = pv.MultiBlock(lines_link3[1:-1])
+        _points_j1 = np.array(points_j1[1:-1])
+        _points_j2 = np.array(points_j2[1:-1])
+        _points_j3 = np.array(points_j3[1:-1])
+
+    elif start_color is not None:
+        _lines_link1 = pv.MultiBlock(lines_link1[1:])
+        _lines_link2 = pv.MultiBlock(lines_link2[1:])
+        _lines_link3 = pv.MultiBlock(lines_link3[1:])
+        _points_j1 = np.array(points_j1[1:])
+        _points_j2 = np.array(points_j2[1:])
+        _points_j3 = np.array(points_j3[1:])
+    else:
+        _lines_link1 = pv.MultiBlock(lines_link1[:-1])
+        _lines_link2 = pv.MultiBlock(lines_link2[:-1])
+        _lines_link3 = pv.MultiBlock(lines_link3[:-1])
+        _points_j1 = np.array(points_j1[:-1])
+        _points_j2 = np.array(points_j2[:-1])
+        _points_j3 = np.array(points_j3[:-1])
+
     plotter.add_mesh(
-        pv.MultiBlock(lines_link1),
+        pv.MultiBlock(_lines_link1),
         color=color.float_rgb,
         line_width=6,
         opacity=color.opacity / 255.0,
     )
     plotter.add_mesh(
-        pv.MultiBlock(lines_link2),
+        pv.MultiBlock(_lines_link2),
         color=color.float_rgb,
         line_width=4,
         opacity=color.opacity / 255.0,
     )
     plotter.add_mesh(
-        pv.MultiBlock(lines_link3),
+        pv.MultiBlock(_lines_link3),
         color=color.float_rgb,
         line_width=2,
         opacity=color.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j01),
+        _points_j1,
         render_points_as_spheres=True,
         point_size=6,
         color=jcolor.float_rgb,
         opacity=jcolor.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j2),
+        _points_j2,
         render_points_as_spheres=True,
         point_size=4,
         color=jcolor.float_rgb,
         opacity=jcolor.opacity / 255.0,
     )
     plotter.add_points(
-        np.array(points_j3),
+        _points_j3,
         render_points_as_spheres=True,
         point_size=2,
         color=jcolor.float_rgb,
@@ -205,13 +333,10 @@ class Planar3DofDynamics(BaseDynamics):
     def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(q)
 
-    # def tau(
-    #     self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
-    # ) -> np.ndarray[float]:
-    #     torques = np.zeros_like(q)
-    #     for j in range(torques.shape[0]):
-    #         torques[j] = self._robot.rnea(q[j], dq[j], ddq[j])
-    #     return torques
+    def tau(
+        self, q: np.ndarray[float], dq: np.ndarray[float], ddq: np.ndarray[float]
+    ) -> np.ndarray[float]:
+        return self._robot.rnea(q, dq, ddq)
 
 
 def main() -> None:
@@ -278,12 +403,7 @@ def main() -> None:
     parser.add_argument(
         "--nwsp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
-    parser.add_argument(
-        "--n_collocation",
-        type=int,
-        default=256,
-        help="Number of collocation points [default: 256]",
-    )
+
     parser.add_argument(
         "--n_svals",
         type=int,
@@ -303,7 +423,6 @@ def main() -> None:
     gamma_2: float = abs(args.gamma_2)
     gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
-    n_collocation: int = min(max(args.n_collocation, 32), 1024)
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nwsp_tt, 1), 100)
@@ -380,7 +499,7 @@ def main() -> None:
         iris_convex_sets_mp(
             coords_configs,
             obstacles_in,
-            ellipsoid_solver="MOSEK",
+            solver="MOSEK",
             lb=lb,
             ub=ub,
             maxiter=10,
@@ -459,18 +578,18 @@ def main() -> None:
 
     blast = BLAST(
         robot_dynamics,
-        robot_dynamics.robot.joint_velocity_limits,
         -robot_dynamics.robot.joint_acceleration_limits,
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
         robot_dynamics.robot.torque_limits,
-        n_collocation,
+        # n_collocation,
     )
 
     waypoints, idx = planner.get_trajectory()
     cvxsets_in = [hull.equations for hull in hulls[idx]]
     ctrlpointopt, timeopt = blast.solve(
         degree,
+        # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
         gamma_0=gamma,

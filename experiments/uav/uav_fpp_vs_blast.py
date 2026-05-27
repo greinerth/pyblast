@@ -5,6 +5,7 @@ from argparse import ArgumentParser
 from timeit import default_timer
 
 import fastpathplanning as fpp
+import matplotlib.pyplot as plt
 import multiprocess as mp
 import numpy as np
 import pyvista as pv
@@ -491,6 +492,66 @@ def main() -> None:
     plotter.show_axes()
     plotter.show(auto_close=False)
     plotter.save_graphic("blast_vs_fpp.svg")
+
+    t = np.linspace(0.0, 1.0, 512)
+    blast_effort = blast_ctrl.tau(t)
+    tblast = np.linspace(0.0, blast_total, 512)
+
+    tscp = np.linspace(0.0, p.duration, 512)
+    qd = p.derivative()
+    qdd = qd.derivative()
+    scp_q = np.array([p(ti) for ti in tscp])
+    scp_qd = np.array([qd(ti) for ti in tscp])
+    scp_qdd = np.array([qdd(ti) for ti in tscp])
+
+    scp_effort = np.array(
+        [
+            uav_dynamics.tau(q, qd, qdd)
+            for q, qd, qdd in zip(scp_q, scp_qd, scp_qdd, strict=True)
+        ]
+    )
+    ax = plt.subplots(2, 1)[1]
+    for j in range(blast_effort.shape[1]):
+        ax[0].plot(tblast, blast_effort[:, j])
+        ax[0].fill_between(
+            tblast,
+            0,
+            1,
+            where=blast_effort[j, :] > tau_u[j],
+            color="gray",
+            alpha=0.5,
+            transform=ax[0].get_xaxis_transform(),
+        )
+
+        ax[0].fill_between(
+            tblast,
+            0,
+            1,
+            where=blast_effort[j, :] < tau_l[j],
+            color="gray",
+            alpha=0.5,
+            transform=ax[0].get_xaxis_transform(),
+        )
+        ax[1].plot(tscp, scp_effort[:, i])
+        ax[1].fill_between(
+            tscp,
+            0,
+            1,
+            where=scp_effort[j, :] > tau_u[j],
+            color="gray",
+            alpha=0.5,
+            transform=ax[1].get_xaxis_transform(),
+        )
+        ax[1].fill_between(
+            tscp,
+            0,
+            1,
+            where=scp_effort[j, :] < tau_l[j],
+            alpha=0.5,
+            color="gray",
+            transform=ax[1].get_xaxis_transform(),
+        )
+    plt.show()
 
 
 if __name__ == "__main__":

@@ -14,8 +14,9 @@ from scipy.interpolate import BSpline
 from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
-from pyblast.blast import BLASTControl, TimeOptTrajectory
-from pyblast.blast_admm import BLASTADMM as BLAST
+from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+
+# from pyblast.blast_admm import BLASTADMM as BLAST
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
@@ -511,12 +512,12 @@ def main() -> None:
     qdotdot = blast_ctrl.qdd(s_k_plus_1_div_2)
     msk = (qdotdot >= qdd_l[None]) & (qdotdot <= qdd_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
-    # assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
+    assert np.sum(msk) == qdotdot.shape[1], "Acceleration constraints violated!"
 
     tau = blast_ctrl.tau(s_k_plus_1_div_2)
     msk = (tau >= tau_l[None]) & (tau <= tau_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
-    # assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
+    assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
     timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
     path_energy: float = bspline.compute_path_energy(timeopt.evaluate)

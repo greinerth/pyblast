@@ -82,6 +82,8 @@ class BLAST:
         # gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
+        gamma_3: float = 0.0,
+        gamma_4: float = 0.0,
         # gamma_0_scale: float = 2.0,
         # lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
@@ -171,6 +173,8 @@ class BLAST:
             sdot_start=sdot_start,
             gamma_1=gamma_1,
             gamma_2=gamma_2,
+            gamma_3=gamma_3,
+            gamma_4=gamma_4,
             sdot_max=sdot_max,
         )
         try:

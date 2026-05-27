@@ -57,6 +57,7 @@ docs = [
 ]
 experiments = [
   "matplotlib",
+  "multiprocess",
   "pin",
   "numba",
   "example-robot-data",
@@ -71,7 +72,8 @@ experiments = [
   "mujoco",
   "robot-descriptions",
   "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph",
-  "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning.git"
+  "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning.git",
+  { include-group = "dev" },
   ]
 
 

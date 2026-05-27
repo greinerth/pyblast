@@ -222,7 +222,7 @@ def main() -> None:
     U = np.array(U)
 
     uav_dynamics = UAVDynamics(mass=2.0)
-    tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
+    tau_l = -np.ones(3) * 20.0  #  / np.sqrt(3)
     tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 4.0])
     qdd_l = np.array([-5, -5, -9])
@@ -264,6 +264,8 @@ def main() -> None:
         # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
+        # gamma_3=1e-6,
+        # gamma_4=1e-3,
         sdot_max=sdot_max,
         # eps=eps,
         solver="MOSEK",
@@ -510,6 +512,7 @@ def main() -> None:
             for q, qd, qdd in zip(scp_q, scp_qd, scp_qdd, strict=True)
         ]
     )
+
     ax = plt.subplots(2, 1)[1]
     for j in range(blast_effort.shape[1]):
         ax[0].plot(tblast, blast_effort[:, j])
@@ -517,7 +520,7 @@ def main() -> None:
             tblast,
             0,
             1,
-            where=blast_effort[j, :] > tau_u[j],
+            where=blast_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
             transform=ax[0].get_xaxis_transform(),
@@ -527,17 +530,17 @@ def main() -> None:
             tblast,
             0,
             1,
-            where=blast_effort[j, :] < tau_l[j],
+            where=blast_effort[:, j] < tau_l[j],
             color="gray",
             alpha=0.5,
             transform=ax[0].get_xaxis_transform(),
         )
-        ax[1].plot(tscp, scp_effort[:, i])
+        ax[1].plot(tscp, scp_effort[:, j])
         ax[1].fill_between(
             tscp,
             0,
             1,
-            where=scp_effort[j, :] > tau_u[j],
+            where=scp_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
             transform=ax[1].get_xaxis_transform(),
@@ -546,7 +549,7 @@ def main() -> None:
             tscp,
             0,
             1,
-            where=scp_effort[j, :] < tau_l[j],
+            where=scp_effort[:, j] < tau_l[j],
             alpha=0.5,
             color="gray",
             transform=ax[1].get_xaxis_transform(),

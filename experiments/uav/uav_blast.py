@@ -130,7 +130,7 @@ def walk(m):
     return np.array(starts), np.array(ends), np.array(blocks)
 
 
-def building(village, i, j, m, r_uav, village_height):
+def building(village, i, j, m, r_uav, village_height, opacity=1.0):
     starts, ends, blocks = walk(m)
     offset = np.array([i, j]) + 0.5
     starts += offset
@@ -141,7 +141,7 @@ def building(village, i, j, m, r_uav, village_height):
         d = np.abs(e - s) + 1
         r = [*list(0.5 * d - r_uav), village_height / 2]
         n = [*list(d), village_height]
-        village.building(f"building_{i}_{j}_{k}", c, r, n)
+        village.building(f"building_{i}_{j}_{k}", c, r, n, opacity=opacity)
     return blocks
 
 
@@ -170,7 +170,7 @@ def outer_box(bounds, x, y, r, zmin, zmax):
     return valid_L, valid_U
 
 
-def tree(village, i, j, bounds, r_uav, village_height):
+def tree(village, i, j, bounds, r_uav, village_height, opacity=1.0):
     xmin, xmax, ymin, ymax = bounds
     name = f"tree_{i}_{j}"
     r = 0.5 - r_uav - 0.05  # Radius of foliage.
@@ -178,7 +178,7 @@ def tree(village, i, j, bounds, r_uav, village_height):
     low = [i + 0.5, j + 0.5, 1]
     high = [i + 0.5, j + 0.5, village_height - 0.5]
     c = RNG.uniform(low, high)
-    village.tree(name, c, r, r_trunk)
+    village.tree(name, c, r, r_trunk, opacity=opacity)
 
     # 1. Trunk section
     z_trunk_top = c[2] - r - r_uav
@@ -217,13 +217,13 @@ def tree(village, i, j, bounds, r_uav, village_height):
     return L, U
 
 
-def bush(village, i, j, bounds, r_uav, village_height):
+def bush(village, i, j, bounds, r_uav, village_height, opacity=1.0):
     xmin, xmax, ymin, ymax = bounds
     name = f"bush_{i}_{j}"
     r = RNG.uniform(low=0.1, high=0.35)  # Radius.
     h = 4 * r  # Height.
     c = np.array([i + 0.5, j + 0.5])
-    village.bush(name, c, r, h)
+    village.bush(name, c, r, h, opacity=opacity)
 
     z_bush_top = h + r_uav
     L, U = outer_box(bounds, c[0], c[1], r + r_uav, 0, z_bush_top)  # Bush.
@@ -376,7 +376,9 @@ def main() -> None:
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4, r_uav, village_height))
+                blocks.append(
+                    building(village, i, j, 4, r_uav, village_height, opacity=0.3)
+                )
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -420,11 +422,15 @@ def main() -> None:
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = tree(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = bush(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
 

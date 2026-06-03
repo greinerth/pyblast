@@ -19,6 +19,7 @@ from uav_blast import (
     blast_power,
     building,
     bush,
+    differential_flatness,
     tree,
 )
 from uav_fpp import init_times, scp_power
@@ -134,7 +135,7 @@ def main() -> None:
 
     # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
-    npoints = min(max(args.npoints, 1), 1024)
+    npoints = min(max(args.npoints, 1), 2048)
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
@@ -166,7 +167,9 @@ def main() -> None:
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4, r_uav, village_height))
+                blocks.append(
+                    building(village, i, j, 4, r_uav, village_height, opacity=0.125)
+                )
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -210,11 +213,15 @@ def main() -> None:
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = tree(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.125
+                    )
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = bush(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.125
+                    )
                     L += Lij
                     U += Uij
 
@@ -222,7 +229,8 @@ def main() -> None:
     U = np.array(U)
 
     uav_dynamics = UAVDynamics(mass=2.0)
-    tau_l = -np.ones(3) * 20.0  #  / np.sqrt(3)
+    # tau_l = -np.ones(3) * 20 # 40.0 / np.sqrt(3)
+    tau_l = -np.array([5, 1, 40.0 / np.sqrt(3)])
     tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 4.0])
     qdd_l = np.array([-5, -5, -9])
@@ -512,14 +520,15 @@ def main() -> None:
             for q, qd, qdd in zip(scp_q, scp_qd, scp_qdd, strict=True)
         ]
     )
-
-    ax = plt.subplots(2, 1)[1]
+    ax = plt.subplots(2, 1, sharey=True)[1]
+    labels = ["x", "y", "z"]
     for j in range(blast_effort.shape[1]):
-        ax[0].plot(tblast, blast_effort[:, j])
+        line = ax[0].plot(tblast, blast_effort[:, j], label=labels[j])[0]
         ax[0].fill_between(
             tblast,
             0,
             1,
+            where=blast_effort[:, j] > tau_u[j],
             where=blast_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
@@ -531,15 +540,19 @@ def main() -> None:
             0,
             1,
             where=blast_effort[:, j] < tau_l[j],
+            where=blast_effort[:, j] < tau_l[j],
             color="gray",
             alpha=0.5,
             transform=ax[0].get_xaxis_transform(),
         )
-        ax[1].plot(tscp, scp_effort[:, j])
+        ax[0].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        ax[0].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        line = ax[1].plot(tscp, scp_effort[:, j], label=labels[j])[0]
         ax[1].fill_between(
             tscp,
             0,
             1,
+            where=scp_effort[:, j] > tau_u[j],
             where=scp_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
@@ -550,10 +563,80 @@ def main() -> None:
             0,
             1,
             where=scp_effort[:, j] < tau_l[j],
+            where=scp_effort[:, j] < tau_l[j],
             alpha=0.5,
             color="gray",
             transform=ax[1].get_xaxis_transform(),
         )
+        ax[1].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        ax[1].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+
+    ax[0].set_title("BLAST Efforts")
+    ax[0].set_ylabel("Force")
+    ax[1].set_title("FPP (SCP) Efforts")
+    ax[1].set_ylabel("Force")
+    ax[1].set_xlabel("Time [s]")
+    ax[0].legend()
+    ax[1].legend()
+    ax[0].grid()
+    ax[1].grid()
+
+    # Render poses in Meshcat where FPP violates actuation torques
+    fpp_violation_indices = np.where(
+        np.any((scp_effort > tau_u[None]) | (scp_effort < tau_l[None]), axis=1)
+    )[0]
+
+    if len(fpp_violation_indices) > 0:
+        village.trajectory("fpp_traj", fpp_traj, color=(1, 0.5, 0))
+        # Render every 5th violating pose to prevent too much clutter
+        for idx, i in enumerate(fpp_violation_indices[::5]):
+            uav = village.uav(f"fpp_uav_violation_{idx}")
+            transform = differential_flatness(scp_q[i], scp_qdd[i], yaw=0.0)
+            uav.set_transform(transform)
+
+    blast_q = blast_ctrl.q(t)
+    blast_qdd = blast_ctrl.qdd(t)
+    blast_violation_indices = np.where(
+        np.any((blast_effort > tau_u[None]) | (blast_effort < tau_l[None]), axis=1)
+    )[0]
+
+    if len(blast_violation_indices) > 0:
+        village.trajectory("blast_traj", blast_traj[:, :3], color=(0, 0, 0))
+        for idx, i in enumerate(blast_violation_indices[::5]):
+            uav = village.uav(f"blast_uav_violation_{idx}")
+            transform = differential_flatness(blast_q[i], blast_qdd[i], yaw=0.0)
+            uav.set_transform(transform)
+
+    village.open()
+
+    def plot_violations_independently(name, q, qdd, effort, tau_l, tau_u):
+        violation_indices = np.where(
+            np.any((effort > tau_u[None]) | (effort < tau_l[None]), axis=1)
+        )[0]
+        if len(violation_indices) > 0:
+            plotter = pv.Plotter()
+            plotter.add_text(f"{name} Violations", font_size=18)
+            color = "orange" if name == "FPP" else "black"
+            mesh = pv.lines_from_points(q[:, :3])
+            plotter.add_mesh(
+                mesh, color=color, line_width=5, render_lines_as_tubes=True
+            )
+
+            for i in violation_indices[::5]:
+                transform = differential_flatness(q[i, :3], qdd[i, :3], yaw=0.0)
+                uav = pv.Cube(x_length=0.3, y_length=0.3, z_length=0.05)
+                uav.transform(transform, inplace=True)
+                plotter.add_mesh(uav, color="red")
+
+            plotter.view_xy()
+            plotter.show_axes()
+            plotter.show(auto_close=False)
+
+    plot_violations_independently(
+        "BLAST", blast_q, blast_qdd, blast_effort, tau_l, tau_u
+    )
+    plot_violations_independently("FPP", scp_q, scp_qdd, scp_effort, tau_l, tau_u)
+
     plt.show()
 
 

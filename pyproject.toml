@@ -71,6 +71,7 @@ experiments = [
   "networkx",
   "mujoco",
   "robot-descriptions",
+  "multiprocess",
   "fastpathplanning @ git+https://github.com/greinerth/fastpathplanning@fix/graph",
   "scsplanning @ git+https://github.com/TobiaMarcucci/scsplanning.git",
   { include-group = "dev" },

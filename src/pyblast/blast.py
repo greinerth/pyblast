@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -31,6 +32,53 @@ class _DummyTrajectory(BaseTrajectory):
 
     def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         return np.zeros_like(np.atleast_1d(s))
+
+
+class _DummyVar:
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+
+def _copy_time_socp(tsocp: TimeSOCP) -> TimeSOCP:
+    new_tsocp = copy.copy(tsocp)
+
+    def _wrap(val: Any, orig_attr: Any) -> Any:
+        if hasattr(orig_attr, "value"):
+            return _DummyVar(val)
+        return val
+
+    new_tsocp._a = _wrap(
+        tsocp.a.copy() if tsocp.a is not None else None, getattr(tsocp, "_a", None)
+    )
+    new_tsocp._b = _wrap(
+        tsocp.b.copy() if tsocp.b is not None else None, getattr(tsocp, "_b", None)
+    )
+    new_tsocp._c = _wrap(
+        tsocp.c.copy() if tsocp.c is not None else None, getattr(tsocp, "_c", None)
+    )
+    new_tsocp._d = _wrap(
+        tsocp.d.copy() if tsocp.d is not None else None, getattr(tsocp, "_d", None)
+    )
+    new_tsocp._e = _wrap(
+        tsocp.e.copy() if tsocp.e is not None else None, getattr(tsocp, "_e", None)
+    )
+    new_tsocp._taus = _wrap(
+        tsocp.taus.copy() if tsocp.taus is not None else None,
+        getattr(tsocp, "_taus", None),
+    )
+    new_tsocp._s = tsocp.s.copy() if tsocp.s is not None else None
+    return new_tsocp
+
+
+def _copy_ctrl_point_bspline(bspline: CtrlPointBSpline) -> CtrlPointBSpline:
+    new_bspline = copy.copy(bspline)
+    if getattr(bspline, "_x0", None) is not None:
+        new_bspline._x0 = bspline._x0.copy()
+    if getattr(bspline, "_y0", None) is not None:
+        new_bspline._y0 = bspline._y0.copy()
+    if getattr(bspline, "_knotvector", None) is not None:
+        new_bspline._knotvector = bspline._knotvector.copy()
+    return new_bspline
 
 
 class BLAST:
@@ -90,6 +138,7 @@ class BLAST:
         sdot_final: float = 0.0,
         sdot_max: float = 1.0,
         osqp_settings: dict[str, Any] | None = None,
+        out_ctrl_points_timeopt: list[tuple[CtrlPointBSpline, TimeSOCP]] | None = None,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -128,8 +177,11 @@ class BLAST:
         :type sdot_final: float, optional
         :param sdot_max: Maximum velocity of time optimal path, defaults to 0.1
         :type sdot_max: float, optional
+        :param out_ctrl_points_timeopt: Optional list to store the output of control points and time optimizations for each iteration if not None, defaults to None
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
+        :param socp_solver: Additional parameters for the SOCP solver, defaults to None
+        :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
         :rtype: tuple[CtrlPointBSpline, TimeSOCP]
         """
@@ -183,13 +235,19 @@ class BLAST:
             msg = "Initial SOCP failed! Try lower values for 's_dot_max'!"
             raise cp.SolverError(msg) from e
 
+        if out_ctrl_points_timeopt is not None:
+            out_ctrl_points_timeopt.append(
+                (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
+            )
+
+        self._iter += 1
         prev_ttime = 0.0
         # prev_time_variation = np.inf
         # gamma = abs(gamma_0)
         # gamma_scale = abs(gamma_0_scale)
         init: bool = False
 
-        for self._iter in range(maxiter):
+        for _ in range(maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
             ttime = timeopt.time
             if not init:
@@ -234,12 +292,18 @@ class BLAST:
             ]
             msg = " - ".join(msg_list)
             logger.info(msg)
+            if out_ctrl_points_timeopt is not None:
+                out_ctrl_points_timeopt.append(
+                    (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
+                )
+
+            self._iter += 1
             if self._err < time_threshold:
                 break
             # prev_time_variation = time_variation
             prev_ttime = ttime
 
-        self._iter += 1
+        # self._iter += 1
 
         return ctrlpointopt, timeopt
 

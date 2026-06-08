@@ -25,7 +25,13 @@ from uav_blast import (
 from uav_fpp import init_times, scp_power
 from uav_visualization import Village
 
-from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+from pyblast.blast import (
+    BLAST,
+    BLASTControl,
+    CtrlPointBSpline,
+    TimeOptTrajectory,
+    TimeSOCP,
+)
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
@@ -262,8 +268,9 @@ def main() -> None:
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
     blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    outputs: list[tuple[CtrlPointBSpline, TimeSOCP]] = []
     t0 = default_timer()
-    bspline, socp = blast.solve(
+    blast_bspline, blast_socp = blast.solve(
         degree,
         # len(safe_polytopes) * 8,
         safe_polytopes,
@@ -287,13 +294,14 @@ def main() -> None:
             # "scaling": 1,
         },
         time_threshold=timevar,
+        out_ctrl_points_timeopt=outputs,
         # gamma_0_scale=gamma_scale,
         # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
-    blast_bspline = bspline.get_b_spline()
-    blast_ctrl = BLASTControl(socp, bspline)
-    s = socp.s
+    # blast_bspline = bspline.get_b_spline()
+    blast_ctrl = BLASTControl(blast_socp, blast_bspline)
+    s = blast_socp.s
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
     qdot = blast_ctrl.qd(s_k_plus_1_div_2)
 
@@ -311,41 +319,64 @@ def main() -> None:
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
-    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
-    blast_path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
-    _blast_path_length: float = 0.0
+    #  timeopt = TimeOptTrajectory(blast_socp.b, blast_socp.a, blast_socp.s)
+    # blast_path_energy: float = blast_bspline.compute_path_energy(timeopt.evaluate)
 
-    s = socp.s
+    blast_path_lengths = []
+    blast_path_energies = []
+    blast_actuation_energies = []
+    blast_hausdorff_distances = []
+    blast_times = []
+
+    # s = blast_socp.s
 
     with mp.Pool(mproc) as pool:
+        for blast_ctrl, blast_timeopt in outputs:
+            # blast_path_length = blast_ctrl.
+            s = blast_timeopt.s
+            bspline = blast_ctrl.get_b_spline()
 
-        def integrate(args: list[float]) -> float:
-            t0, t1 = args
-            return quad(blast_path_length, t0, t1, args=(blast_bspline,))[0]
+            def integrate(args: list[float], bspline=bspline) -> float:
+                t0, t1 = args
+                return quad(blast_path_length, t0, t1, args=(bspline,))[0]
 
-        for res in pool.imap_unordered(
-            integrate,
-            ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
-        ):
-            _blast_path_length += res
+            _blast_path_length: float = 0.0
+            for res in pool.imap_unordered(
+                integrate,
+                ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
+            ):
+                _blast_path_length += res
+            blast_path_lengths.append(_blast_path_length)
+            bfunc = TimeOptTrajectory(blast_timeopt.b, blast_timeopt.a, blast_timeopt.s)
+            blast_path_energies.append(blast_ctrl.compute_path_energy(bfunc.evaluate))
+            blast_times.append(blast_timeopt.time)
 
-    power = np.zeros(3)
-    for i in range(s.shape[0] - 1):
-        power += quad_vec(
-            blast_power,
-            s[i],
-            s[i + 1],
-            workers=mproc,
-            args=(blast_ctrl, uav_dynamics),
-        )[0]
-    blast_actuation_energy = np.sum(power)
-    blast_nctrl = bspline.control_points.shape[0]
-    blast_total = socp.time
-    blast_hausdorff_distance = compute_hausdorff_distance(
-        safe_polytopes,
-        bspline.control_points,
-        solver="MOSEK",
-    )
+    for blast_ctrl, blast_timeopt in outputs:
+        power = np.zeros(3)
+        bspline = blast_ctrl.get_b_spline()
+        ctrl = BLASTControl(blast_timeopt, blast_ctrl)
+        s = blast_timeopt.s
+        for i in range(s.shape[0] - 1):
+            power += quad_vec(
+                blast_power,
+                s[i],
+                s[i + 1],
+                workers=mproc,
+                args=(ctrl, uav_dynamics),
+            )[0]
+        blast_actuation_energy = float(np.sum(power))
+        blast_actuation_energies.append(blast_actuation_energy)
+    # blast_nctrl = bspline.control_points.shape[0]
+    # blast_total = socp.time
+
+    for blast_ctrl, _ in outputs:
+        # bspline = blast_ctrl.get_b_spline()
+        blast_hausdorff_distance = compute_hausdorff_distance(
+            safe_polytopes,
+            blast_ctrl.control_points,
+            solver="MOSEK",
+        )
+        blast_hausdorff_distances.append(blast_hausdorff_distance)
 
     alpha = [0, 0, 0, 1]  # cost weights
     der_init = {
@@ -409,19 +440,21 @@ def main() -> None:
     scp_actuation_energy = np.sum(_power)
     scp_nctrl = scp_ctrl_pts.shape[0]
 
-    msg = f"BLAST Actuation-energy: {blast_actuation_energy:.4f}"
+    blast_nctrl = blast_bspline.control_points.shape[0]
+
+    msg = f"BLAST Actuation-energy: {blast_actuation_energies}"
     logging.info(msg)
 
-    msg = f"BLAST Path-energy: {blast_path_energy:.4f}"
+    msg = f"BLAST Path-energy: {blast_path_energies}"
     logging.info(msg)
 
-    msg = f"BLAST Path-length: {_blast_path_length:.4f}"
+    msg = f"BLAST Path-length: {blast_path_lengths}"
     logging.info(msg)
 
-    msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distance:.4f}"
+    msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distances}"
     logging.info(msg)
 
-    msg = f"BLAST total time: {blast_total:.4f} [s]"
+    msg = f"BLAST total time: {blast_times} [s]"
     logging.info(msg)
 
     msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
@@ -452,6 +485,7 @@ def main() -> None:
     logging.info(msg)
 
     t_samples = np.linspace(0, 1.0, npoints)
+    blast_ctrl = BLASTControl(blast_socp, blast_bspline)
     blast_traj = blast_ctrl.q(t_samples)
     fpp_samples = np.linspace(0.0, p.duration, npoints)
     fpp_traj = np.array([p(ti) for ti in fpp_samples])
@@ -505,6 +539,7 @@ def main() -> None:
 
     t = np.linspace(0.0, 1.0, 512)
     blast_effort = blast_ctrl.tau(t)
+    blast_total = blast_socp.time
     tblast = np.linspace(0.0, blast_total, 512)
 
     tscp = np.linspace(0.0, p.duration, 512)

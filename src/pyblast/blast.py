@@ -166,9 +166,10 @@ class BLAST:
         :type gamma_1: float, optional
         :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
-        :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
-            'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
-        :type gamma_0_scale: float, optional
+        :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+        :type gamma_3: float, optional
+        :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+        :type gamma_4: float, optional
         :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
         :type lambda_smooth: float, optional
         :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
@@ -247,7 +248,7 @@ class BLAST:
         # gamma_scale = abs(gamma_0_scale)
         init: bool = False
 
-        for _ in range(maxiter):
+        for _ in range(1, maxiter):
             timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
             ttime = timeopt.time
             if not init:
@@ -286,7 +287,7 @@ class BLAST:
 
             msg_list = [
                 f"Iteration {self._iter}",
-                f"error: {self._err:.4f}",
+                f"dt: {self._err:.4f}",
                 # f"gamma: {gamma:2e}",
                 f"optimal time: {ttime:.4f}",
             ]

@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import multiprocess as mp
 import numpy as np
 import pyvista as pv
+import scienceplots  # noqa: F401
 from fastpathplanning.bezier import BezierCurve, CompositeBezierCurve
 from fastpathplanning.polygonal import iterative_planner
 from fastpathplanning.smooth import seq_conv_prog
@@ -71,6 +72,7 @@ def plan(
 
 
 def main() -> None:
+    plt.style.use("science")
     parser = ArgumentParser("FPP vs BLAST benchmark")
     parser.add_argument(
         "-i",
@@ -113,6 +115,18 @@ def main() -> None:
     parser.add_argument(
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
     )
+
+    parser.add_argument(
+        "--gamma_3", type=float, default=0, help="Gamma 3 (System energy) [default: 0]"
+    )
+
+    parser.add_argument(
+        "--gamma_4",
+        type=float,
+        default=0,
+        help="Gamma 4 (Actuation energy) [default: 0]",
+    )
+
     # parser.add_argument(
     #     "--lambda_smooth",
     #     type=float,
@@ -136,6 +150,8 @@ def main() -> None:
     degree: int = min(max(args.degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
     # gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
 
@@ -279,6 +295,8 @@ def main() -> None:
         # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
         # gamma_3=1e-6,
         # gamma_4=1e-3,
         sdot_max=sdot_max,
@@ -537,12 +555,12 @@ def main() -> None:
     plotter.show(auto_close=False)
     plotter.save_graphic("blast_vs_fpp.svg")
 
-    t = np.linspace(0.0, 1.0, 512)
-    blast_effort = blast_ctrl.tau(t)
+    t = np.linspace(0.0, 1.0, 2048)
     blast_total = blast_socp.time
-    tblast = np.linspace(0.0, blast_total, 512)
+    tblast = np.linspace(0.0, blast_total, 2048)
+    blast_effort = blast_ctrl.tau(t)
 
-    tscp = np.linspace(0.0, p.duration, 512)
+    tscp = np.linspace(0.0, p.duration, 2048)
     qd = p.derivative()
     qdd = qd.derivative()
     scp_q = np.array([p(ti) for ti in tscp])
@@ -558,57 +576,69 @@ def main() -> None:
     ax = plt.subplots(2, 1, sharey=True)[1]
     labels = ["x", "y", "z"]
     for j in range(blast_effort.shape[1]):
-        line = ax[0].plot(tblast, blast_effort[:, j], label=labels[j])[0]
-        ax[0].fill_between(
+        line = ax[1].plot(tblast, blast_effort[:, j], label=labels[j])[0]
+        ax[1].fill_between(
             tblast,
             0,
             1,
             where=blast_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
-            transform=ax[0].get_xaxis_transform(),
+            transform=ax[1].get_xaxis_transform(),
         )
 
-        ax[0].fill_between(
+        ax[1].fill_between(
             tblast,
             0,
             1,
             where=blast_effort[:, j] < tau_l[j],
             color="gray",
             alpha=0.5,
-            transform=ax[0].get_xaxis_transform(),
+            transform=ax[1].get_xaxis_transform(),
         )
-        ax[0].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        ax[0].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        line = ax[1].plot(tscp, scp_effort[:, j], label=labels[j])[0]
-        ax[1].fill_between(
+        ax[1].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        ax[1].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        line = ax[0].plot(tscp, scp_effort[:, j], label=labels[j])[0]
+        ax[0].fill_between(
             tscp,
             0,
             1,
             where=scp_effort[:, j] > tau_u[j],
             color="gray",
             alpha=0.5,
-            transform=ax[1].get_xaxis_transform(),
+            transform=ax[0].get_xaxis_transform(),
         )
-        ax[1].fill_between(
+        ax[0].fill_between(
             tscp,
             0,
             1,
             where=scp_effort[:, j] < tau_l[j],
             alpha=0.5,
             color="gray",
-            transform=ax[1].get_xaxis_transform(),
+            transform=ax[0].get_xaxis_transform(),
         )
-        ax[1].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        ax[1].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        ax[0].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+        ax[0].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
 
-    ax[0].set_title("BLAST Efforts")
-    ax[0].set_ylabel("Force")
-    ax[1].set_title("FPP (SCP) Efforts")
-    ax[1].set_ylabel("Force")
+    ax[1].set_title("BLAST")
+    ax[1].set_ylabel("Force [N]")
+    ax[0].set_title("FPP (SCP)")
+    ax[0].set_ylabel("Force [N]")
     ax[1].set_xlabel("Time [s]")
-    ax[0].legend()
-    ax[1].legend()
+    handles, labels = ax[0].get_legend_handles_labels()
+    ax[0].legend(
+        handles,
+        labels,
+        loc="upper left",
+        frameon=True,
+        framealpha=1.0,
+        facecolor="white",
+        edgecolor="black",
+        # borderaxespad=0.0,
+        # bbox_to_anchor=(0.5, -0.3),
+        # ncol=4,
+    )
+    # ax[1].legend()
     ax[0].grid()
     ax[1].grid()
 
@@ -618,11 +648,11 @@ def main() -> None:
     )[0]
 
     if len(fpp_violation_indices) > 0:
-        village.trajectory("fpp_traj", fpp_traj, color=(1, 0.5, 0))
+        village.trajectory("fpp_traj", fpp_traj, color=(1, 0.5, 0), r=0.015)
         # Render every 5th violating pose to prevent too much clutter
-        for idx, i in enumerate(fpp_violation_indices[::5]):
-            uav = village.uav(f"fpp_uav_violation_{idx}")
-            transform = differential_flatness(scp_q[i], scp_qdd[i], yaw=0.0)
+        for i, idx in enumerate(fpp_violation_indices[::20]):
+            uav = village.uav(f"fpp_uav_violation_{i}")
+            transform = differential_flatness(scp_q[idx], scp_qdd[idx], yaw=0.0)
             uav.set_transform(transform)
 
     blast_q = blast_ctrl.q(t)
@@ -632,10 +662,10 @@ def main() -> None:
     )[0]
 
     if len(blast_violation_indices) > 0:
-        village.trajectory("blast_traj", blast_traj[:, :3], color=(0, 0, 0))
-        for idx, i in enumerate(blast_violation_indices[::5]):
-            uav = village.uav(f"blast_uav_violation_{idx}")
-            transform = differential_flatness(blast_q[i], blast_qdd[i], yaw=0.0)
+        village.trajectory("blast_traj", blast_traj, color=(0, 0, 0), r=0.015)
+        for i, idx in enumerate(blast_violation_indices[::20]):
+            uav = village.uav(f"blast_uav_violation_{i}")
+            transform = differential_flatness(blast_q[idx], blast_qdd[idx], yaw=0.0)
             uav.set_transform(transform)
 
     village.open()
@@ -653,7 +683,7 @@ def main() -> None:
                 mesh, color=color, line_width=5, render_lines_as_tubes=True
             )
 
-            for i in violation_indices[::5]:
+            for i in violation_indices[::10]:
                 transform = differential_flatness(q[i, :3], qdd[i, :3], yaw=0.0)
                 uav = pv.Cube(x_length=0.3, y_length=0.3, z_length=0.05)
                 uav.transform(transform, inplace=True)

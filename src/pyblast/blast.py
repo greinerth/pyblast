@@ -160,8 +160,6 @@ class BLAST:
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional
-        :param gamma_0: Initial tuning parameter :math:`\gamma_0`; Controls the trust in the current trajectory, defaults to 1e-6.
-        :type gamma_0: float, optional
         :param gamma_1: Tuning parameter :math:`\gamma_1`. Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
         :type gamma_1: float, optional
         :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6

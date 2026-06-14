@@ -624,11 +624,11 @@ def main():
     logging.info("DRM success rate: %s", f"{drm_success_cnt / args.n_trials:.4f}")
     logging.info(
         "BLAST success rate: %s",
-        f"{blast_success_cnt / args.n_trials:.4f} (of requested trials)",
+        f"{blast_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
     )
     logging.info(
         "SCP success rate: %s",
-        f"{scp_success_cnt / args.n_trials:.4f} (of requested trials)",
+        f"{scp_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
     )
     logging.info("Results written to %s", f"{output_path / 'experiment_data.h5'}")
 

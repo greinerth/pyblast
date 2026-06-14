@@ -206,18 +206,24 @@ def main():
         logging.error("Could not load DRM from %s. Did you run build_drm.py?", drm_path)
         return
 
-    # 3. Create a REAL voxel obstacle (centered on the table, made much larger)
-    # Box bounds: X:[0.5, 0.7], Y:[-0.15, 0.15], Z:[0.0, 0.4]
+    # 3. Create a REAL voxel obstacle and add the table surface to it
     logging.info("Generating voxel obstacle...")
     xx, yy, zz = np.meshgrid(
-        np.linspace(0.5, 0.7, 5), np.linspace(-0.15, 0.15, 5), np.linspace(0.0, 0.4, 5)
+        np.linspace(0.45, 0.75, 7), np.linspace(-0.2, 0.2, 7), np.linspace(0.0, 0.45, 7)
     )
-    obstacle_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
+    box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
+
+    tx, ty, tz = np.meshgrid(
+        np.linspace(0.2, 1.4, 25), np.linspace(-0.4, 0.4, 20), np.array([-0.025])
+    )
+    table_voxels = np.vstack([tx.ravel(), ty.ravel(), tz.ravel()]).astype(np.float32)
+
+    obstacle_voxels = np.hstack([box_voxels, table_voxels])
     csd_vox = csdecomp.Voxels(obstacle_voxels)
     drm_planner.BuildCollisionSet(csd_vox)
 
-    # Define start and goal end-effector poses on opposite sides of the obstacle
-    # The 3x3 rotation matrix points the end-effector downwards towards the table
+    voxel_radius = 0.05
+
     start_pose = np.eye(4, dtype=np.float32)
     start_pose[:3, :3] = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]])
     start_pose[:3, 3] = [0.6, 0.35, 0.2]
@@ -237,22 +243,35 @@ def main():
         logging.error("No valid collision-free IK found for the requested poses!")
         return
 
-    start_config = np.array(start_candidates[0][:7], dtype=np.float32)
-    goal_config = np.array(goal_candidates[0][:7], dtype=np.float32)
-
     logging.info("Planning with DRM...")
-    succ, plan = drm_planner.Plan(start_config, goal_config, csd_vox, 0.0)
+    succ = False
+    plan = []
+
+    # Test IK candidates to guarantee they completely avoid the voxel obstacle
+    for sc in start_candidates:
+        start_config = np.array(sc[:7], dtype=np.float32)
+        for gc in goal_candidates:
+            goal_config = np.array(gc[:7], dtype=np.float32)
+            try:
+                succ, plan = drm_planner.Plan(
+                    start_config, goal_config, csd_vox, voxel_radius
+                )
+                if succ:
+                    break
+            except RuntimeError:
+                pass  # Swallow the exception and try the next IK candidate
+        if succ:
+            break
+
     if not succ:
-        logging.error("DRM found no solution!")
+        logging.error("DRM found no solution among all IK candidates!")
         return
 
     logging.info("Found path with %s waypoints.", len(plan))
 
     # 4. Inflate edges to get convex sets
     options = csdecomp.EizoOptions()
-    options.num_particles = (
-        100  # Lowered to prevent VRAM OOM from Drake's tessellated primitives
-    )
+    options.num_particles = 1000
     options.bisection_steps = 9
     options.configuration_margin = 0.1
     options.delta = 0.01
@@ -275,7 +294,7 @@ def main():
         q1 = np.array(plan[i], dtype=np.float32)
         q2 = np.array(plan[i + 1], dtype=np.float32)
 
-        poly = edge_inflator.inflateEdge(q1, q2, csd_vox, 0.0)
+        poly = edge_inflator.inflateEdge(q1, q2, csd_vox, voxel_radius)
 
         # Convert natively to PyBLAST format
         cvx_set = np.hstack([poly.A(), -poly.b()[:, None]])
@@ -296,7 +315,8 @@ def main():
         maxiter=50,
         gamma_1=0.0,
         gamma_2=1e-6,
-        sdot_max=0.5,
+        # gamma_4=1e-3,
+        sdot_max=1.0,
         solver="MOSEK",
         osqp_settings={"verbose": False, "polish": True},
     )
@@ -344,8 +364,8 @@ def main():
     <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
     <geom type="box" pos="0.8 0.0 -0.05" size="0.6 0.4 0.025" rgba="0.8 0.6 0.4 1" group="1"/>
-    <!-- Voxel Obstacle bounds X:[0.5, 0.7], Y:[-0.15, 0.15], Z:[0.0, 0.4] -> center [0.6, 0.0, 0.2], half-extents [0.1, 0.15, 0.2] -->
-    <geom type="box" pos="0.6 0.0 0.2" size="0.1 0.15 0.2" rgba="1.0 0.0 0.0 0.5" group="1"/>
+    <!-- Inflated Voxel Obstacle bounds X:[0.4, 0.8], Y:[-0.25, 0.25], Z:[-0.05, 0.5] -> center [0.6, 0.0, 0.225], half-extents [0.2, 0.25, 0.275] -->
+    <geom type="box" pos="0.6 0.0 0.225" size="0.2 0.25 0.275" rgba="1.0 0.0 0.0 0.5" group="1"/>
   </worldbody>
 </mujoco>
 """

@@ -229,6 +229,10 @@ def main():
     gamma_3 = abs(args.gamma_3)
     gamma_4 = abs(args.gamma_4)
     n_points = abs(args.n_points)
+    bspline_degree = abs(args.bspline_degree)
+    bezier_degree = abs(args.bezier_degree)
+    sdot_max = abs(args.sdot_max)
+    blast_maxiter = abs(args.blast_maxiter)
 
     logging.basicConfig(level=logging.INFO, force=True)
     rng = np.random.default_rng(2606141619)
@@ -382,9 +386,10 @@ def main():
 
     with h5.File(output_path / "experiment_data.h5", "a") as h5f:
         h5f.create_dataset("n_trials", data=cstart.shape[0])
-        h5f.create_dataset("bspline_degree", data=args.bspline_degree)
-        h5f.create_dataset("sdot_max", data=args.sdot_max)
-        h5f.create_dataset("blast_maxiter", data=args.blast_maxiter)
+        h5f.create_dataset("bspline_degree", data=bspline_degree)
+        h5f.create_dataset("bezier_degree", data=bezier_degree)
+        h5f.create_dataset("sdot_max", data=sdot_max)
+        h5f.create_dataset("blast_maxiter", data=blast_maxiter)
         h5f.create_dataset("gamma_1", data=gamma_1)
         h5f.create_dataset("gamma_2", data=gamma_2)
         h5f.create_dataset("gamma_3", data=gamma_3)
@@ -462,7 +467,7 @@ def main():
                         cvx_sets_drake,
                         vel_poly,
                         acc_poly,
-                        args.bezier_degree,
+                        bezier_degree,
                         0.001,
                     )
                     dt_scp = default_timer() - dt0
@@ -534,15 +539,15 @@ def main():
                 try:
                     t1 = default_timer()
                     spp_opt, topt = blast.solve(
-                        args.bspline_degree,
+                        bspline_degree,
                         hulls_in,
                         np.array(plan),
-                        maxiter=args.blast_maxiter,
+                        maxiter=blast_maxiter,
                         gamma_1=gamma_1,
                         gamma_2=gamma_2,
                         gamma_3=gamma_3,
                         gamma_4=gamma_4,
-                        sdot_max=args.sdot_max,
+                        sdot_max=sdot_max,
                         solver="MOSEK",
                         osqp_settings={"verbose": False, "polish": True},
                     )

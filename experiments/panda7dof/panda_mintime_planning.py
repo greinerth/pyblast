@@ -145,6 +145,8 @@ class PandaDynamics:
 
 
 def main():
+    FPS = 30.0
+
     logging.basicConfig(level=logging.INFO, force=True)
     current_dir = Path(__file__).parent
     scene_dir = current_dir / "scene"
@@ -326,10 +328,11 @@ def main():
         axes[j].axhline(-tau_u[j], color="red", linestyle="--")
         axes[j].set_ylabel("Torque [Nm]")
         axes[j].legend(loc="upper right")
+        axes[j].grid()
     axes[-1].set_xlabel("Time [s]")
     fig.tight_layout()
-    fig.savefig(str(current_dir / "joint_efforts.png"))
-    logging.info("Plot saved to joint_efforts.png")
+    fig.savefig(str(current_dir / "joint_efforts.svg"))
+    logging.info("Plot saved to joint_efforts.svg")
 
     # 6. Render with Headless MuJoCo
     logging.info("Rendering frames with MuJoCo...")
@@ -374,8 +377,8 @@ def main():
 
     image_dir = current_dir / "images"
     image_dir.mkdir(exist_ok=True)
-
-    for i, t in enumerate(np.linspace(0, timeopt.time, 60)):
+    n_frames = timeopt.time * FPS
+    for i, t in enumerate(np.linspace(0, timeopt.time, int(n_frames))):
         q = blast_ctrl.q(t / timeopt.time)[0][:7]
         if np.isnan(q).any():
             q = goal_config[:7]
@@ -384,7 +387,7 @@ def main():
         renderer.update_scene(data, camera=camera, scene_option=scene_option)
         Image.fromarray(renderer.render()).save(image_dir / f"panda_frame_{i:04d}.png")
 
-    logging.info("Saved 60 frames to %s", image_dir)
+    logging.info("Saved %s frames to %s", int(n_frames), image_dir)
 
 
 if __name__ == "__main__":

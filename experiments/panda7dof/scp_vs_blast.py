@@ -185,18 +185,33 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--n_configs", type=int, default=1000)
     parser.add_argument("--n_trials", type=int, default=1000)
-    parser.add_argument("--sdot_max", type=float, default=1.0)
-    parser.add_argument("--blast_maxiter", type=int, default=50)
-    parser.add_argument("--bspline_degree", type=int, default=4)
+    parser.add_argument(
+        "--sdot_max",
+        type=float,
+        default=1.0,
+        help="Maximum path velocity for BLAST trajectories. [default: 1.0]",
+    )
+    parser.add_argument(
+        "--blast_maxiter",
+        type=int,
+        default=50,
+        help="Maximum number of BLAST iterations. [default: 50]",
+    )
+    parser.add_argument(
+        "--bspline_degree",
+        type=int,
+        default=4,
+        help="Degree of the B-spline used in BLAST. [default: 4]",
+    )
     parser.add_argument("--n_points", type=int, default=1024)
     parser.add_argument(
-        "--bezier_degree", type=int, default=7, help="Beziér degree, defaults to 7"
+        "--bezier_degree", type=int, default=7, help="Beziér degree.  [defaults: 7]"
     )
     parser.add_argument("--mproc", type=int, default=8)
     parser.add_argument(
         "--output_dir",
         type=str,
-        default=f"results_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+        default="results/scp_vs_blast",
     )
     parser.add_argument(
         "--gamma_1",
@@ -220,7 +235,7 @@ def main():
         "--gamma_4",
         type=float,
         default=0.0,
-        help="Control actiation energy in BLAST. [default: 0.0]",
+        help="Control actuation energy in BLAST. [default: 0.0]",
     )
     args = parser.parse_args()
 

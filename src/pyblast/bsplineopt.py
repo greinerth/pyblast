@@ -447,9 +447,18 @@ class CtrlPointOpt:
         knot_uniform[-pplus1:] = 1.0
         nremaining = knot_uniform.shape[0] - 2 * pplus1
         delta = 1.0 / (nremaining - 1)
+        _start = delta
+        _stop = 1.0 - delta
+
+        if _start > _stop:
+            start, stop = _stop, _start
+        else:
+            start, stop = _start, _stop
+
         knot_uniform[pplus1:-pplus1] = np.linspace(
-            delta, 1.0 - delta, nremaining, endpoint=True
+            start, stop, nremaining, endpoint=True
         )
+
         return knot_uniform
 
     def _get_p_matrix(self, ymat: spmatrix, ctrldim: int) -> spmatrix:

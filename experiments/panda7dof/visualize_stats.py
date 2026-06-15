@@ -136,7 +136,6 @@ def plot_statistics_boxplots(
     fig.legend(
         handles=legend_patches, loc="upper center", ncol=len(series), frameon=False
     )
-    # fig.suptitle("RRT vs TANGO Statistics Comparison", y=1.0)
 
     fig.tight_layout(rect=[0, 0, 1, 0.92])
 
@@ -187,6 +186,28 @@ def main() -> None:
         blast_velocity_violations = []
         scp_acceleration_violations = []
         blast_acceleration_violations = []
+
+        gamma_1 = h5f["gamma_1"][()]
+        gamma_2 = h5f["gamma_2"][()]
+        gamma_3 = h5f["gamma_3"][()]
+        gamma_4 = h5f["gamma_4"][()]
+        bspline_degree = h5f["bspline_degree"][()]
+        sdot_max = h5f["sdot_max"][()]
+        bezier_degree = h5f["bezier_degree"][()]
+
+        logging.info("\n%s", "=" * 50)
+        logging.info(" HYPERPARAMETERS ".center(50, "="))
+        logging.info("=" * 50)
+        logging.info("BLAST:")
+        logging.info("  Gamma 1:         %s", gamma_1)
+        logging.info("  Gamma 2:         %s", gamma_2)
+        logging.info("  Gamma 3:         %s", gamma_3)
+        logging.info("  Gamma 4:         %s", gamma_4)
+        logging.info("  sdot_max:        %s", sdot_max)
+        logging.info("  B-Spline degree: %s", bspline_degree)
+        logging.info("SCP:")
+        logging.info("  Bezier degree:   %s\n", bezier_degree)
+
         for key in h5f:
             if key.startswith("trial_"):
                 if "blast_time" in h5f[key]:
@@ -283,99 +304,109 @@ def main() -> None:
 
         n_trials = h5f["n_trials"][()]
         drm_trials = h5f["drm_trials"][()]
-        msg = f"Number of trials: {n_trials}"
-        logging.info(msg)
         drm_success_rate = drm_trials / n_trials
-        msg = f"DRM-Success rate: {drm_success_rate:.4f}"
-        logging.info(msg)
         blast_success_rate = blast_trial.shape[0] / drm_trials
-        msg = f"BLAST-Success rate: {blast_success_rate:.4f}"
-        logging.info(msg)
         scp_success_rate = scp_trial.shape[0] / drm_trials
-        msg = f"SCP-Success rate: {scp_success_rate:.4f}\n"
-        logging.info(msg)
 
-        msg = f"BLAST - Execution Time: {np.mean(blast_times):.4f} +/- {np.std(blast_times):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Path Energy: {np.mean(blast_path_energies):.4f} +/- {np.std(blast_path_energies):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Path Length: {np.mean(blast_length):.4f} +/- {np.std(blast_length):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Computation Time: {np.mean(blast_computation_time):.4f} +/- {np.std(blast_computation_time):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Hausdorff: {np.mean(blast_hausdorff):.4f} +/- {np.std(blast_hausdorff):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Actuation Energy: {np.mean(blast_actuation_energy):.4f} +/- {np.std(blast_actuation_energy):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Control Points: {np.mean(blast_nctrl_points):.4f} +/- {np.std(blast_nctrl_points):.4f}\n"
-        logging.info(msg)
+        logging.info("\n%s", "=" * 55)
+        logging.info(" SUCCESS RATES ".center(55, "="))
+        logging.info("=" * 55)
+        logging.info("%s", f"  Number of trials:   {n_trials}")
+        logging.info("%s", f"  DRM Success rate:   {drm_success_rate:6.4f}")
+        logging.info("%s", f"  BLAST Success rate: {blast_success_rate:6.4f}")
+        logging.info("%s", f"  SCP Success rate:   {scp_success_rate:6.4f}\n")
 
-        msg = f"BLAST - Best Path Energy (trial): {blast_trial[np.argmin(blast_path_energies)]}"
-        logging.info(msg)
-        msg = (
-            f"BLAST - Best Path Length (trial): {blast_trial[np.argmin(blast_length)]}"
+        logging.info("=" * 77)
+        logging.info(" STATISTICS ".center(77, "="))
+        logging.info("=" * 77)
+        logging.info("%s", f"  {'Metric':<20} | {'BLAST':<24} | {'SCP':<24}")
+        logging.info("-" * 77)
+        logging.info(
+            "%s",
+            f"  {'Execution Time':<20} | {np.mean(blast_times):8.4f} +/- {np.std(blast_times):<8.4f} | {np.mean(scp_times):8.4f} +/- {np.std(scp_times):<8.4f}",
         )
-        logging.info(msg)
-        msg = f"BLAST - Best Computation Time (trial): {blast_trial[np.argmin(blast_computation_time)]}"
-        logging.info(msg)
-        msg = f"BLAST - Best Actuaction Energy (trial): {blast_trial[np.argmin(blast_actuation_energy)]}"
-        logging.info(msg)
-        msg = f"BLAST - Shortest Hausdorff (trial): {blast_trial[np.argmin(blast_hausdorff)]}"
-        logging.info(msg)
-        msg = f"BLAST - Shortest runtime (trial): {blast_trial[np.argmin(blast_times)]}"
-        logging.info(msg)
-        msg = f"BLAST - Longest runtime (trial): {blast_trial[np.argmax(blast_times)]}"
-        logging.info(msg)
-        msg = f"BLAST - Velocity Violations ratio: {len(blast_velocity_violations) / len(blast_trial):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Acceleration Violations ratio: {len(blast_acceleration_violations) / len(blast_trial):.4f}"
-        logging.info(msg)
-        msg = f"BLAST - Torque Violations ratio: {len(blast_torque_violations) / len(blast_trial):.4f}\n"
-        logging.info(msg)
-
-        msg = f"SCP - Execution Time: {np.mean(scp_times):.4f} +/- {np.std(scp_times):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Path Energy: {np.mean(scp_path_energies):.4f} +/- {np.std(scp_path_energies):.4f}"
-        logging.info(msg)
-        msg = (
-            f"SCP - Path Length: {np.mean(scp_length):.4f} +/- {np.std(scp_length):.4f}"
+        logging.info(
+            "%s",
+            f"  {'Path Energy':<20} | {np.mean(blast_path_energies):8.4f} +/- {np.std(blast_path_energies):<8.4f} | {np.mean(scp_path_energies):8.4f} +/- {np.std(scp_path_energies):<8.4f}",
         )
-        logging.info(msg)
-        msg = f"SCP - Computation Time: {np.mean(scp_computation_time):.4f} +/- {np.std(scp_computation_time):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Hausdorff: {np.mean(scp_hausdorff):.4f} +/- {np.std(scp_hausdorff):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Actuation Energy: {np.mean(scp_actuation_energy):.4f} +/- {np.std(scp_actuation_energy):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Control Points: {np.mean(scp_nctrl_points):.4f} +/- {np.std(scp_nctrl_points):.4f}\n"
-        logging.info(msg)
-
-        msg = (
-            f"SCP - Best Path Energy (trial): {scp_trial[np.argmin(scp_path_energies)]}"
+        logging.info(
+            "%s",
+            f"  {'Path Length':<20} | {np.mean(blast_length):8.4f} +/- {np.std(blast_length):<8.4f} | {np.mean(scp_length):8.4f} +/- {np.std(scp_length):<8.4f}",
         )
-        logging.info(msg)
-        msg = f"SCP - Best Path Length (trial): {scp_trial[np.argmin(scp_length)]}"
-        logging.info(msg)
-        msg = f"SCP - Best Computation Time (trial): {scp_trial[np.argmin(scp_computation_time)]}"
-        logging.info(msg)
-        msg = f"SCP - Best Actuaction Energy (trial): {scp_trial[np.argmin(scp_actuation_energy)]}"
-        logging.info(msg)
-        msg = f"SCP - Shortest Hausdorff (trial): {scp_trial[np.argmin(scp_hausdorff)]}"
-        logging.info(msg)
-        msg = f"SCP - Shortest runtime (trial): {scp_trial[np.argmin(scp_times)]}"
-        logging.info(msg)
-        msg = f"SCP - Longest runtime (trial): {scp_trial[np.argmax(scp_times)]}"
-        logging.info(msg)
-        msg = f"SCP - Torque Violations ratio: {len(scp_torque_violations) / len(scp_trial):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Velocity Violations ratio: {len(scp_velocity_violations) / len(scp_trial):.4f}"
-        logging.info(msg)
-        msg = f"SCP - Acceleration Violations ratio: {len(scp_acceleration_violations) / len(scp_trial):.4f}"
-        logging.info(msg)
+        logging.info(
+            "%s",
+            f"  {'Computation Time':<20} | {np.mean(blast_computation_time):8.4f} +/- {np.std(blast_computation_time):<8.4f} | {np.mean(scp_computation_time):8.4f} +/- {np.std(scp_computation_time):<8.4f}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Hausdorff':<20} | {np.mean(blast_hausdorff):8.4f} +/- {np.std(blast_hausdorff):<8.4f} | {np.mean(scp_hausdorff):8.4f} +/- {np.std(scp_hausdorff):<8.4f}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Actuation Energy':<20} | {np.mean(blast_actuation_energy):8.4f} +/- {np.std(blast_actuation_energy):<8.4f} | {np.mean(scp_actuation_energy):8.4f} +/- {np.std(scp_actuation_energy):<8.4f}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Control Points':<20} | {np.mean(blast_nctrl_points):8.4f} +/- {np.std(blast_nctrl_points):<8.4f} | {np.mean(scp_nctrl_points):8.4f} +/- {np.std(scp_nctrl_points):<8.4f}\n",
+        )
+
+        logging.info("=" * 60)
+        logging.info(" EXTREMES (TRIAL ID) ".center(60, "="))
+        logging.info("=" * 60)
+        logging.info("%s", f"  {'Metric':<25} | {'BLAST':<12} | {'SCP':<12}")
+        logging.info("-" * 60)
+        logging.info(
+            "%s",
+            f"  {'Best Path Energy':<25} | {blast_trial[np.argmin(blast_path_energies)]:<12} | {scp_trial[np.argmin(scp_path_energies)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Best Path Length':<25} | {blast_trial[np.argmin(blast_length)]:<12} | {scp_trial[np.argmin(scp_length)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Best Computation Time':<25} | {blast_trial[np.argmin(blast_computation_time)]:<12} | {scp_trial[np.argmin(scp_computation_time)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Best Actuation Energy':<25} | {blast_trial[np.argmin(blast_actuation_energy)]:<12} | {scp_trial[np.argmin(scp_actuation_energy)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Shortest Hausdorff':<25} | {blast_trial[np.argmin(blast_hausdorff)]:<12} | {scp_trial[np.argmin(scp_hausdorff)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Shortest Runtime':<25} | {blast_trial[np.argmin(blast_times)]:<12} | {scp_trial[np.argmin(scp_times)]:<12}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Longest Runtime':<25} | {blast_trial[np.argmax(blast_times)]:<12} | {scp_trial[np.argmax(scp_times)]:<12}\n",
+        )
+
+        logging.info("=" * 55)
+        logging.info(" VIOLATIONS RATIO ".center(55, "="))
+        logging.info("=" * 55)
+        logging.info("%s", f"  {'Type':<20} | {'BLAST':<12} | {'SCP':<12}")
+        logging.info("-" * 55)
+        logging.info(
+            "%s",
+            f"  {'Velocity':<20} | {len(blast_velocity_violations) / len(blast_trial):<12.4f} | {len(scp_velocity_violations) / len(scp_trial):<12.4f}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Acceleration':<20} | {len(blast_acceleration_violations) / len(blast_trial):<12.4f} | {len(scp_acceleration_violations) / len(scp_trial):<12.4f}",
+        )
+        logging.info(
+            "%s",
+            f"  {'Torque':<20} | {len(blast_torque_violations) / len(blast_trial):<12.4f} | {len(scp_torque_violations) / len(scp_trial):<12.4f}\n",
+        )
 
         shared_violations = set(scp_torque_violations) & set(blast_torque_violations)
-        msg = f"Shared torque violation trials: {sorted(shared_violations, key=lambda x: int(x.split('_')[1]))}\n"
-        logging.info(msg)
+        logging.info(
+            "%s",
+            f"Shared torque violation trials: {sorted(shared_violations, key=lambda x: int(x.split('_')[1]))}\n",
+        )
 
         plot_statistics_boxplots(
             blast_times,

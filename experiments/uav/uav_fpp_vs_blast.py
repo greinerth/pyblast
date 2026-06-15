@@ -575,50 +575,52 @@ def main() -> None:
     )
     ax = plt.subplots(2, 1, sharey=True)[1]
     labels = ["x", "y", "z"]
-    for j in range(blast_effort.shape[1]):
-        line = ax[1].plot(tblast, blast_effort[:, j], label=labels[j])[0]
-        ax[1].fill_between(
-            tblast,
-            0,
-            1,
-            where=blast_effort[:, j] > tau_u[j],
-            color="gray",
-            alpha=0.5,
-            transform=ax[1].get_xaxis_transform(),
-        )
+    # for j in range(blast_effort.shape[1]):
+    # line = ax[1].plot(tblast, blast_effort[:, 1], label=labels[1], color="blue")[0]
+    ax[1].plot(tblast, blast_effort[:, 1], label=labels[1], color="blue")
+    ax[1].fill_between(
+        tblast,
+        0,
+        1,
+        where=blast_effort[:, 1] > tau_u[1],
+        color="gray",
+        alpha=0.5,
+        transform=ax[1].get_xaxis_transform(),
+    )
+    ax[1].fill_between(
+        tblast,
+        0,
+        1,
+        where=blast_effort[:, 1] < tau_l[1],
+        color="gray",
+        alpha=0.5,
+        transform=ax[1].get_xaxis_transform(),
+    )
+    ax[1].axhline(tau_l[1], color="black", linestyle="--", linewidth=2.0)
+    ax[1].axhline(tau_u[1], color="black", linestyle="--", linewidth=2.0)
 
-        ax[1].fill_between(
-            tblast,
-            0,
-            1,
-            where=blast_effort[:, j] < tau_l[j],
-            color="gray",
-            alpha=0.5,
-            transform=ax[1].get_xaxis_transform(),
-        )
-        ax[1].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        ax[1].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        line = ax[0].plot(tscp, scp_effort[:, j], label=labels[j])[0]
-        ax[0].fill_between(
-            tscp,
-            0,
-            1,
-            where=scp_effort[:, j] > tau_u[j],
-            color="gray",
-            alpha=0.5,
-            transform=ax[0].get_xaxis_transform(),
-        )
-        ax[0].fill_between(
-            tscp,
-            0,
-            1,
-            where=scp_effort[:, j] < tau_l[j],
-            alpha=0.5,
-            color="gray",
-            transform=ax[0].get_xaxis_transform(),
-        )
-        ax[0].axhline(tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0)
-        ax[0].axhline(tau_u[j], color=line.get_color(), linestyle="--", linewidth=2.0)
+    # line = ax[0].plot(tscp, scp_effort[:, 1], label=labels[1], color="blue")[0]
+    ax[0].plot(tscp, scp_effort[:, 1], label=labels[1], color="blue")
+    ax[0].fill_between(
+        tscp,
+        0,
+        1,
+        where=scp_effort[:, 1] > tau_u[1],
+        color="gray",
+        alpha=0.5,
+        transform=ax[0].get_xaxis_transform(),
+    )
+    ax[0].fill_between(
+        tscp,
+        0,
+        1,
+        where=scp_effort[:, 1] < tau_l[1],
+        alpha=0.5,
+        color="gray",
+        transform=ax[0].get_xaxis_transform(),
+    )
+    ax[0].axhline(tau_u[1], color="black", linestyle="--", linewidth=2.0)
+    ax[0].axhline(tau_l[1], color="black", linestyle="--", linewidth=2.0)
 
     ax[1].set_title("BLAST")
     ax[1].set_ylabel("Force [N]")
@@ -626,6 +628,7 @@ def main() -> None:
     ax[0].set_ylabel("Force [N]")
     ax[1].set_xlabel("Time [s]")
     handles, labels = ax[0].get_legend_handles_labels()
+
     ax[0].legend(
         handles,
         labels,
@@ -638,9 +641,21 @@ def main() -> None:
         # bbox_to_anchor=(0.5, -0.3),
         # ncol=4,
     )
+    ax[1].legend(
+        handles,
+        labels,
+        loc="upper left",
+        frameon=True,
+        framealpha=1.0,
+        facecolor="white",
+        edgecolor="black",
+        # borderaxespad=0.0,
+        # bbox_to_anchor=(0.5, -0.3),
+        # ncol=4,
+    )
     # ax[1].legend()
-    ax[0].grid()
-    ax[1].grid()
+    # ax[0].grid()
+    # ax[1].grid()
 
     # Render poses in Meshcat where FPP violates actuation torques
     fpp_violation_indices = np.where(

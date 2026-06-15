@@ -283,7 +283,7 @@ def main() -> None:
 
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
-    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    blast = BLAST(uav_dynamics, qdd_l, qdd_u, tau_l, tau_u)
     outputs: list[tuple[CtrlPointBSpline, TimeSOCP]] = []
     t0 = default_timer()
     blast_bspline, blast_socp = blast.solve(

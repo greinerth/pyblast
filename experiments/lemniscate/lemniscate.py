@@ -201,7 +201,6 @@ def main() -> None:
 
     blast = BLAST(
         Particle3D(mass),
-        v_upper,
         a_lower,
         a_upper,
         tau_lower,

@@ -481,7 +481,7 @@ def main() -> None:
 
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
-    blast = BLAST(uav_dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    blast = BLAST(uav_dynamics, qdd_l, qdd_u, tau_l, tau_u)
     t0 = default_timer()
     bspline, socp = blast.solve(
         degree,

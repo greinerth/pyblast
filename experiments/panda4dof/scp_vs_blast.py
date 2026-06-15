@@ -390,7 +390,6 @@ def main() -> None:
                         )
                         blast = BLAST(
                             robot_dynamics,
-                            qd_u,
                             qdd_l,
                             qdd_u,
                             tau_l,

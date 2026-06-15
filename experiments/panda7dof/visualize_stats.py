@@ -158,6 +158,13 @@ def main() -> None:
     #     raise ValueError(msg)
 
     with h5.File(args.results_file, "r") as h5f:
+        qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.61, 2.61, 2.61])  # [rad/s]
+        qd_l = -qd_u
+        qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])  # [rad/s^2]
+        qdd_l = -qdd_u
+        tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])  # [Nm]
+        tau_l = -tau_u
+
         blast_times = []
         scp_times = []
         blast_path_energies = []
@@ -174,7 +181,12 @@ def main() -> None:
         scp_trial = []
         blast_nctrl_points = []
         scp_nctrl_points = []
-
+        scp_torque_violations = []
+        blast_torque_violations = []
+        scp_velocity_violations = []
+        blast_velocity_violations = []
+        scp_acceleration_violations = []
+        blast_acceleration_violations = []
         for key in h5f:
             if key.startswith("trial_"):
                 if "blast_time" in h5f[key]:
@@ -211,6 +223,48 @@ def main() -> None:
                     blast_nctrl_points.append(h5f[key]["blast_nctrl_points"][()])
                 if "scp_nctrl_points" in h5f[key]:
                     scp_nctrl_points.append(h5f[key]["scp_nctrl_points"][()])
+                if "scp_qd" in h5f[key]:
+                    qd = h5f[key]["scp_qd"][:]
+                    velocity_violations = np.any(
+                        (qd < qd_l[None]) | (qd > qd_u[None]), axis=1
+                    )
+                    if np.any(velocity_violations):
+                        scp_velocity_violations.append(key)
+                if "blast_qd" in h5f[key]:
+                    qd = h5f[key]["blast_qd"][:]
+                    velocity_violations = np.any(
+                        (qd < qd_l[None]) | (qd > qd_u[None]), axis=1
+                    )
+                    if np.any(velocity_violations):
+                        blast_velocity_violations.append(key)
+                if "scp_qdd" in h5f[key]:
+                    qdd = h5f[key]["scp_qdd"][:]
+                    acceleration_violations = np.any(
+                        (qdd < qdd_l[None]) | (qdd > qdd_u[None]), axis=1
+                    )
+                    if np.any(acceleration_violations):
+                        scp_acceleration_violations.append(key)
+                if "blast_qdd" in h5f[key]:
+                    qdd = h5f[key]["blast_qdd"][:]
+                    acceleration_violations = np.any(
+                        (qdd < qdd_l[None]) | (qdd > qdd_u[None]), axis=1
+                    )
+                    if np.any(acceleration_violations):
+                        blast_acceleration_violations.append(key)
+                if "scp_tau" in h5f[key]:
+                    tau = h5f[key]["scp_tau"][:]
+                    tau_violations = np.any(
+                        (tau < tau_l[None]) | (tau > tau_u[None]), axis=1
+                    )
+                    if np.any(tau_violations):
+                        scp_torque_violations.append(key)
+                if "blast_tau" in h5f[key]:
+                    tau = h5f[key]["blast_tau"][:]
+                    tau_violations = np.any(
+                        (tau < tau_l[None]) | (tau > tau_u[None]), axis=1
+                    )
+                    if np.any(tau_violations):
+                        blast_torque_violations.append(key)
 
         blast_times = np.array(blast_times)
         scp_times = np.array(scp_times)
@@ -270,9 +324,13 @@ def main() -> None:
         logging.info(msg)
         msg = f"BLAST - Shortest runtime (trial): {blast_trial[np.argmin(blast_times)]}"
         logging.info(msg)
-        msg = (
-            f"BLAST - Longest runtime (trial): {blast_trial[np.argmax(blast_times)]}\n"
-        )
+        msg = f"BLAST - Longest runtime (trial): {blast_trial[np.argmax(blast_times)]}"
+        logging.info(msg)
+        msg = f"BLAST - Velocity Violations ratio: {len(blast_velocity_violations) / len(blast_trial):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Acceleration Violations ratio: {len(blast_acceleration_violations) / len(blast_trial):.4f}"
+        logging.info(msg)
+        msg = f"BLAST - Torque Violations ratio: {len(blast_torque_violations) / len(blast_trial):.4f}\n"
         logging.info(msg)
 
         msg = f"SCP - Execution Time: {np.mean(scp_times):.4f} +/- {np.std(scp_times):.4f}"
@@ -307,6 +365,16 @@ def main() -> None:
         msg = f"SCP - Shortest runtime (trial): {scp_trial[np.argmin(scp_times)]}"
         logging.info(msg)
         msg = f"SCP - Longest runtime (trial): {scp_trial[np.argmax(scp_times)]}"
+        logging.info(msg)
+        msg = f"SCP - Torque Violations ratio: {len(scp_torque_violations) / len(scp_trial):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Velocity Violations ratio: {len(scp_velocity_violations) / len(scp_trial):.4f}"
+        logging.info(msg)
+        msg = f"SCP - Acceleration Violations ratio: {len(scp_acceleration_violations) / len(scp_trial):.4f}"
+        logging.info(msg)
+
+        shared_violations = set(scp_torque_violations) & set(blast_torque_violations)
+        msg = f"Shared torque violation trials: {sorted(shared_violations, key=lambda x: int(x.split('_')[1]))}\n"
         logging.info(msg)
 
         plot_statistics_boxplots(

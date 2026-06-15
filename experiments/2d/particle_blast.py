@@ -17,9 +17,7 @@ def main() -> None:
     """Test simple B-Spline scenario"""
 
     maxiter: int = 100  # maximum number of iterations for biconvex scheme
-    # Initial proximal operator parameter, which controls how much OSQP trust current
-    # timeopt estimation
-    gamma: float = 1e-3
+
     timevar: float = 1e-4
     sdotmax = 0.125
 
@@ -74,7 +72,7 @@ def main() -> None:
         waypoints,
         k_collocation=128,
         maxiter=maxiter,
-        gamma_0=gamma,
+        # gamma_0=gamma,
         sdot_max=sdotmax,
         time_threshold=timevar,
         # eps=eps,

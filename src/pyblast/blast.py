@@ -98,7 +98,6 @@ class BLAST:
     def __init__(
         self,
         dynamics: BaseDynamics,
-        qd_u: np.ndarray[float],
         qdd_l: np.ndarray[float],
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
@@ -107,7 +106,6 @@ class BLAST:
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
-        self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l

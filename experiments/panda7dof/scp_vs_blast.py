@@ -188,20 +188,20 @@ def main():
     parser.add_argument(
         "--sdot_max",
         type=float,
-        default=1.0,
-        help="Maximum path velocity for BLAST trajectories. [default: 1.0]",
+        default=0.25,
+        help="Maximum path velocity for BLAST trajectories. [default: 0.25]",
     )
     parser.add_argument(
         "--blast_maxiter",
         type=int,
-        default=50,
-        help="Maximum number of BLAST iterations. [default: 50]",
+        default=100,
+        help="Maximum number of BLAST iterations. [default: 100]",
     )
     parser.add_argument(
         "--bspline_degree",
         type=int,
-        default=4,
-        help="Degree of the B-spline used in BLAST. [default: 4]",
+        default=3,
+        help="Degree of the B-spline used in BLAST. [default: 3]",
     )
     parser.add_argument("--n_points", type=int, default=1024)
     parser.add_argument(
@@ -388,12 +388,12 @@ def main():
     )
 
     dynamics = PandaDynamics()
-    qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.6100, 2.6100, 2.6100])
-    qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])
+    qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.61, 2.61, 2.61])  # [rad/s]
+    qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])  # [rad/s^2]
     qdd_l = -qdd_u
-    tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])
+    tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])  # [Nm]
     tau_l = -tau_u
-    blast = BLAST(dynamics, qd_u, qdd_l, qdd_u, tau_l, tau_u)
+    blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
 
     drm_success_cnt = 0
     blast_success_cnt = 0

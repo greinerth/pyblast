@@ -21,6 +21,7 @@ from scipy.integrate import quad, quad_vec
 from scipy.interpolate import BSpline
 from scsplanning.biconvex import biconvex
 from tqdm import tqdm
+from util.defs import QD_L, QD_U, QDD_L, QDD_U, TAU_L, TAU_U
 
 from pyblast.metrics import compute_hausdorff_distance
 
@@ -312,7 +313,9 @@ def main():
     # 3. Create a REAL voxel obstacle and add the table surface to it
     logging.info("Generating voxel obstacle...")
     xx, yy, zz = np.meshgrid(
-        np.linspace(0.45, 0.75, 7), np.linspace(-0.2, 0.2, 7), np.linspace(0.0, 0.45, 7)
+        np.linspace(0.45, 0.75, 13),
+        np.linspace(-0.2, 0.2, 17),
+        np.linspace(0.0, 0.45, 19),
     )
     box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
 
@@ -371,7 +374,7 @@ def main():
     output_path.mkdir(parents=True, exist_ok=True)
 
     options = csdecomp.EizoOptions()
-    options.num_particles = 1000
+    options.num_particles = 10000
     options.bisection_steps = 9
     options.configuration_margin = 0.1
     options.delta = 0.01
@@ -388,12 +391,8 @@ def main():
     )
 
     dynamics = PandaDynamics()
-    qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.61, 2.61, 2.61])  # [rad/s]
-    qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])  # [rad/s^2]
-    qdd_l = -qdd_u
-    tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])  # [Nm]
-    tau_l = -tau_u
-    blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
+
+    blast = BLAST(dynamics, QDD_L, QDD_U, TAU_L, TAU_U)
 
     drm_success_cnt = 0
     blast_success_cnt = 0
@@ -449,8 +448,8 @@ def main():
                 ]
                 amat_upper = np.eye(7)
                 amat_lower = -np.eye(7)
-                vel_upper = qd_u
-                vel_lower = -vel_upper
+                vel_upper = QD_U
+                vel_lower = QD_L
                 b_vec_lower = -vel_lower
                 b_vec_upper = vel_upper
 
@@ -462,8 +461,8 @@ def main():
                 )
                 vel_poly = HPolyhedron(amat_vel, b_vec_vel)
 
-                acc_upper = qdd_u
-                acc_lower = -acc_upper
+                acc_upper = QDD_U
+                acc_lower = QDD_L
                 b_vec_lower = -acc_lower
                 b_vec_upper = acc_upper
 

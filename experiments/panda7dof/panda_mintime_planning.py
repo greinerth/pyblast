@@ -27,6 +27,8 @@ try:
 except ImportError:
     logging.warning("csdecomp library is not installed.")
 
+from util.defs import QDD_L, QDD_U, TAU_L, TAU_U
+
 from pyblast.blast import BLAST, BLASTControl
 
 
@@ -209,7 +211,9 @@ def main():
     # 3. Create a REAL voxel obstacle and add the table surface to it
     logging.info("Generating voxel obstacle...")
     xx, yy, zz = np.meshgrid(
-        np.linspace(0.45, 0.75, 7), np.linspace(-0.2, 0.2, 7), np.linspace(0.0, 0.45, 7)
+        np.linspace(0.45, 0.75, 13),
+        np.linspace(-0.2, 0.2, 17),
+        np.linspace(0.0, 0.45, 19),
     )
     box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
 
@@ -271,7 +275,7 @@ def main():
 
     # 4. Inflate edges to get convex sets
     options = csdecomp.EizoOptions()
-    options.num_particles = 1000
+    options.num_particles = 10000
     options.bisection_steps = 9
     options.configuration_margin = 0.1
     options.delta = 0.01
@@ -303,20 +307,17 @@ def main():
     # 5. Optimize with BLAST
     logging.info("Optimizing trajectory with BLAST...")
     dynamics = PandaDynamics()
-    qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.6100, 2.6100, 2.6100])
-    qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])
-    tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])
-    blast = BLAST(dynamics, qd_u, -qdd_u, qdd_u, -tau_u, tau_u)
+    blast = BLAST(dynamics, QDD_L, QDD_U, TAU_L, TAU_U)
 
     ctrlpointopt, timeopt = blast.solve(
         4,
         hulls_in,
         np.array(plan),
-        maxiter=50,
+        maxiter=100,
         gamma_1=0.0,
         gamma_2=1e-6,
         # gamma_4=1e-3,
-        sdot_max=1.0,
+        sdot_max=0.4,
         solver="MOSEK",
         osqp_settings={"verbose": False, "polish": True},
     )
@@ -344,8 +345,8 @@ def main():
     fig, axes = plt.subplots(7, 1, figsize=(10, 15), sharex=True)
     for j in range(7):
         axes[j].plot(time_arr, efforts[j, :], label=f"Joint {j + 1}", color="blue")
-        axes[j].axhline(tau_u[j], color="red", linestyle="--", label="Limit")
-        axes[j].axhline(-tau_u[j], color="red", linestyle="--")
+        axes[j].axhline(TAU_U[j], color="red", linestyle="--", label="Limit")
+        axes[j].axhline(TAU_L[j], color="red", linestyle="--")
         axes[j].set_ylabel("Torque [Nm]")
         axes[j].legend(loc="upper right")
         axes[j].grid()
@@ -364,8 +365,8 @@ def main():
     <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
     <geom type="box" pos="0.8 0.0 -0.05" size="0.6 0.4 0.025" rgba="0.8 0.6 0.4 1" group="1"/>
-    <!-- Inflated Voxel Obstacle bounds X:[0.4, 0.8], Y:[-0.25, 0.25], Z:[-0.05, 0.5] -> center [0.6, 0.0, 0.225], half-extents [0.2, 0.25, 0.275] -->
-    <geom type="box" pos="0.6 0.0 0.225" size="0.2 0.25 0.275" rgba="1.0 0.0 0.0 0.5" group="1"/>
+    <!-- Voxel Obstacle bounds X:[0.45, 0.75], Y:[-0.2, 0.2], Z:[0.0, 0.45] -> center [0.6, 0.0, 0.225], half-extents [0.15, 0.2, 0.225] -->
+    <geom type="box" pos="0.6 0.0 0.225" size="0.15 0.2 0.225" rgba="1.0 0.0 0.0 0.5" group="1"/>
   </worldbody>
 </mujoco>
 """

@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import scienceplots  # noqa: F401
 from matplotlib.patches import Patch
+from util.defs import QD_L, QD_U, QDD_L, QDD_U, TAU_L, TAU_U
 
 plt.style.use(["science", "no-latex", "dark_background"])
 
@@ -157,13 +158,6 @@ def main() -> None:
     #     raise ValueError(msg)
 
     with h5.File(args.results_file, "r") as h5f:
-        qd_u = np.array([2.1750, 2.1750, 2.1750, 2.1750, 2.61, 2.61, 2.61])  # [rad/s]
-        qd_l = -qd_u
-        qdd_u = np.array([15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0])  # [rad/s^2]
-        qdd_l = -qdd_u
-        tau_u = np.array([87.0, 87.0, 87.0, 87.0, 12.0, 12.0, 12.0])  # [Nm]
-        tau_l = -tau_u
-
         blast_times = []
         scp_times = []
         blast_path_energies = []
@@ -247,42 +241,42 @@ def main() -> None:
                 if "scp_qd" in h5f[key]:
                     qd = h5f[key]["scp_qd"][:]
                     velocity_violations = np.any(
-                        (qd < qd_l[None]) | (qd > qd_u[None]), axis=1
+                        (qd < QD_L[None]) | (qd > QD_U[None]), axis=1
                     )
                     if np.any(velocity_violations):
                         scp_velocity_violations.append(key)
                 if "blast_qd" in h5f[key]:
                     qd = h5f[key]["blast_qd"][:]
                     velocity_violations = np.any(
-                        (qd < qd_l[None]) | (qd > qd_u[None]), axis=1
+                        (qd < QD_L[None]) | (qd > QD_U[None]), axis=1
                     )
                     if np.any(velocity_violations):
                         blast_velocity_violations.append(key)
                 if "scp_qdd" in h5f[key]:
                     qdd = h5f[key]["scp_qdd"][:]
                     acceleration_violations = np.any(
-                        (qdd < qdd_l[None]) | (qdd > qdd_u[None]), axis=1
+                        (qdd < QDD_L[None]) | (qdd > QDD_U[None]), axis=1
                     )
                     if np.any(acceleration_violations):
                         scp_acceleration_violations.append(key)
                 if "blast_qdd" in h5f[key]:
                     qdd = h5f[key]["blast_qdd"][:]
                     acceleration_violations = np.any(
-                        (qdd < qdd_l[None]) | (qdd > qdd_u[None]), axis=1
+                        (qdd < QDD_L[None]) | (qdd > QDD_U[None]), axis=1
                     )
                     if np.any(acceleration_violations):
                         blast_acceleration_violations.append(key)
                 if "scp_tau" in h5f[key]:
                     tau = h5f[key]["scp_tau"][:]
                     tau_violations = np.any(
-                        (tau < tau_l[None]) | (tau > tau_u[None]), axis=1
+                        (tau < TAU_L[None]) | (tau > TAU_U[None]), axis=1
                     )
                     if np.any(tau_violations):
                         scp_torque_violations.append(key)
                 if "blast_tau" in h5f[key]:
                     tau = h5f[key]["blast_tau"][:]
                     tau_violations = np.any(
-                        (tau < tau_l[None]) | (tau > tau_u[None]), axis=1
+                        (tau < TAU_L[None]) | (tau > TAU_U[None]), axis=1
                     )
                     if np.any(tau_violations):
                         blast_torque_violations.append(key)

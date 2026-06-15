@@ -149,7 +149,7 @@ if __name__ == "__main__":
 
         logging.info("Sampling configurations...")
         configs = csdecomp.UniformSampleInHPolyhedraCuda(
-            [domain], domain.ChebyshevCenter().reshape(-1, 1), 150000, 100
+            [domain], domain.ChebyshevCenter().reshape(-1, 1), 15000, 100
         )[0]
 
         links = kt.get_links()

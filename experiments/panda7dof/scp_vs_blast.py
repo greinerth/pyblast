@@ -491,13 +491,6 @@ def main():
                 else:
                     scp_success_cnt += 1
                     times = np.linspace(scp.initial_time, scp.final_time, n_points)
-                    _bezier_traj = [
-                        np.array(scp(times[i]))[None] for i in range(times.shape[0])
-                    ]
-
-                    bezier_traj = np.asarray(
-                        np.concatenate(_bezier_traj, axis=0), dtype=np.float64
-                    )
                     bezier_time = scp.final_time - scp.initial_time
                     scp_energy = np.zeros(
                         7,
@@ -528,14 +521,29 @@ def main():
                         ):
                             scp_length += res
 
-                    scp_path_energy = scp.derivative().squared_l2_norm()
+                    scp_qd = scp.derivative()
+                    scp_qdd = scp_qd.derivative()
+                    scp_path_energy = scp_qd.squared_l2_norm()
                     ctrl_points = [curve.points for curve in scp.curves]
                     ctrl_points = np.concatenate(ctrl_points, axis=0)
                     scp_hausdorff = compute_hausdorff_distance(
                         hulls_in, ctrl_points, solver="MOSEK"
                     )
 
-                    grp.create_dataset("scp_trajectory", data=bezier_traj)
+                    _q = np.array([scp(t) for t in times], dtype=float)
+                    _qd = np.array([scp_qd(t) for t in times], dtype=float)
+                    _qdd = np.array([scp_qdd(t) for t in times], dtype=float)
+
+                    scp_tau = np.array(
+                        [
+                            dynamics.tau(_q[i], _qd[i], _qdd[i])
+                            for i in range(times.shape[0])
+                        ]
+                    )
+                    grp.create_dataset("scp_q", data=_q)
+                    grp.create_dataset("scp_qd", data=_qd)
+                    grp.create_dataset("scp_qdd", data=_qdd)
+                    grp.create_dataset("scp_tau", data=scp_tau)
                     grp.create_dataset("scp_time", data=bezier_time)
                     grp.create_dataset(
                         "scp_path_energy",
@@ -573,9 +581,6 @@ def main():
                     blast_success_cnt += 1
                     blast_ctrl = BLASTControl(topt, spp_opt)
                     bspline = spp_opt.get_b_spline()
-                    blast_trajectory = blast_ctrl.q(np.linspace(0, 1.0, n_points))[
-                        :, :7
-                    ]
                     t_blast = topt.time
 
                     s_socp = topt.s
@@ -616,7 +621,20 @@ def main():
                     blast_hausdorff = compute_hausdorff_distance(
                         hulls_in, spp_opt.control_points, solver="MOSEK"
                     )
-                    grp.create_dataset("blast_trajectory", data=blast_trajectory)
+
+                    blast_q = blast_ctrl.q(np.linspace(0, 1.0, n_points))[:, :7]
+                    blast_qd = blast_ctrl.qd(np.linspace(0, 1.0, n_points))[:, :7]
+                    blast_qdd = blast_ctrl.qdd(np.linspace(0, 1.0, n_points))[:, :7]
+                    blast_tau = np.array(
+                        [
+                            dynamics.tau(blast_q[i], blast_qd[i], blast_qdd[i])
+                            for i in range(blast_q.shape[0])
+                        ]
+                    )
+                    grp.create_dataset("blast_q", data=blast_q)
+                    grp.create_dataset("blast_qd", data=blast_qd)
+                    grp.create_dataset("blast_qdd", data=blast_qdd)
+                    grp.create_dataset("blast_tau", data=blast_tau)
                     grp.create_dataset("blast_time", data=t_blast)
                     grp.create_dataset("blast_path_energy", data=blast_path_energy)
                     grp.create_dataset(

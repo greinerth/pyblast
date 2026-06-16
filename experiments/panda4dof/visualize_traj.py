@@ -217,22 +217,22 @@ def main() -> None:
 
                 ax0[offset].fill_between(
                     time,
-                    0,
-                    1,
+                    blast_effort[j, :],
+                    tau_u[j],
                     where=blast_effort[j, :] > tau_u[j],
-                    color="gray",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax0[offset].get_xaxis_transform(),
+                    interpolate=True,
                 )
 
                 ax0[offset].fill_between(
                     time,
-                    0,
-                    1,
+                    blast_effort[j, :],
+                    tau_l[j],
                     where=blast_effort[j, :] < tau_l[j],
-                    color="gray",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax0[offset].get_xaxis_transform(),
+                    interpolate=True,
                 )
                 ax0[offset].axhline(
                     tau_l[j], color=line.get_color(), linestyle="--", linewidth=2.0
@@ -247,32 +247,23 @@ def main() -> None:
                     linewidth=2.0,
                     color=line.get_color(),
                 )
-                ax0[offset].fill_between(
+                ax0[offset + 1].fill_between(
                     time,
-                    0,
-                    1,
+                    blast_qdd_profile[j, :],
+                    qdd_u[j],
                     where=(blast_qdd_profile[j, :] > qdd_u[j]),
-                    color="r",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax0[offset + 1].get_xaxis_transform(),
+                    interpolate=True,
                 )
                 ax0[offset + 1].fill_between(
                     time,
-                    0,
-                    1,
+                    blast_qdd_profile[j, :],
+                    qdd_l[j],
                     where=(blast_qdd_profile[j, :] < qdd_l[j]),
-                    color="r",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax0[offset + 1].get_xaxis_transform(),
-                )
-                ax0[offset + 1].fill_between(
-                    time,
-                    0,
-                    1,
-                    where=(blast_effort[j, :] < tau_l[j]),
-                    color="r",
-                    alpha=0.5,
-                    transform=ax0[offset + 1].get_xaxis_transform(),
+                    interpolate=True,
                 )
                 ax0[offset + 1].axhline(
                     qdd_u[j], color=line.get_color(), linestyle="--", linewidth=2.0
@@ -423,21 +414,21 @@ def main() -> None:
 
                 ax1[0].fill_between(
                     time,
-                    0,
-                    1,
+                    scp_effort[j, :],
+                    tau_u[j],
                     where=(scp_effort[j, :] > tau_u[j]),
-                    color="gray",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax1[0].get_xaxis_transform(),
+                    interpolate=True,
                 )
                 ax1[0].fill_between(
                     time,
-                    0,
-                    1,
+                    scp_effort[j, :],
+                    tau_l[j],
                     where=(scp_effort[j, :] < tau_l[j]),
-                    color="gray",
+                    color=line.get_color(),
                     alpha=0.5,
-                    transform=ax1[0].get_xaxis_transform(),
+                    interpolate=True,
                 )
                 ax1[1].plot(
                     time,
@@ -448,21 +439,21 @@ def main() -> None:
                 )
                 ax1[1].fill_between(
                     time,
-                    0,
-                    1,
+                    scp_qdd_profile[j, :],
+                    qdd_u[j],
                     where=(scp_qdd_profile[j, :] > qdd_u[j]),
-                    color="gray",
-                    alpha=0.25,
-                    transform=ax1[1].get_xaxis_transform(),
+                    color=line.get_color(),
+                    alpha=0.5,
+                    interpolate=True,
                 )
                 ax1[1].fill_between(
                     time,
-                    0,
-                    1,
+                    scp_qdd_profile[j, :],
+                    qdd_l[j],
                     where=(scp_qdd_profile[j, :] < qdd_l[j]),
-                    color="gray",
-                    alpha=0.25,
-                    transform=ax1[1].get_xaxis_transform(),
+                    color=line.get_color(),
+                    alpha=0.5,
+                    interpolate=True,
                 )
 
                 ax1[0].axhline(

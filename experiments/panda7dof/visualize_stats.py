@@ -396,10 +396,59 @@ def main() -> None:
             f"  {'Torque':<20} | {len(blast_torque_violations) / len(blast_trial):<12.4f} | {len(scp_torque_violations) / len(scp_trial):<12.4f}\n",
         )
 
-        shared_violations = set(scp_torque_violations) & set(blast_torque_violations)
+        shared_velocity_violations = set(scp_velocity_violations) & set(
+            blast_velocity_violations
+        )
+        shared_acceleration_violations = set(scp_acceleration_violations) & set(
+            blast_acceleration_violations
+        )
+        shared_torque_violations = set(scp_torque_violations) & set(
+            blast_torque_violations
+        )
+        logging.info("=" * 55)
+        logging.info(" VIOLATION TRIALS ".center(55, "="))
+        logging.info("=" * 55)
+        logging.info(
+            "BLAST VECLOCITY VIOLATIONS: %s",
+            sorted(blast_velocity_violations, key=lambda x: int(x.split("_")[1])),
+        )
+        logging.info(
+            "BLAST ACCELERATION VIOLATIONS: %s",
+            sorted(blast_acceleration_violations, key=lambda x: int(x.split("_")[1])),
+        )
+        logging.info(
+            "BLAST TORQUE VIOLATIONS: %s",
+            sorted(blast_torque_violations, key=lambda x: int(x.split("_")[1])),
+        )
+        logging.info(
+            "SCP VECLOCITY VIOLATIONS: %s",
+            sorted(scp_velocity_violations, key=lambda x: int(x.split("_")[1])),
+        )
+        logging.info(
+            "SCP ACCELERATION VIOLATIONS: %s",
+            sorted(scp_acceleration_violations, key=lambda x: int(x.split("_")[1])),
+        )
+        logging.info(
+            "SCP TORQUE VIOLATIONS: %s",
+            sorted(scp_torque_violations, key=lambda x: int(x.split("_")[1])),
+        )
+
+        logging.info("=" * 55)
+        logging.info(" SHARED VIOLATIONS ".center(55, "="))
+        logging.info("=" * 55)
         logging.info(
             "%s",
-            f"Shared torque violation trials: {sorted(shared_violations, key=lambda x: int(x.split('_')[1]))}\n",
+            f"Shared veclocity violation trials: {sorted(shared_velocity_violations, key=lambda x: int(x.split('_')[1]))}",
+        )
+
+        logging.info(
+            "%s",
+            f"Shared acceleration violation trials: {sorted(shared_acceleration_violations, key=lambda x: int(x.split('_')[1]))}",
+        )
+
+        logging.info(
+            "%s",
+            f"Shared torque violation trials: {sorted(shared_torque_violations, key=lambda x: int(x.split('_')[1]))}",
         )
 
         plot_statistics_boxplots(

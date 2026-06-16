@@ -135,12 +135,16 @@ if __name__ == "__main__":
         domain.MakeBox(lb, ub)
 
         rm_opts = csdecomp.RoadmapOptions()
-        rm_opts.robot_map_size_x = 1.5
-        rm_opts.robot_map_size_y = 2.0
-        rm_opts.robot_map_size_z = 1.5
+        rm_opts.robot_map_size_x = 1.71
+        rm_opts.robot_map_size_y = 1.71
+        rm_opts.robot_map_size_z = 1.55
         rm_opts.map_center = np.array(
-            [0.3, 0.0, 0.4]
-        )  # Shifted workspace center suited for the Panda
+            [
+                0.0,
+                0.0,
+                0.4,
+            ]
+        )  # Centered workspace suited for the full reach of the Panda
         rm_opts.max_task_space_distance_between_nodes = 0.85
         rm_opts.max_configuration_distance_between_nodes = 4.0
         rm_opts.nodes_processed_before_debug_statement = 300

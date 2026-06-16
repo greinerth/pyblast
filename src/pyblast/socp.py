@@ -37,7 +37,11 @@ class TimeSOCP:
     :type gamma_1: float, optional
     :param gamma_2: Tuning parameter :math:`\gamma_2`.
         Used for controlling smoothness of the torque, defaults to 1e-6
-    :type gamma_2: float, optional
+    :type gamma_2: float, optionalseld
+    :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+    :type gamma_3: float, optional
+    :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+    :type gamma_4: float, optional
     :param sdot_max: Maximum velocity of time optimal path, defaults to 1.0
     :type sdot_max: float, optional
     :raises ValueError: If 'qdd_l' is not a 1D array

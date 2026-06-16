@@ -67,6 +67,21 @@ def main() -> None:
     blast_tau = None
     scp_tau = None
 
+    xx, yy, zz = np.meshgrid(
+        np.linspace(0.45, 0.75, 13),
+        np.linspace(-0.2, 0.2, 17),
+        np.linspace(0.0, 0.45, 19),
+    )
+    box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
+    voxel_radius = 0.05
+    sphere_geoms = []
+    for i in range(box_voxels.shape[1]):
+        pos = box_voxels[:, i]
+        sphere_geoms.append(
+            f'<geom type="sphere" pos="{pos[0]:.3f} {pos[1]:.3f} {pos[2]:.3f}" size="{voxel_radius}" rgba="1.0 0.0 0.0 0.0125" group="1"/>'
+        )
+    voxel_spheres_str = "\n    ".join(sphere_geoms)
+
     mjcf_str = f"""
 <mujoco>
   <include file="{MJCF_PATH}"/>
@@ -74,8 +89,8 @@ def main() -> None:
     <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
     <geom type="box" pos="0.8 0.0 -0.05" size="0.6 0.4 0.025" rgba="0.8 0.6 0.4 1" group="1"/>
-    <!-- Voxel Obstacle bounds X:[0.45, 0.75], Y:[-0.2, 0.2], Z:[0.0, 0.45] -> center [0.6, 0.0, 0.225], half-extents [0.15, 0.2, 0.225] -->
-    <geom type="box" pos="0.6 0.0 0.225" size="0.15 0.2 0.225" rgba="1.0 0.0 0.0 0.5" group="1"/>
+    <!-- Voxel Obstacles will be inserted here dynamically -->
+    {voxel_spheres_str}
   </worldbody>
 </mujoco>
 """

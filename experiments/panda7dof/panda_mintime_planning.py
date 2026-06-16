@@ -11,6 +11,7 @@ import numpy as np
 import pinocchio as pin
 from example_robot_data import load
 from PIL import Image
+from pydrake.all import Context, MultibodyPlant, Parser
 from robot_descriptions.panda_description import PACKAGE_PATH as PANDA_PKG
 from robot_descriptions.panda_description import URDF_PATH as PANDA_URDF
 
@@ -30,6 +31,52 @@ except ImportError:
 from util.defs import QDD_L, QDD_U, TAU_L, TAU_U
 
 from pyblast.blast import BLAST, BLASTControl
+
+
+def densify_waypoints(
+    waypoints_q: list[np.ndarray],
+    plant: MultibodyPlant,
+    plant_context: Context,
+    frame_name: str = "panda_link8",
+    densify: int = 5,
+):
+    # dists = []
+    dense_waypoints = []
+    if not waypoints_q:
+        return dense_waypoints
+
+    for idx in range(len(waypoints_q) - 1):
+        q_start = waypoints_q[idx]
+        q_end = waypoints_q[idx + 1]
+
+        # Estimate path length in task space to determine number of samples
+        t_sample = np.linspace(0, 1, 10)
+        locs_endeff = []
+        for tval in t_sample:
+            qa = q_start * (1 - tval) + q_end * tval
+            plant.SetPositions(plant_context, qa)
+            tf_tot = plant.EvalBodyPoseInWorld(
+                plant_context, plant.GetBodyByName(frame_name)
+            )
+            tf = tf_tot.translation() + tf_tot.GetAsMatrix4()[:3, :3][:, 1] * 0.13
+            locs_endeff.append(tf)
+
+        dists_endeff = [
+            np.linalg.norm(locs_endeff[i] - locs_endeff[i + 1])
+            for i in range(len(locs_endeff) - 1)
+        ]
+        d = np.sum(dists_endeff)
+        num_points = int(densify * d)
+
+        if num_points > 1:
+            t_dense = np.linspace(0, 1, num_points, endpoint=False)
+            for tval in t_dense:
+                dense_waypoints.append(q_start * (1 - tval) + q_end * tval)
+        else:
+            dense_waypoints.append(q_start)
+
+    dense_waypoints.append(waypoints_q[-1])
+    return dense_waypoints
 
 
 def generate_7dof_absolute_urdf(output_path: Path):
@@ -273,6 +320,17 @@ def main():
 
     logging.info("Found path with %s waypoints.", len(plan))
 
+    # Create a Drake plant for kinematics calculations for densification
+    drake_plant = MultibodyPlant(time_step=0.0)
+    drake_parser = Parser(drake_plant)
+    (model_instance,) = drake_parser.AddModels(str(custom_urdf))
+    base_body = drake_plant.GetBodyByName("panda_link0", model_instance)
+    drake_plant.WeldFrames(drake_plant.world_frame(), base_body.body_frame())
+    drake_plant.Finalize()
+
+    plan = densify_waypoints(plan, drake_plant, drake_plant.CreateDefaultContext())
+    logging.info("Densified path with %s waypoints.", len(plan))
+
     # 4. Inflate edges to get convex sets
     options = csdecomp.EizoOptions()
     options.num_particles = 10000
@@ -358,6 +416,14 @@ def main():
     # 6. Render with Headless MuJoCo
     logging.info("Rendering frames with MuJoCo...")
 
+    sphere_geoms = []
+    for i in range(box_voxels.shape[1]):
+        pos = box_voxels[:, i]
+        sphere_geoms.append(
+            f'<geom type="sphere" pos="{pos[0]:.3f} {pos[1]:.3f} {pos[2]:.3f}" size="{voxel_radius}" rgba="1.0 0.0 0.0 0.5" group="1"/>'
+        )
+    voxel_spheres_str = "\n    ".join(sphere_geoms)
+
     mjcf_str = f"""
 <mujoco>
   <include file="{MJCF_PATH}"/>
@@ -365,8 +431,8 @@ def main():
     <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
     <geom type="box" pos="0.8 0.0 -0.05" size="0.6 0.4 0.025" rgba="0.8 0.6 0.4 1" group="1"/>
-    <!-- Voxel Obstacle bounds X:[0.45, 0.75], Y:[-0.2, 0.2], Z:[0.0, 0.45] -> center [0.6, 0.0, 0.225], half-extents [0.15, 0.2, 0.225] -->
-    <geom type="box" pos="0.6 0.0 0.225" size="0.15 0.2 0.225" rgba="1.0 0.0 0.0 0.5" group="1"/>
+    <!-- Voxel Obstacles will be inserted here dynamically -->
+    {voxel_spheres_str}
   </worldbody>
 </mujoco>
 """

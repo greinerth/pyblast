@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from timeit import default_timer
@@ -11,12 +10,14 @@ from typing import Any
 import h5py as h5
 import multiprocess as mp
 import numpy as np
-import pinocchio as pin
-from example_robot_data import load
+from panda_mintime_planning import (
+    PandaDynamics,
+    densify_waypoints,
+    generate_7dof_absolute_urdf,
+    write_mesh_table_urdf,
+)
 from pybezier import BezierCurve, CompositeBezierCurve
-from pydrake.all import HPolyhedron
-from robot_descriptions.panda_description import PACKAGE_PATH as PANDA_PKG
-from robot_descriptions.panda_description import URDF_PATH as PANDA_URDF
+from pydrake.all import HPolyhedron, MultibodyPlant, Parser
 from scipy.integrate import quad, quad_vec
 from scipy.interpolate import BSpline
 from scsplanning.biconvex import biconvex
@@ -32,120 +33,6 @@ except ImportError:
 
 from pyblast.blast import BLAST, BLASTControl
 from pyblast.socp import TimeOptTrajectory
-
-
-def generate_7dof_absolute_urdf(output_path: Path):
-    tree = ET.parse(PANDA_URDF)
-    root = tree.getroot()
-    panda_pkg_path = Path(PANDA_PKG).as_posix()
-    example_data_path = Path(PANDA_PKG).parent.parent.as_posix()
-
-    for joint in root.findall("joint"):
-        if joint.get("name") in ["panda_finger_joint1", "panda_finger_joint2"]:
-            root.remove(joint)
-    for link in root.findall("link"):
-        if link.get("name") in ["panda_leftfinger", "panda_rightfinger"]:
-            root.remove(link)
-
-    for mesh in root.findall(".//mesh"):
-        filename = mesh.get("filename")
-        if filename:
-            if filename.startswith("package://panda_description"):
-                mesh.set(
-                    "filename",
-                    filename.replace("package://panda_description", panda_pkg_path),
-                )
-            elif filename.startswith("package://example-robot-data"):
-                mesh.set(
-                    "filename",
-                    filename.replace("package://example-robot-data", example_data_path),
-                )
-
-    output_path.parent.mkdir(exist_ok=True, parents=True)
-    tree.write(output_path)
-
-
-def write_mesh_table_urdf(scene_dir: Path):
-    obj_content = """v -0.6 -0.4 -0.025
-v 0.6 -0.4 -0.025
-v 0.6 0.4 -0.025
-v -0.6 0.4 -0.025
-v -0.6 -0.4 0.025
-v 0.6 -0.4 0.025
-v 0.6 0.4 0.025
-v -0.6 0.4 0.025
-f 1 2 3
-f 1 3 4
-f 5 7 8
-f 5 6 7
-f 1 6 2
-f 1 5 6
-f 2 7 3
-f 2 6 7
-f 3 8 4
-f 3 7 8
-f 4 5 1
-f 4 8 5
-"""
-    (scene_dir / "table.obj").write_text(obj_content)
-    urdf_content = f"""<?xml version="1.0" ?>
-<robot name="table_top">
-  <link name="table_top_link">
-    <collision>
-      <geometry>
-        <mesh filename="{(scene_dir / "table.obj").as_posix()}"/>
-      </geometry>
-    </collision>
-  </link>
-</robot>
-"""
-    (scene_dir / "table.urdf").write_text(urdf_content)
-
-
-class PandaDynamics:
-    """
-    Standalone Pinocchio-based Dynamics for the Panda to be used by BLAST.
-    """
-
-    def __init__(self):
-        self.robot = load("panda")
-        self.model = self.robot.model
-        self.data = self.robot.data
-
-    def tau(self, q, qd, qdd):
-        q = np.asarray(q[:7], dtype=float)
-        qd = np.asarray(qd[:7], dtype=float)
-        qdd = np.asarray(qdd[:7], dtype=float)
-        qin = np.zeros(9, dtype=float)
-        qdin = np.zeros(9, dtype=float)
-        qddin = np.zeros(9, dtype=float)
-        qin[:7] = q
-        qdin[:7] = qd
-        qddin[:7] = qdd
-        return pin.rnea(self.model, self.data, qin, qdin, qddin)[:7]
-
-    def coriolis(
-        self, q: np.ndarray[float], dq: np.ndarray[float]
-    ) -> np.ndarray[float]:
-        corriolis_plus_gravity = self.tau(q, dq, np.zeros_like(q))
-        return corriolis_plus_gravity - self.gravity(q)
-
-    def inertia(self, q: np.ndarray[float]) -> np.ndarray[float]:
-        out = np.zeros((q.shape[0], q.shape[0]), dtype=float)
-
-        for j in range(out.shape[1]):
-            qin = np.zeros_like(q)
-            qin[j] = 1.0
-            out[:, j] = self.tau(q, np.zeros_like(q), qin)  # [msk]
-
-        return out
-
-    def gravity(self, q: np.ndarray[float]) -> np.ndarray[float]:
-        return self.tau(
-            q,
-            np.zeros_like(q),
-            np.zeros_like(q),
-        )
 
 
 def blast_power(
@@ -208,6 +95,12 @@ def main():
     parser.add_argument(
         "--bezier_degree", type=int, default=7, help="Beziér degree.  [defaults: 7]"
     )
+    parser.add_argument(
+        "--densification",
+        type=int,
+        default=10,
+        help="Densification of waypoints [default: 10]",
+    )
     parser.add_argument("--mproc", type=int, default=8)
     parser.add_argument(
         "--output_dir",
@@ -249,6 +142,7 @@ def main():
     bezier_degree = abs(args.bezier_degree)
     sdot_max = abs(args.sdot_max)
     blast_maxiter = abs(args.blast_maxiter)
+    densification = abs(args.densification)
 
     logging.basicConfig(level=logging.INFO, force=True)
     rng = np.random.default_rng(2606141619)
@@ -302,7 +196,7 @@ def main():
     pl_opts.max_number_planning_attempts = 20
     pl_opts.voxel_padding = 0.01
 
-    drm_planner = csdecomp.DrmPlanner(csd_plant, pl_opts)
+    drm_planner = csdecomp.DrmPlanner(csd_plant, pl_opts, quiet_mode=True)
     drm_path = current_dir / "util" / "panda_rm.map"
     try:
         drm_planner.LoadRoadmap(str(drm_path))
@@ -390,6 +284,13 @@ def main():
         csdecomp_domain,
     )
 
+    # Create a Drake plant for kinematics calculations for densification
+    drake_plant = MultibodyPlant(time_step=0.0)
+    drake_parser = Parser(drake_plant)
+    (model_instance,) = drake_parser.AddModels(str(custom_urdf))
+    base_body = drake_plant.GetBodyByName("panda_link0", model_instance)
+    drake_plant.WeldFrames(drake_plant.world_frame(), base_body.body_frame())
+    drake_plant.Finalize()
     dynamics = PandaDynamics()
 
     blast = BLAST(dynamics, QDD_L, QDD_U, TAU_L, TAU_U)
@@ -426,12 +327,19 @@ def main():
 
             if succ:
                 drm_success_cnt += 1
-
+                plan = densify_waypoints(
+                    plan,
+                    drake_plant,
+                    drake_plant.CreateDefaultContext(),
+                    densify=densification,
+                )
                 hulls_in = []
                 for j in range(len(plan) - 1):
                     q1 = np.array(plan[j], dtype=np.float32)
                     q2 = np.array(plan[j + 1], dtype=np.float32)
-                    poly = edge_inflator.inflateEdge(q1, q2, csd_vox, voxel_radius)
+                    poly = edge_inflator.inflateEdge(
+                        q1, q2, csd_vox, voxel_radius, verbose=False
+                    )
                     cvx_set = np.hstack([poly.A(), -poly.b()[:, None]])
                     hulls_in.append(cvx_set)
 

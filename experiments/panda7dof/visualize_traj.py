@@ -30,7 +30,7 @@ def main() -> None:
         help="Path to the .h5 file containing the trajectory data",
     )
     parser.add_argument(
-        "--trajectory-index",
+        "--experiment-number",
         type=int,
         required=True,
         help="Index of the trajectories to visualize",
@@ -107,18 +107,19 @@ def main() -> None:
     image_dir.mkdir(exist_ok=True)
 
     with h5py.File(args.results_file, "r") as f:
-        trial = f"trial_{args.trajectory_index}"
+        trial = f"trial_{args.experiment_number}"
         if trial not in f:
-            msg = f"Trajectory index {args.trajectory_index} not found in results file."
+            msg = (
+                f"Trajectory index {args.experiment_number} not found in results file."
+            )
             raise ValueError(msg)
-
+        sdot_max = f["sdot_max"][()]
         if "blast_tau" in f[trial]:
             blast_q = f[trial]["blast_q"][:]
             blast_qdd = f[trial]["blast_qdd"][:]
             blast_tau = f[trial]["blast_tau"][:]
             blast_total = f[trial]["blast_time"][()]
             blast_s_dot = f[trial]["blast_s_dot"][:]
-            sdot_max = f[trial]["sdot_max"][()]
 
         if "scp_tau" in f[trial]:
             scp_q = f[trial]["scp_q"][:]
@@ -165,7 +166,7 @@ def main() -> None:
             for j in range(blast_tau.shape[1]):
                 line = ax0[offset].plot(
                     time,
-                    blast_tau[j, :],
+                    blast_tau[:, j],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                 )[0]
@@ -174,7 +175,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=blast_tau[j, :] > TAU_U[j],
+                    where=blast_tau[:, j] > TAU_U[j],
                     color="gray",
                     alpha=0.5,
                     transform=ax0[offset].get_xaxis_transform(),
@@ -184,7 +185,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=blast_tau[j, :] < TAU_L[j],
+                    where=blast_tau[:, j] < TAU_L[j],
                     color="gray",
                     alpha=0.5,
                     transform=ax0[offset].get_xaxis_transform(),
@@ -197,7 +198,7 @@ def main() -> None:
                 )
                 ax0[offset + 1].plot(
                     time,
-                    blast_qdd[j, :],
+                    blast_qdd[:, j],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                     color=line.get_color(),
@@ -206,7 +207,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(blast_qdd[j, :] > QDD_U[j]),
+                    where=(blast_qdd[:, j] > QDD_U[j]),
                     color="gray",
                     alpha=0.5,
                     transform=ax0[offset + 1].get_xaxis_transform(),
@@ -215,7 +216,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(blast_qdd[j, :] < QDD_L[j]),
+                    where=(blast_qdd[:, j] < QDD_L[j]),
                     color="gray",
                     alpha=0.5,
                     transform=ax0[offset + 1].get_xaxis_transform(),
@@ -224,7 +225,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(blast_tau[j, :] < TAU_L[j]),
+                    where=(blast_tau[:, j] < TAU_L[j]),
                     color="gray",
                     alpha=0.5,
                     transform=ax0[offset + 1].get_xaxis_transform(),
@@ -273,7 +274,7 @@ def main() -> None:
             for j in range(scp_tau.shape[1]):
                 scp_line = ax1[0].plot(
                     time,
-                    scp_tau[j, :],
+                    scp_tau[:, j],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                 )[0]
@@ -281,7 +282,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=scp_tau[j, :] > TAU_U[j],
+                    where=scp_tau[:, j] > TAU_U[j],
                     color="gray",
                     alpha=0.5,
                     transform=ax1[0].get_xaxis_transform(),
@@ -290,14 +291,14 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=scp_tau[j, :] < TAU_L[j],
+                    where=scp_tau[:, j] < TAU_L[j],
                     color="gray",
                     alpha=0.5,
                     transform=ax1[0].get_xaxis_transform(),
                 )
                 ax1[1].plot(
                     time,
-                    scp_qdd[j, :],
+                    scp_qdd[:, j],
                     label=f"Joint {j + 1}",
                     linewidth=2.0,
                     color=scp_line.get_color(),
@@ -306,7 +307,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(scp_qdd[j, :] > QDD_U[j]),
+                    where=(scp_qdd[:, j] > QDD_U[j]),
                     color="gray",
                     alpha=0.5,
                     transform=ax1[1].get_xaxis_transform(),
@@ -315,7 +316,7 @@ def main() -> None:
                     time,
                     0,
                     1,
-                    where=(scp_qdd[j, :] < QDD_L[j]),
+                    where=(scp_qdd[:, j] < QDD_L[j]),
                     color="gray",
                     alpha=0.5,
                     transform=ax1[1].get_xaxis_transform(),
@@ -356,18 +357,18 @@ def main() -> None:
 
         if blast_total > 0 and scp_total > 0:
             fig2, ax2 = plt.subplots(
-                1, 1, figsize=(10, 6), num="BLAST vs SCP", sharey=True
+                2, 1, figsize=(10, 6), num="BLAST vs SCP", sharey=True
             )
             time_scp = np.linspace(0.0, scp_total, scp_q.shape[0])
             time_blast = np.linspace(0, blast_total, blast_q.shape[0])
 
             for i in range(blast_tau.shape[1]):
                 line_scp = ax2[0].plot(
-                    time_scp, scp_tau[i, :], label=f"Joint {i + 1}", linewidth=2.0
+                    time_scp, scp_tau[:, i], label=f"Joint {i + 1}", linewidth=2.0
                 )[0]
                 line_blast = ax2[1].plot(
                     time_blast,
-                    blast_tau[i, :],
+                    blast_tau[:, i],
                     label=f"Joint {i + 1}",
                     linewidth=2.0,
                 )[0]
@@ -396,7 +397,7 @@ def main() -> None:
                     time_scp,
                     0,
                     1,
-                    where=(scp_tau[i, :] > TAU_U[i]),
+                    where=(scp_tau[:, i] > TAU_U[i]),
                     color="gray",
                     alpha=0.5,
                     transform=ax2[0].get_xaxis_transform(),
@@ -405,7 +406,7 @@ def main() -> None:
                     time_scp,
                     0,
                     1,
-                    where=(scp_tau[i, :] < TAU_L[i]),
+                    where=(scp_tau[:, i] < TAU_L[i]),
                     color="gray",
                     alpha=0.5,
                     transform=ax2[0].get_xaxis_transform(),
@@ -414,7 +415,7 @@ def main() -> None:
                     time_blast,
                     0,
                     1,
-                    where=(blast_tau[i, :] > TAU_U[i]),
+                    where=(blast_tau[:, i] > TAU_U[i]),
                     color="gray",
                     alpha=0.5,
                     transform=ax2[1].get_xaxis_transform(),
@@ -423,7 +424,7 @@ def main() -> None:
                     time_blast,
                     0,
                     1,
-                    where=(blast_tau[i, :] < TAU_L[i]),
+                    where=(blast_tau[:, i] < TAU_L[i]),
                     color="gray",
                     alpha=0.5,
                     transform=ax2[1].get_xaxis_transform(),

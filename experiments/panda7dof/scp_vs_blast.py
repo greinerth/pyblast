@@ -486,7 +486,7 @@ def main():
                     )
                     dt_scp = default_timer() - dt0
                 except Exception as e:
-                    logging.info(e)
+                    logging.info("SCP failed on trial %s: %s", i, e)
                 else:
                     scp_success_cnt += 1
                     times = np.linspace(scp.initial_time, scp.final_time, n_points)

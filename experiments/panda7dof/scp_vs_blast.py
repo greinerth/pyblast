@@ -71,8 +71,16 @@ def scp_path_length(t: float, bezier: BezierCurve) -> float:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--n_configs", type=int, default=1000)
-    parser.add_argument("--n_trials", type=int, default=1000)
+
+    parser.add_argument(
+        "--n_trials", type=int, default=1000, help="Number of trials [defaults: 1000]"
+    )
+    parser.add_argument(
+        "--ttimeout",
+        type=float,
+        default=100.0,
+        help="Time when trajectory is classified as infeasible [defaults 100 s]",
+    )
     parser.add_argument(
         "--sdot_max",
         type=float,
@@ -137,6 +145,7 @@ def main():
     gamma_2 = abs(args.gamma_2)
     gamma_3 = abs(args.gamma_3)
     gamma_4 = abs(args.gamma_4)
+    timeout = abs(args.ttimeout)
     n_points = abs(args.n_points)
     bspline_degree = abs(args.bspline_degree)
     bezier_degree = abs(args.bezier_degree)
@@ -396,75 +405,78 @@ def main():
                 except Exception as e:
                     logging.info("SCP failed on trial %s: %s", i, e)
                 else:
-                    scp_success_cnt += 1
-                    times = np.linspace(scp.initial_time, scp.final_time, n_points)
                     bezier_time = scp.final_time - scp.initial_time
-                    scp_energy = np.zeros(
-                        7,
-                    )
-                    for curve in scp.curves:
-                        scp_energy += quad_vec(
-                            scp_power,
-                            curve.initial_time,
-                            curve.final_time,
-                            # workers=args.mproc,
-                            args=(curve, dynamics),
-                        )[0]
+                    times = np.linspace(scp.initial_time, scp.final_time, n_points)
+                    if bezier_time <= timeout:
+                        scp_success_cnt += 1
+                        scp_energy = np.zeros(
+                            7,
+                        )
+                        for curve in scp.curves:
+                            scp_energy += quad_vec(
+                                scp_power,
+                                curve.initial_time,
+                                curve.final_time,
+                                # workers=args.mproc,
+                                args=(curve, dynamics),
+                            )[0]
 
-                    scp_actuation_energy = np.sum(scp_energy)
-                    scp_length = 0.0
-                    with mp.Pool(args.mproc) as pool:
-                        for res in pool.imap_unordered(
-                            lambda args: quad(
-                                scp_path_length,
-                                args[0],
-                                args[1],
-                                args=(args[2],),
-                            )[0],
-                            (
-                                (curve.initial_time, curve.final_time, curve)
-                                for curve in scp.curves
-                            ),
-                        ):
-                            scp_length += res
+                        scp_actuation_energy = np.sum(scp_energy)
+                        scp_length = 0.0
+                        with mp.Pool(args.mproc) as pool:
+                            for res in pool.imap_unordered(
+                                lambda args: quad(
+                                    scp_path_length,
+                                    args[0],
+                                    args[1],
+                                    args=(args[2],),
+                                )[0],
+                                (
+                                    (curve.initial_time, curve.final_time, curve)
+                                    for curve in scp.curves
+                                ),
+                            ):
+                                scp_length += res
 
-                    scp_qd = scp.derivative()
-                    scp_qdd = scp_qd.derivative()
-                    scp_path_energy = scp_qd.squared_l2_norm()
-                    ctrl_points = [curve.points for curve in scp.curves]
-                    ctrl_points = np.concatenate(ctrl_points, axis=0)
-                    scp_hausdorff = compute_hausdorff_distance(
-                        hulls_in, ctrl_points, solver="MOSEK"
-                    )
+                        scp_qd = scp.derivative()
+                        scp_qdd = scp_qd.derivative()
+                        scp_path_energy = scp_qd.squared_l2_norm()
+                        ctrl_points = [curve.points for curve in scp.curves]
+                        ctrl_points = np.concatenate(ctrl_points, axis=0)
+                        scp_hausdorff = compute_hausdorff_distance(
+                            hulls_in, ctrl_points, solver="MOSEK"
+                        )
 
-                    _q = np.array([scp(t) for t in times], dtype=float)
-                    _qd = np.array([scp_qd(t) for t in times], dtype=float)
-                    _qdd = np.array([scp_qdd(t) for t in times], dtype=float)
+                        _q = np.array([scp(t) for t in times], dtype=float)
+                        _qd = np.array([scp_qd(t) for t in times], dtype=float)
+                        _qdd = np.array([scp_qdd(t) for t in times], dtype=float)
 
-                    scp_tau = np.array(
-                        [
-                            dynamics.tau(_q[i], _qd[i], _qdd[i])
-                            for i in range(times.shape[0])
-                        ]
-                    )
-                    grp.create_dataset("scp_q", data=_q)
-                    grp.create_dataset("scp_qd", data=_qd)
-                    grp.create_dataset("scp_qdd", data=_qdd)
-                    grp.create_dataset("scp_tau", data=scp_tau)
-                    grp.create_dataset("scp_time", data=bezier_time)
-                    grp.create_dataset(
-                        "scp_path_energy",
-                        data=scp_path_energy,
-                    )
+                        scp_tau = np.array(
+                            [
+                                dynamics.tau(_q[i], _qd[i], _qdd[i])
+                                for i in range(times.shape[0])
+                            ]
+                        )
+                        grp.create_dataset("scp_q", data=_q)
+                        grp.create_dataset("scp_qd", data=_qd)
+                        grp.create_dataset("scp_qdd", data=_qdd)
+                        grp.create_dataset("scp_tau", data=scp_tau)
+                        grp.create_dataset("scp_time", data=bezier_time)
+                        grp.create_dataset(
+                            "scp_path_energy",
+                            data=scp_path_energy,
+                        )
 
-                    grp.create_dataset(
-                        "scp_actuation_energy",
-                        data=scp_actuation_energy,
-                    )
-                    grp.create_dataset("scp_path_length", data=scp_length)
-                    grp.create_dataset("dt_scp", data=dt_scp)
-                    grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
-                    grp.create_dataset("scp_nctrl_points", data=ctrl_points.shape[0])
+                        grp.create_dataset(
+                            "scp_actuation_energy",
+                            data=scp_actuation_energy,
+                        )
+                        grp.create_dataset("scp_path_length", data=scp_length)
+                        grp.create_dataset("dt_scp", data=dt_scp)
+                        grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
+                        grp.create_dataset(
+                            "scp_nctrl_points", data=ctrl_points.shape[0]
+                        )
 
                 try:
                     t1 = default_timer()
@@ -485,82 +497,85 @@ def main():
                 except Exception as e:
                     logging.info("BLAST failed on trial %s: %s", i, e)
                 else:
-                    blast_success_cnt += 1
-                    blast_ctrl = BLASTControl(topt, spp_opt)
-                    bspline = spp_opt.get_b_spline()
                     t_blast = topt.time
+                    if t_blast <= timeout:
+                        blast_success_cnt += 1
+                        blast_ctrl = BLASTControl(topt, spp_opt)
+                        bspline = spp_opt.get_b_spline()
 
-                    s_socp = topt.s
-                    blast_t_opt_trajectory = TimeOptTrajectory(topt.b, topt.a, s_socp)
-                    blast_path_energy = spp_opt.compute_path_energy(
-                        blast_t_opt_trajectory.evaluate
-                    )
+                        s_socp = topt.s
+                        blast_t_opt_trajectory = TimeOptTrajectory(
+                            topt.b, topt.a, s_socp
+                        )
+                        blast_path_energy = spp_opt.compute_path_energy(
+                            blast_t_opt_trajectory.evaluate
+                        )
 
-                    _blast_power = np.zeros(7)
-                    for j in range(s_socp.shape[0] - 1):
-                        _blast_power += quad_vec(
-                            blast_power,
-                            s_socp[j],
-                            s_socp[j + 1],
-                            args=(blast_ctrl, dynamics),
-                        )[0]
-                    blast_actuation_energy = np.sum(_blast_power)
-
-                    blast_length = 0.0
-                    with mp.Pool(args.mproc) as pool:
-
-                        def integrate(args: list[Any]) -> float:
-                            return quad(
-                                blast_path_length,
-                                args[0],
-                                args[1],
-                                args=(args[2],),
+                        _blast_power = np.zeros(7)
+                        for j in range(s_socp.shape[0] - 1):
+                            _blast_power += quad_vec(
+                                blast_power,
+                                s_socp[j],
+                                s_socp[j + 1],
+                                args=(blast_ctrl, dynamics),
                             )[0]
+                        blast_actuation_energy = np.sum(_blast_power)
 
-                        for res in pool.imap_unordered(
-                            integrate,
-                            (
-                                (s_socp[j], s_socp[j + 1], bspline)
-                                for j in range(s_socp.shape[0] - 1)
+                        blast_length = 0.0
+                        with mp.Pool(args.mproc) as pool:
+
+                            def integrate(args: list[Any]) -> float:
+                                return quad(
+                                    blast_path_length,
+                                    args[0],
+                                    args[1],
+                                    args=(args[2],),
+                                )[0]
+
+                            for res in pool.imap_unordered(
+                                integrate,
+                                (
+                                    (s_socp[j], s_socp[j + 1], bspline)
+                                    for j in range(s_socp.shape[0] - 1)
+                                ),
+                            ):
+                                blast_length += res
+                        blast_hausdorff = compute_hausdorff_distance(
+                            hulls_in, spp_opt.control_points, solver="MOSEK"
+                        )
+
+                        blast_q = blast_ctrl.q(np.linspace(0, 1.0, n_points))[:, :7]
+                        blast_qd = blast_ctrl.qd(np.linspace(0, 1.0, n_points))[:, :7]
+                        blast_qdd = blast_ctrl.qdd(np.linspace(0, 1.0, n_points))[:, :7]
+                        blast_tau = np.array(
+                            [
+                                dynamics.tau(blast_q[i], blast_qd[i], blast_qdd[i])
+                                for i in range(blast_q.shape[0])
+                            ]
+                        )
+                        grp.create_dataset("blast_q", data=blast_q)
+                        grp.create_dataset("blast_qd", data=blast_qd)
+                        grp.create_dataset("blast_qdd", data=blast_qdd)
+                        grp.create_dataset("blast_tau", data=blast_tau)
+                        grp.create_dataset("blast_time", data=t_blast)
+                        grp.create_dataset("blast_path_energy", data=blast_path_energy)
+                        grp.create_dataset(
+                            "blast_s_dot",
+                            data=np.sqrt(
+                                blast_t_opt_trajectory.evaluate(
+                                    np.linspace(0, 1.0, n_points)
+                                )
                             ),
-                        ):
-                            blast_length += res
-                    blast_hausdorff = compute_hausdorff_distance(
-                        hulls_in, spp_opt.control_points, solver="MOSEK"
-                    )
-
-                    blast_q = blast_ctrl.q(np.linspace(0, 1.0, n_points))[:, :7]
-                    blast_qd = blast_ctrl.qd(np.linspace(0, 1.0, n_points))[:, :7]
-                    blast_qdd = blast_ctrl.qdd(np.linspace(0, 1.0, n_points))[:, :7]
-                    blast_tau = np.array(
-                        [
-                            dynamics.tau(blast_q[i], blast_qd[i], blast_qdd[i])
-                            for i in range(blast_q.shape[0])
-                        ]
-                    )
-                    grp.create_dataset("blast_q", data=blast_q)
-                    grp.create_dataset("blast_qd", data=blast_qd)
-                    grp.create_dataset("blast_qdd", data=blast_qdd)
-                    grp.create_dataset("blast_tau", data=blast_tau)
-                    grp.create_dataset("blast_time", data=t_blast)
-                    grp.create_dataset("blast_path_energy", data=blast_path_energy)
-                    grp.create_dataset(
-                        "blast_s_dot",
-                        data=np.sqrt(
-                            blast_t_opt_trajectory.evaluate(
-                                np.linspace(0, 1.0, n_points)
-                            )
-                        ),
-                    )
-                    grp.create_dataset(
-                        "blast_actuation_energy", data=blast_actuation_energy
-                    )
-                    grp.create_dataset("blast_path_length", data=blast_length)
-                    grp.create_dataset("dt_blast", data=dt_blast)
-                    grp.create_dataset(
-                        "blast_nctrl_points", data=spp_opt.control_points.shape[0]
-                    )
-                    grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
+                        )
+                        grp.create_dataset(
+                            "blast_actuation_energy", data=blast_actuation_energy
+                        )
+                        grp.create_dataset("blast_path_length", data=blast_length)
+                        grp.create_dataset("dt_blast", data=dt_blast)
+                        grp.create_dataset(
+                            "blast_nctrl_points", data=spp_opt.control_points.shape[0]
+                        )
+                        grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
 
         h5f.create_dataset("drm_trials", data=drm_success_cnt, dtype=np.uint32)
         h5f.create_dataset("blast_trials", data=blast_success_cnt, dtype=np.uint32)

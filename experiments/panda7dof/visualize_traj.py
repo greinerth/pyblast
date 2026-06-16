@@ -523,7 +523,7 @@ def main() -> None:
                 scp_qdd_msk_low = scp_qdd[:, i] < QDD_L[i]
 
                 line_scp = ax3[0].plot(
-                    time_scp, scp_qdd[:, i], label=f"Joint {i + 1}", linewidth=2.06
+                    time_scp, scp_qdd[:, i], label=f"Joint {i + 1}", linewidth=2.0
                 )[0]
                 line_blast = ax3[1].plot(
                     time_blast,

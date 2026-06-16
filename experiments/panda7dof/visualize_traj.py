@@ -85,6 +85,9 @@ def main() -> None:
     mjcf_str = f"""
 <mujoco>
   <include file="{MJCF_PATH}"/>
+  <asset>
+    <texture name="skybox" type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="100" height="100"/>
+  </asset>
   <worldbody>
     <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
@@ -106,12 +109,18 @@ def main() -> None:
     model.vis.global_.offheight = 1080
     data = mujoco.MjData(model)
     renderer = mujoco.Renderer(model, height=1080, width=1920)
+    # renderer.scene.background_rgba[:] = [1.0, 1.0, 1.0, 1.0]
     camera = mujoco.MjvCamera()
+    # model.vis.rgba_builtin[0] = [1.0, 1.0, 1.0, 1.0]  # Set skybox color to white
     camera.lookat[:] = [0.3, 0.0, 0.5]
     camera.distance = 4.5
     camera.azimuth = 135
     camera.elevation = -20
     scene_option = mujoco.MjvOption()
+
+    # Disable the skybox to use the plain background color
+    scene_option.flags[mujoco.mjtVisFlag.mjVIS_SKIN] = 0
+
     # Only render high-res visual meshes (groups 0-2) to prevent overlapping Z-fighting with collision shapes
     for group_idx in range(3):
         scene_option.geomgroup[group_idx] = 1

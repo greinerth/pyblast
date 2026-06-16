@@ -155,27 +155,39 @@ def main() -> None:
         if blast_q is not None:
             path = image_dir / trial / "BLAST"
             path.mkdir(exist_ok=True, parents=True)
+            _ghost_img = np.zeros((1080, 1920, 3), dtype=np.float32)
 
             for i, idx in enumerate(indices):
                 q = blast_q[idx][:7]
                 data.qpos[:7] = q
                 mujoco.mj_forward(model, data)
                 renderer.update_scene(data, camera=camera, scene_option=scene_option)
-                Image.fromarray(renderer.render()).save(
-                    path / f"panda_frame_{i:04d}.png"
+                rendered_img = renderer.render()
+                _ghost_img[:] += (
+                    rendered_img.astype(np.float32) / 255.0 / float(args.n_images)
                 )
+                Image.fromarray(rendered_img).save(path / f"panda_frame_{i:04d}.png")
+            ghost_img = Image.fromarray((_ghost_img * 255).astype(np.uint8))
+            ghost_img.save(path / "ghost_image.png")
 
         if scp_q is not None:
             path = image_dir / trial / "SCP"
             path.mkdir(exist_ok=True, parents=True)
+            _ghost_img = np.zeros((1080, 1920, 3), dtype=np.float32)
+
             for i, idx in enumerate(indices):
                 q = scp_q[idx][:7]
                 data.qpos[:7] = q
                 mujoco.mj_forward(model, data)
                 renderer.update_scene(data, camera=camera, scene_option=scene_option)
-                Image.fromarray(renderer.render()).save(
-                    path / f"panda_frame_{i:04d}.png"
+                rendered_img = renderer.render()
+                _ghost_img[:] += (rendered_img.astype(np.float32) / 255.0) / float(
+                    args.n_images
                 )
+
+                Image.fromarray(rendered_img).save(path / f"panda_frame_{i:04d}.png")
+            ghost_img = Image.fromarray((_ghost_img * 255).astype(np.uint8))
+            ghost_img.save(path / "ghost_image.png")
 
         if blast_total > 0:
             time = np.linspace(0, blast_total, blast_q.shape[0])

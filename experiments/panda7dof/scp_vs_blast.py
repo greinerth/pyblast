@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 from datetime import datetime
+from itertools import combinations
 from pathlib import Path
 from timeit import default_timer
 from typing import Any
@@ -208,7 +209,7 @@ def main():
     pl_opts.try_shortcutting = True
     pl_opts.online_edge_step_size = 0.01
     pl_opts.max_number_planning_attempts = 20
-    pl_opts.voxel_padding = 0.01
+    pl_opts.voxel_padding = 0.05
 
     drm_planner = csdecomp.DrmPlanner(csd_plant, pl_opts, quiet_mode=True)
     drm_path = current_dir / "util" / "panda_rm.map"
@@ -246,8 +247,9 @@ def main():
     # Fixed downward orientation for the end-effector
     rot_down = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=np.float32)
 
-    pbar = tqdm(total=args.n_trials, desc="Finding valid IK pairs")
-    while len(cstart) < args.n_trials:
+    nprobes = int(np.ceil(0.5 + np.sqrt(0.25 + 2.0 * args.n_trials)))
+    pbar = tqdm(total=nprobes, desc="Finding valid IK pairs")
+    while len(cstart) < nprobes:
         spose = np.eye(4, dtype=np.float32)
         spose[:3, :3] = rot_down
         spose[:3, 3] = [
@@ -264,13 +266,28 @@ def main():
             rng.uniform(0.1, 0.2),
         ]
 
-        scands = drm_planner.GetClosestNonCollidingConfigurationsByPose(spose, 20, 0.2)
-        gcands = drm_planner.GetClosestNonCollidingConfigurationsByPose(gpose, 20, 0.2)
+        scands = drm_planner.GetClosestNonCollidingConfigurationsByPose(spose, 10, 0.2)
+        gcands = drm_planner.GetClosestNonCollidingConfigurationsByPose(gpose, 10, 0.2)
 
         if scands and gcands:
-            cstart.append(np.array(scands[0][:7], dtype=np.float32))
-            cgoal.append(np.array(gcands[0][:7], dtype=np.float32))
-            pbar.update(1)
+            succ = False
+            for sc in scands:
+                start_config = np.array(sc[:7], dtype=np.float32)
+                for gc in gcands:
+                    goal_config = np.array(gc[:7], dtype=np.float32)
+                    try:
+                        succ, plan = drm_planner.Plan(
+                            start_config, goal_config, csd_vox, voxel_radius
+                        )
+                        if succ:
+                            cstart.append(start_config)
+                            cgoal.append(goal_config)
+                            pbar.update(1)
+                            break
+                    except RuntimeError:
+                        pass
+                if succ:
+                    break
     pbar.close()
 
     cstart = np.array(cstart)
@@ -305,6 +322,8 @@ def main():
     base_body = drake_plant.GetBodyByName("panda_link0", model_instance)
     drake_plant.WeldFrames(drake_plant.world_frame(), base_body.body_frame())
     drake_plant.Finalize()
+    drake_plant_context = drake_plant.CreateDefaultContext()
+
     dynamics = PandaDynamics()
 
     blast = BLAST(dynamics, QDD_L, QDD_U, TAU_L, TAU_U)
@@ -324,13 +343,13 @@ def main():
         h5f.create_dataset("gamma_3", data=gamma_3)
         h5f.create_dataset("gamma_4", data=gamma_4)
 
-        for i in tqdm(
-            range(cstart.shape[0]),
+        for i, (start, goal) in tqdm(
+            enumerate(combinations(range(cstart.shape[0]), 2)),
             desc="Compute trajectories",
-            total=cstart.shape[0],
+            total=cstart.shape[0] * (cstart.shape[0] - 1) // 2,
         ):
-            start_config = cstart[i]
-            goal_config = cgoal[i]
+            start_config = cstart[start]
+            goal_config = cgoal[goal]
 
             try:
                 succ, plan = drm_planner.Plan(
@@ -344,7 +363,7 @@ def main():
                 plan = densify_waypoints(
                     plan,
                     drake_plant,
-                    drake_plant.CreateDefaultContext(),
+                    drake_plant_context,
                     densify=densification,
                 )
                 hulls_in = []

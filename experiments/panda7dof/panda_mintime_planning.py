@@ -37,7 +37,7 @@ def densify_waypoints(
     waypoints_q: list[np.ndarray],
     plant: MultibodyPlant,
     plant_context: Context,
-    frame_name: str = "panda_link8",
+    frame_name: str = "panda_hand",
     densify: int = 5,
 ):
     # dists = []

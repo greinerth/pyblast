@@ -67,20 +67,21 @@ def main() -> None:
     blast_tau = None
     scp_tau = None
 
-    xx, yy, zz = np.meshgrid(
-        np.linspace(0.45, 0.75, 13),
-        np.linspace(-0.2, 0.2, 17),
-        np.linspace(0.0, 0.45, 19),
-    )
-    box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
-    voxel_radius = 0.05
-    sphere_geoms = []
-    for i in range(box_voxels.shape[1]):
-        pos = box_voxels[:, i]
-        sphere_geoms.append(
-            f'<geom type="sphere" pos="{pos[0]:.3f} {pos[1]:.3f} {pos[2]:.3f}" size="{voxel_radius}" rgba="1.0 0.0 0.0 0.0125" group="1"/>'
-        )
-    voxel_spheres_str = "\n    ".join(sphere_geoms)
+    # xx, yy, zz = np.meshgrid(
+    #     np.linspace(0.45, 0.75, 13),
+    #     np.linspace(-0.2, 0.2, 17),
+    #     np.linspace(0.0, 0.45, 19),
+    # )
+    # box_voxels = np.vstack([xx.ravel(), yy.ravel(), zz.ravel()]).astype(np.float32)
+    # voxel_radius = 0.05
+    # sphere_geoms = []
+    # for i in range(box_voxels.shape[1]):
+    #     pos = box_voxels[:, i]
+    #     sphere_geoms.append(
+    #         f'<geom type="sphere" pos="{pos[0]:.3f} {pos[1]:.3f} {pos[2]:.3f}" size="{voxel_radius}" rgba="0.0 1.0 1.0 0.0125" group="1"/>'
+    #     )
+    # voxel_spheres_str = "\n    ".join(sphere_geoms)
+    # box_col = f"""{<geom type="box" pos="0.6 0.0 0.225" size="0.15 0.2 0.225" rgba="0.0 1.0 1.0 0.25" group="1"/>}"""
 
     mjcf_str = f"""
 <mujoco>
@@ -89,11 +90,10 @@ def main() -> None:
     <texture name="skybox" type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="100" height="100"/>
   </asset>
   <worldbody>
-    <light directional="true" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2" pos="0 0 5" dir="0 0 -1" castshadow="false"/>
     <!-- Table (1.2m x 0.8m x 0.05m -> half-extents 0.6 0.4 0.025) -->
     <geom type="box" pos="0.8 0.0 -0.05" size="0.6 0.4 0.025" rgba="0.8 0.6 0.4 1" group="1"/>
     <!-- Voxel Obstacles will be inserted here dynamically -->
-    {voxel_spheres_str}
+    <geom type="box" pos="0.6 0.0 0.225" size="0.15 0.2 0.225" rgba="0.0 1.0 1.0 0.25" group="1"/>
   </worldbody>
 </mujoco>
 """
@@ -120,6 +120,7 @@ def main() -> None:
 
     # Disable the skybox to use the plain background color
     scene_option.flags[mujoco.mjtVisFlag.mjVIS_SKIN] = 0
+    # scene_option.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = 0
 
     # Only render high-res visual meshes (groups 0-2) to prevent overlapping Z-fighting with collision shapes
     for group_idx in range(3):
@@ -151,8 +152,8 @@ def main() -> None:
             scp_tau = f[trial]["scp_tau"][:]
             scp_total = f[trial]["scp_time"][()]
 
-        indices = np.linspace(0, blast_q.shape[0] - 1, args.n_images, dtype=int)
         if blast_q is not None:
+            indices = np.linspace(0, blast_q.shape[0] - 1, args.n_images, dtype=int)
             path = image_dir / trial / "BLAST"
             path.mkdir(exist_ok=True, parents=True)
             _ghost_img = np.zeros((1080, 1920, 3), dtype=np.float32)
@@ -171,6 +172,7 @@ def main() -> None:
             ghost_img.save(path / "ghost_image.png")
 
         if scp_q is not None:
+            indices = np.linspace(0, scp_q.shape[0] - 1, args.n_images, dtype=int)
             path = image_dir / trial / "SCP"
             path.mkdir(exist_ok=True, parents=True)
             _ghost_img = np.zeros((1080, 1920, 3), dtype=np.float32)

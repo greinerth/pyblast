@@ -142,7 +142,7 @@ if __name__ == "__main__":
             [
                 0.0,
                 0.0,
-                0.4,
+                0.0,
             ]
         )  # Centered workspace suited for the full reach of the Panda
         rm_opts.max_task_space_distance_between_nodes = 0.85
@@ -153,7 +153,7 @@ if __name__ == "__main__":
 
         logging.info("Sampling configurations...")
         configs = csdecomp.UniformSampleInHPolyhedraCuda(
-            [domain], domain.ChebyshevCenter().reshape(-1, 1), 8000, 100
+            [domain], domain.ChebyshevCenter().reshape(-1, 1), 16000, 100
         )[0]
 
         links = kt.get_links()
@@ -163,7 +163,7 @@ if __name__ == "__main__":
             logging.info(" - %s", link.name)
 
         # Standard EE-frame for Franka URDFs
-        ee_link_name = "panda::panda_link8"
+        ee_link_name = "panda::panda_hand"
 
         rm_builder = csdecomp.RoadmapBuilder(csd_plant, ee_link_name, rm_opts)
         rm_builder.add_nodes_manual(configs)

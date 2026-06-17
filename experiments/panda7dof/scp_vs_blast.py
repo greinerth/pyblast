@@ -73,7 +73,7 @@ def main():
     parser = argparse.ArgumentParser()
 
     parser.add_argument(
-        "--n_trials", type=int, default=1000, help="Number of trials [defaults: 1000]"
+        "--n-trials", type=int, default=1000, help="Number of trials [defaults: 1000]"
     )
     parser.add_argument(
         "--ttimeout",
@@ -82,26 +82,31 @@ def main():
         help="Time when trajectory is classified as infeasible [defaults 100 s]",
     )
     parser.add_argument(
-        "--sdot_max",
+        "--sdot-max",
         type=float,
         default=0.25,
         help="Maximum path velocity for BLAST trajectories. [default: 0.25]",
     )
     parser.add_argument(
-        "--blast_maxiter",
+        "--blast-maxiter",
         type=int,
         default=100,
         help="Maximum number of BLAST iterations. [default: 100]",
     )
     parser.add_argument(
-        "--bspline_degree",
+        "--bspline-degree",
         type=int,
         default=3,
         help="Degree of the B-spline used in BLAST. [default: 3]",
     )
-    parser.add_argument("--n_points", type=int, default=1024)
     parser.add_argument(
-        "--bezier_degree", type=int, default=7, help="Beziér degree.  [defaults: 7]"
+        "--n-points",
+        type=int,
+        default=1024,
+        help="Number of sample points for q, qd, qdd, tau. [default: 1024]",
+    )
+    parser.add_argument(
+        "--bezier-degree", type=int, default=7, help="Beziér degree.  [defaults: 7]"
     )
     parser.add_argument(
         "--densification",
@@ -111,7 +116,7 @@ def main():
     )
     parser.add_argument("--mproc", type=int, default=8)
     parser.add_argument(
-        "--output_dir",
+        "--output-dir",
         type=str,
         default="results/scp_vs_blast",
     )
@@ -248,7 +253,7 @@ def main():
         spose[:3, 3] = [
             rng.uniform(0.4, 0.7),
             rng.uniform(0.25, 0.45),
-            rng.uniform(0.1, 0.4),
+            rng.uniform(0.1, 0.2),
         ]
 
         gpose = np.eye(4, dtype=np.float32)
@@ -256,7 +261,7 @@ def main():
         gpose[:3, 3] = [
             rng.uniform(0.4, 0.7),
             rng.uniform(-0.45, -0.25),
-            rng.uniform(0.1, 0.4),
+            rng.uniform(0.1, 0.2),
         ]
 
         scands = drm_planner.GetClosestNonCollidingConfigurationsByPose(spose, 20, 0.2)

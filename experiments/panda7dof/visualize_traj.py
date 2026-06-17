@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import scienceplots  # noqa: F401
 from PIL import Image
-from util.defs import QDD_L, QDD_U, TAU_L, TAU_U
+from util.defs import QD_L, QD_U, QDD_L, QDD_U, TAU_L, TAU_U
 
 try:
     import mujoco
@@ -18,6 +18,59 @@ try:
 except ImportError:
     logging.warning(
         "mujoco or robot_descriptions not installed. Visualizations will fail."
+    )
+
+
+def plot_metric(
+    ax: plt.Axes,
+    time: np.ndarray,
+    signal: np.ndarray,
+    lower_limit: np.ndarray,
+    upper_limit: np.ndarray,
+    y_label: str,
+    title: str = "",
+    x_label: str = "Time [s]",
+) -> None:
+    for j in range(signal.shape[1]):
+        sig = signal[:, j]
+        lim_u = upper_limit[j]
+        lim_l = lower_limit[j]
+
+        msk_high = sig > lim_u
+        msk_low = sig < lim_l
+
+        line = ax.plot(time, sig, label=f"Joint {j + 1}", linewidth=2.0)[0]
+        color = line.get_color()
+
+        ax.fill_between(
+            time, sig, lim_u, where=msk_high, color=color, alpha=0.5, interpolate=True
+        )
+        ax.fill_between(
+            time, sig, lim_l, where=msk_low, color=color, alpha=0.5, interpolate=True
+        )
+
+        if np.any(msk_low) or np.any(msk_high):
+            ax.axhline(lim_l, color=color, linestyle="--", linewidth=2.0)
+            ax.axhline(lim_u, color=color, linestyle="--", linewidth=2.0)
+
+    if title:
+        ax.set_title(title)
+    ax.set_ylabel(y_label, fontsize=15)
+    if x_label:
+        ax.set_xlabel(x_label, fontsize=15)
+    ax.grid()
+
+
+def add_common_legend(ax: plt.Axes) -> None:
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(
+        handles,
+        labels,
+        loc="upper left",
+        frameon=True,
+        framealpha=1.0,
+        facecolor="white",
+        edgecolor="black",
     )
 
 
@@ -61,8 +114,10 @@ def main() -> None:
     blast_s_dot = None
     sdot_max = None
     blast_q = None
+    blast_qd = None
     blast_qdd = None
     scp_q = None
+    scp_qd = None
     scp_qdd = None
     blast_tau = None
     scp_tau = None
@@ -141,6 +196,7 @@ def main() -> None:
         sdot_max = f["sdot_max"][()]
         if "blast_tau" in f[trial]:
             blast_q = f[trial]["blast_q"][:]
+            blast_qd = f[trial]["blast_qd"][:]
             blast_qdd = f[trial]["blast_qdd"][:]
             blast_tau = f[trial]["blast_tau"][:]
             blast_total = f[trial]["blast_time"][()]
@@ -148,6 +204,7 @@ def main() -> None:
 
         if "scp_tau" in f[trial]:
             scp_q = f[trial]["scp_q"][:]
+            scp_qd = f[trial]["scp_qd"][:]
             scp_qdd = f[trial]["scp_qdd"][:]
             scp_tau = f[trial]["scp_tau"][:]
             scp_total = f[trial]["scp_time"][()]
@@ -201,90 +258,23 @@ def main() -> None:
             )
             offset = int(args.show_path_velocity)
 
-            for j in range(blast_tau.shape[1]):
-                tau_msk_high = blast_tau[:, j] > TAU_U[j]
-                tau_msk_low = blast_tau[:, j] < TAU_L[j]
-                qdd_msk_low = blast_qdd[:, j] < QDD_L[j]
-                qdd_msk_high = blast_qdd[:, j] > QDD_U[j]
-
-                line = ax0[offset].plot(
-                    time,
-                    blast_tau[:, j],
-                    label=f"Joint {j + 1}",
-                    linewidth=2.0,
-                )[0]
-
-                ax0[offset].fill_between(
-                    time,
-                    blast_tau[:, j],
-                    TAU_U[j],
-                    where=tau_msk_high,
-                    color=line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-
-                ax0[offset].fill_between(
-                    time,
-                    blast_tau[:, j],
-                    TAU_L[j],
-                    where=tau_msk_low,
-                    color=line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax0[offset + 1].plot(
-                    time,
-                    blast_qdd[:, j],
-                    label=f"Joint {j + 1}",
-                    linewidth=2.0,
-                    color=line.get_color(),
-                )
-                ax0[offset + 1].fill_between(
-                    time,
-                    blast_qdd[:, j],
-                    QDD_U[j],
-                    where=(blast_qdd[:, j] > QDD_U[j]),
-                    color=line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax0[offset + 1].fill_between(
-                    time,
-                    blast_qdd[:, j],
-                    QDD_L[j],
-                    where=(blast_qdd[:, j] < QDD_L[j]),
-                    color=line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                qdd_violation = np.any(qdd_msk_low) | np.any(qdd_msk_high)
-                tau_violation = np.any(tau_msk_low) | np.any(tau_msk_high)
-
-                if tau_violation:
-                    ax0[offset].axhline(
-                        TAU_L[j], color=line.get_color(), linestyle="--", linewidth=2.0
-                    )
-                    ax0[offset].axhline(
-                        TAU_U[j], color=line.get_color(), linestyle="--", linewidth=2.0
-                    )
-
-                if qdd_violation:
-                    ax0[offset + 1].axhline(
-                        QDD_U[j], color=line.get_color(), linestyle="--", linewidth=2.0
-                    )
-                    ax0[offset + 1].axhline(
-                        QDD_L[j], color=line.get_color(), linestyle="--", linewidth=2.0
-                    )
-
-            ax0[offset].set_xlabel("Time [s]", fontsize=15)
-            ax0[offset].set_ylabel("Torque [Nm]", fontsize=15)
-            ax0[offset].grid()
-            ax0[offset + 1].set_xlabel("Time [s]", fontsize=15)
-            ax0[offset + 1].set_ylabel(
-                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
+            plot_metric(
+                ax0[offset],
+                time,
+                blast_tau,
+                TAU_L,
+                TAU_U,
+                "Torque [Nm]",
             )
-            ax0[offset + 1].grid()
+            plot_metric(
+                ax0[offset + 1],
+                time,
+                blast_qdd,
+                QDD_L,
+                QDD_U,
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
+            )
+
             if args.show_path_velocity:
                 svals = np.linspace(0, 1, blast_s_dot.shape[0])
                 ax0[0].plot(svals, blast_s_dot, color="black", linewidth=2.0)
@@ -293,129 +283,24 @@ def main() -> None:
                 ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
                 ax0[0].grid()
 
-            handles, labels = ax0[offset].get_legend_handles_labels()
-            ax0[offset].legend(
-                handles,
-                labels,
-                loc="upper left",
-                frameon=True,
-                framealpha=1.0,
-                facecolor="white",
-                edgecolor="black",
-                # borderaxespad=0.0,
-                # bbox_to_anchor=(0.5, -0.3),
-                # ncol=4,
-            )
+            add_common_legend(ax0[offset])
             fig0.tight_layout()
 
         if scp_total > 0:
             time = np.linspace(0, scp_total, scp_q.shape[0])
             fig1, ax1 = plt.subplots(2, 1, figsize=(10, 6), num="SCP Joint Efforts")
-            for j in range(scp_tau.shape[1]):
-                scp_line = ax1[0].plot(
-                    time,
-                    scp_tau[:, j],
-                    label=f"Joint {j + 1}",
-                    linewidth=2.0,
-                )[0]
-                tau_msk_high = scp_tau[:, j] > TAU_U[j]
-                tau_msk_low = scp_tau[:, j] < TAU_L[j]
-                qdd_msk_low = scp_qdd[:, j] < QDD_L[j]
-                qdd_msk_high = scp_qdd[:, j] > QDD_U[j]
-                ax1[0].fill_between(
-                    time,
-                    scp_tau[:, j],
-                    TAU_U[j],
-                    where=tau_msk_high,
-                    color=scp_line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax1[0].fill_between(
-                    time,
-                    scp_tau[:, j],
-                    TAU_L[j],
-                    where=tau_msk_low,
-                    color=scp_line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax1[1].plot(
-                    time,
-                    scp_qdd[:, j],
-                    label=f"Joint {j + 1}",
-                    linewidth=2.0,
-                    color=scp_line.get_color(),
-                )
-                ax1[1].fill_between(
-                    time,
-                    scp_qdd[:, j],
-                    QDD_U[j],
-                    where=qdd_msk_high,
-                    color=scp_line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
 
-                ax1[1].fill_between(
-                    time,
-                    scp_qdd[:, j],
-                    QDD_L[j],
-                    where=qdd_msk_low,
-                    color=scp_line.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                qdd_violation = np.any(qdd_msk_low) | np.any(qdd_msk_high)
-                tau_violation = np.any(tau_msk_low) | np.any(tau_msk_high)
-                if tau_violation:
-                    ax1[0].axhline(
-                        TAU_L[j],
-                        color=scp_line.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-                    ax1[0].axhline(
-                        TAU_U[j],
-                        color=scp_line.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-
-                if qdd_violation:
-                    ax1[1].axhline(
-                        QDD_U[j],
-                        color=scp_line.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-
-                    ax1[1].axhline(
-                        QDD_L[j],
-                        color=scp_line.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-            handles, labels = ax1[0].get_legend_handles_labels()
-            ax1[0].set_ylabel("Torque [Nm]", fontsize=15)
-            ax1[0].grid()
-            ax1[1].set_xlabel("Time [s]", fontsize=15)
-            ax1[1].set_ylabel(
-                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]", fontsize=15
+            plot_metric(ax1[0], time, scp_tau, TAU_L, TAU_U, "Torque [Nm]", x_label="")
+            plot_metric(
+                ax1[1],
+                time,
+                scp_qdd,
+                QDD_L,
+                QDD_U,
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
             )
-            ax1[1].grid()
 
-            ax1[0].legend(
-                handles,
-                labels,
-                loc="upper left",
-                frameon=True,
-                framealpha=1.0,
-                facecolor="white",
-                edgecolor="black",
-                # bbox_to_anchor=(0.5, -0.3),
-                # ncol=4,
-            )
+            add_common_legend(ax1[0])
             fig1.tight_layout()
 
         if blast_total > 0 and scp_total > 0:
@@ -425,90 +310,25 @@ def main() -> None:
             time_scp = np.linspace(0.0, scp_total, scp_q.shape[0])
             time_blast = np.linspace(0, blast_total, blast_q.shape[0])
 
-            for i in range(blast_tau.shape[1]):
-                blast_tau_msk_high = blast_tau[:, i] > TAU_U[i]
-                blast_tau_msk_low = blast_tau[:, i] < TAU_L[i]
-                scp_tau_msk_high = scp_tau[:, i] > TAU_U[i]
-                scp_tau_msk_low = scp_tau[:, i] < TAU_L[i]
-
-                line_scp = ax2[0].plot(
-                    time_scp, scp_tau[:, i], label=f"Joint {i + 1}", linewidth=2.0
-                )[0]
-                line_blast = ax2[1].plot(
-                    time_blast,
-                    blast_tau[:, i],
-                    label=f"Joint {i + 1}",
-                    linewidth=2.0,
-                )[0]
-
-                ax2[0].fill_between(
-                    time_scp,
-                    scp_tau[:, i],
-                    TAU_U[i],
-                    where=scp_tau_msk_high,
-                    color=line_scp.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax2[0].fill_between(
-                    time_scp,
-                    scp_tau[:, i],
-                    TAU_L[i],
-                    where=scp_tau_msk_low,
-                    color=line_scp.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax2[1].fill_between(
-                    time_blast,
-                    blast_tau[:, i],
-                    TAU_U[i],
-                    where=blast_tau_msk_high,
-                    color=line_blast.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax2[1].fill_between(
-                    time_blast,
-                    blast_tau[:, i],
-                    TAU_L[i],
-                    where=blast_tau_msk_low,
-                    color=line_blast.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                scp_tau_violation = np.any(scp_tau_msk_low) | np.any(scp_tau_msk_high)
-                blast_tau_violation = np.any(blast_tau_msk_low) | np.any(
-                    blast_tau_msk_high
-                )
-
-                if scp_tau_violation:
-                    ax2[0].axhline(
-                        TAU_L[i],
-                        color=line_scp.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-                    ax2[0].axhline(
-                        TAU_U[i],
-                        color=line_scp.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-
-                if blast_tau_violation:
-                    ax2[1].axhline(
-                        TAU_L[i],
-                        color=line_blast.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-                    ax2[1].axhline(
-                        TAU_U[i],
-                        color=line_blast.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
+            plot_metric(
+                ax2[0],
+                time_scp,
+                scp_tau,
+                TAU_L,
+                TAU_U,
+                "Torque [Nm]",
+                title="SCP",
+                x_label="",
+            )
+            plot_metric(
+                ax2[1],
+                time_blast,
+                blast_tau,
+                TAU_L,
+                TAU_U,
+                "Torque [Nm]",
+                title="BLAST",
+            )
 
             fig3, ax3 = plt.subplots(
                 2,
@@ -518,132 +338,62 @@ def main() -> None:
                 sharey=True,
             )
 
-            for i in range(blast_tau.shape[1]):
-                blast_qdd_msk_high = blast_qdd[:, i] > QDD_U[i]
-                blast_qdd_msk_low = blast_qdd[:, i] < QDD_L[i]
-                scp_qdd_msk_high = scp_qdd[:, i] > QDD_U[i]
-                scp_qdd_msk_low = scp_qdd[:, i] < QDD_L[i]
-
-                line_scp = ax3[0].plot(
-                    time_scp, scp_qdd[:, i], label=f"Joint {i + 1}", linewidth=2.0
-                )[0]
-                line_blast = ax3[1].plot(
-                    time_blast,
-                    blast_qdd[:, i],
-                    label=f"Joint {i + 1}",
-                    linewidth=2.0,
-                )[0]
-
-                ax3[0].fill_between(
-                    time_scp,
-                    scp_qdd[:, i],
-                    QDD_U[i],
-                    where=scp_qdd_msk_high,
-                    color=line_scp.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax3[0].fill_between(
-                    time_scp,
-                    scp_qdd[:, i],
-                    QDD_L[i],
-                    where=scp_qdd_msk_low,
-                    color=line_scp.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax3[1].fill_between(
-                    time_blast,
-                    blast_qdd[:, i],
-                    QDD_U[i],
-                    where=blast_qdd_msk_high,
-                    color=line_blast.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                ax3[1].fill_between(
-                    time_blast,
-                    blast_qdd[:, i],
-                    QDD_L[i],
-                    where=blast_qdd_msk_low,
-                    color=line_blast.get_color(),
-                    alpha=0.5,
-                    interpolate=True,
-                )
-                scp_qdd_violation = np.any(scp_qdd_msk_low) | np.any(scp_qdd_msk_high)
-                blast_qdd_violation = np.any(blast_qdd_msk_low) | np.any(
-                    blast_qdd_msk_high
-                )
-
-                if scp_qdd_violation:
-                    ax3[0].axhline(
-                        QDD_L[i],
-                        color=line_scp.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-                    ax3[0].axhline(
-                        QDD_U[i],
-                        color=line_scp.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-
-                if blast_qdd_violation:
-                    ax3[1].axhline(
-                        QDD_L[i],
-                        color=line_blast.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-                    ax3[1].axhline(
-                        QDD_U[i],
-                        color=line_blast.get_color(),
-                        linestyle="--",
-                        linewidth=2.0,
-                    )
-
-            ax2[0].set_title("SCP")
-            ax2[0].set_ylabel("Torque [Nm]", fontsize=15)
-            ax2[0].grid()
-            ax2[1].set_title("BLAST")
-            ax2[1].set_ylabel("Torque [Nm]", fontsize=15)
-            ax2[1].set_xlabel("Time [s]", fontsize=15)
-            ax2[1].grid()
-            handles, labels = ax2[0].get_legend_handles_labels()
-            ax2[0].legend(
-                handles,
-                labels,
-                loc="upper left",
-                frameon=True,
-                framealpha=1.0,
-                facecolor="white",
-                edgecolor="black",
-                # bbox_to_anchor=(0.5, -0.3),
-                # ncol=4,
+            plot_metric(
+                ax3[0],
+                time_scp,
+                scp_qdd,
+                QDD_L,
+                QDD_U,
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
+                title="SCP",
+                x_label="",
             )
+            plot_metric(
+                ax3[1],
+                time_blast,
+                blast_qdd,
+                QDD_L,
+                QDD_U,
+                r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
+                title="BLAST",
+            )
+
+            fig4, ax4 = plt.subplots(
+                2,
+                1,
+                figsize=(10, 6),
+                num="SCP vs BLAST Joint Velocity",
+                sharey=True,
+            )
+
+            plot_metric(
+                ax4[0],
+                time_scp,
+                scp_qd,
+                QD_L,
+                QD_U,
+                r"Velocity [$\mathrm{rad}/\mathrm{s}$]",
+                title="SCP",
+                x_label="",
+            )
+            plot_metric(
+                ax4[1],
+                time_blast,
+                blast_qd,
+                QD_L,
+                QD_U,
+                r"Velocity [$\mathrm{rad}/\mathrm{s}$]",
+                title="BLAST",
+            )
+
+            add_common_legend(ax2[0])
             fig2.tight_layout()
 
-            ax3[0].set_title("SCP")
-            ax3[0].set_ylabel("Torque [Nm]", fontsize=15)
-            ax3[0].grid()
-            ax3[1].set_title("BLAST")
-            ax3[1].set_ylabel("Torque [Nm]", fontsize=15)
-            ax3[1].set_xlabel("Time [s]", fontsize=15)
-            ax3[1].grid()
-            handles, labels = ax3[0].get_legend_handles_labels()
-            ax3[0].legend(
-                handles,
-                labels,
-                loc="upper left",
-                frameon=True,
-                framealpha=1.0,
-                facecolor="white",
-                edgecolor="black",
-                # bbox_to_anchor=(0.5, -0.3),
-                # ncol=4,
-            )
+            add_common_legend(ax3[0])
             fig3.tight_layout()
+
+            add_common_legend(ax4[0])
+            fig4.tight_layout()
 
         plt.show()
 

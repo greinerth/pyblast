@@ -79,14 +79,14 @@ def main():
     parser.add_argument(
         "--ttimeout",
         type=float,
-        default=100.0,
-        help="Time when trajectory is classified as infeasible [defaults 100 s]",
+        default=50.0,
+        help="Time when trajectory is classified as infeasible [defaults 50 s]",
     )
     parser.add_argument(
         "--sdot-max",
         type=float,
         default=0.25,
-        help="Maximum path velocity for BLAST trajectories. [default: 0.25]",
+        help="Maximum path velocity for BLAST trajectories. [default: 0.3]",
     )
     parser.add_argument(
         "--blast-maxiter",
@@ -103,8 +103,8 @@ def main():
     parser.add_argument(
         "--n-points",
         type=int,
-        default=1024,
-        help="Number of sample points for q, qd, qdd, tau. [default: 1024]",
+        default=2048,
+        help="Number of sample points for q, qd, qdd, tau. [default: 2048]",
     )
     parser.add_argument(
         "--bezier-degree", type=int, default=7, help="Beziér degree.  [defaults: 7]"
@@ -158,6 +158,7 @@ def main():
     sdot_max = abs(args.sdot_max)
     blast_maxiter = abs(args.blast_maxiter)
     densification = abs(args.densification)
+    n_trials = abs(args.n_trials)
 
     logging.basicConfig(level=logging.INFO, force=True)
     rng = np.random.default_rng(2606141619)
@@ -247,7 +248,7 @@ def main():
     # Fixed downward orientation for the end-effector
     rot_down = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=np.float32)
 
-    nprobes = int(np.ceil(0.5 + np.sqrt(0.25 + 2.0 * args.n_trials)))
+    nprobes = int(np.ceil(0.5 + np.sqrt(0.25 + 2.0 * n_trials)))
     pbar = tqdm(total=nprobes, desc="Finding valid IK pairs")
     while len(cstart) < nprobes:
         spose = np.eye(4, dtype=np.float32)
@@ -601,11 +602,11 @@ def main():
                         )
                         grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
 
-        h5f.create_dataset("drm_trials", data=drm_success_cnt, dtype=np.uint32)
+        h5f.create_dataset("drm_trials", data=n_trials, dtype=np.uint32)
         h5f.create_dataset("blast_trials", data=blast_success_cnt, dtype=np.uint32)
         h5f.create_dataset("scp_trials", data=scp_success_cnt, dtype=np.uint32)
 
-    logging.info("DRM success rate: %s", f"{drm_success_cnt / args.n_trials:.4f}")
+    logging.info("DRM success rate: %s", f"{drm_success_cnt / n_trials:.4f}")
     logging.info(
         "BLAST success rate: %s",
         f"{blast_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",

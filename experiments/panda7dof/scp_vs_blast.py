@@ -344,9 +344,9 @@ def main():
         h5f.create_dataset("gamma_4", data=gamma_4)
 
         for i, (start, goal) in tqdm(
-            enumerate(combinations(range(cstart.shape[0]), 2)),
+            enumerate(list(combinations(range(cstart.shape[0]), 2))[: args.n_trials]),
             desc="Compute trajectories",
-            total=cstart.shape[0] * (cstart.shape[0] - 1) // 2,
+            total=args.n_trials,
         ):
             start_config = cstart[start]
             goal_config = cgoal[goal]

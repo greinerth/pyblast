@@ -334,7 +334,7 @@ def main():
     scp_success_cnt = 0
 
     with h5.File(output_path / "experiment_data.h5", "a") as h5f:
-        h5f.create_dataset("n_trials", data=cstart.shape[0])
+        h5f.create_dataset("n_trials", data=n_trials)
         h5f.create_dataset("bspline_degree", data=bspline_degree)
         h5f.create_dataset("bezier_degree", data=bezier_degree)
         h5f.create_dataset("sdot_max", data=sdot_max)
@@ -345,9 +345,9 @@ def main():
         h5f.create_dataset("gamma_4", data=gamma_4)
 
         for i, (start, goal) in tqdm(
-            enumerate(list(combinations(range(cstart.shape[0]), 2))[: args.n_trials]),
+            enumerate(list(combinations(range(cstart.shape[0]), 2))[:n_trials]),
             desc="Compute trajectories",
-            total=args.n_trials,
+            total=n_trials,
         ):
             start_config = cstart[start]
             goal_config = cgoal[goal]
@@ -606,16 +606,16 @@ def main():
         h5f.create_dataset("blast_trials", data=blast_success_cnt, dtype=np.uint32)
         h5f.create_dataset("scp_trials", data=scp_success_cnt, dtype=np.uint32)
 
-    logging.info("DRM success rate: %s", f"{drm_success_cnt / n_trials:.4f}")
-    logging.info(
-        "BLAST success rate: %s",
-        f"{blast_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
-    )
-    logging.info(
-        "SCP success rate: %s",
-        f"{scp_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
-    )
-    logging.info("Results written to %s", f"{output_path / 'experiment_data.h5'}")
+        logging.info("DRM success rate: %s", f"{drm_success_cnt / n_trials:.4f}")
+        logging.info(
+            "BLAST success rate: %s",
+            f"{blast_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
+        )
+        logging.info(
+            "SCP success rate: %s",
+            f"{scp_success_cnt / drm_success_cnt:.4f} (of successful DRM trials)",
+        )
+        logging.info("Results written to %s", f"{output_path / 'experiment_data.h5'}")
 
 
 if __name__ == "__main__":

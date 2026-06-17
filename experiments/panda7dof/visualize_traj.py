@@ -50,8 +50,10 @@ def plot_metric(
             time, sig, lim_l, where=msk_low, color=color, alpha=0.5, interpolate=True
         )
 
-        if np.any(msk_low) or np.any(msk_high):
+        if np.any(msk_low):
             ax.axhline(lim_l, color=color, linestyle="--", linewidth=2.0)
+
+        if np.any(msk_high):
             ax.axhline(lim_u, color=color, linestyle="--", linewidth=2.0)
 
     if title:

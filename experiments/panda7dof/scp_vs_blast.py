@@ -296,7 +296,7 @@ def main():
 
     output_path = Path(args.output_dir)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    output_path = current_dir / output_path / timestamp
+    output_path = output_path / timestamp
     output_path.mkdir(parents=True, exist_ok=True)
 
     options = csdecomp.EizoOptions()

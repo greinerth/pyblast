@@ -30,14 +30,15 @@ def plot_metric(
     y_label: str,
     title: str = "",
     x_label: str = "Time [s]",
+    eps: float = 0.01,
 ) -> None:
     for j in range(signal.shape[1]):
         sig = signal[:, j]
         lim_u = upper_limit[j]
         lim_l = lower_limit[j]
 
-        msk_high = sig > lim_u
-        msk_low = sig < lim_l
+        msk_high = sig > lim_u + eps
+        msk_low = sig < lim_l - eps
 
         line = ax.plot(time, sig, label=f"Joint {j + 1}", linewidth=2.0)[0]
         color = line.get_color()
@@ -89,6 +90,12 @@ def main() -> None:
         help="Index of the trajectories to visualize",
     )
     parser.add_argument(
+        "--eps",
+        type=float,
+        default=0.01,
+        help="Threshold when actuation entities are claaified as violation [defaults 0.01]",
+    )
+    parser.add_argument(
         "--n-images",
         type=int,
         default=6,
@@ -109,6 +116,7 @@ def main() -> None:
 
     plt.style.use("science")
 
+    eps = abs(args.eps)
     blast_total = -1
     scp_total = -1
     blast_s_dot = None
@@ -259,12 +267,7 @@ def main() -> None:
             offset = int(args.show_path_velocity)
 
             plot_metric(
-                ax0[offset],
-                time,
-                blast_tau,
-                TAU_L,
-                TAU_U,
-                "Torque [Nm]",
+                ax0[offset], time, blast_tau, TAU_L, TAU_U, "Torque [Nm]", eps=eps
             )
             plot_metric(
                 ax0[offset + 1],
@@ -273,6 +276,7 @@ def main() -> None:
                 QDD_L,
                 QDD_U,
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
+                eps=eps,
             )
 
             if args.show_path_velocity:
@@ -298,6 +302,7 @@ def main() -> None:
                 QDD_L,
                 QDD_U,
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
+                eps=eps,
             )
 
             add_common_legend(ax1[0])
@@ -319,6 +324,7 @@ def main() -> None:
                 "Torque [Nm]",
                 title="SCP",
                 x_label="",
+                eps=eps,
             )
             plot_metric(
                 ax2[1],
@@ -328,6 +334,7 @@ def main() -> None:
                 TAU_U,
                 "Torque [Nm]",
                 title="BLAST",
+                eps=eps,
             )
 
             fig3, ax3 = plt.subplots(
@@ -347,6 +354,7 @@ def main() -> None:
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
                 title="SCP",
                 x_label="",
+                eps=eps,
             )
             plot_metric(
                 ax3[1],
@@ -356,6 +364,7 @@ def main() -> None:
                 QDD_U,
                 r"Acceleration [$\mathrm{rad}/\mathrm{s}^2$]",
                 title="BLAST",
+                eps=eps,
             )
 
             fig4, ax4 = plt.subplots(
@@ -375,6 +384,7 @@ def main() -> None:
                 r"Velocity [$\mathrm{rad}/\mathrm{s}$]",
                 title="SCP",
                 x_label="",
+                eps=eps,
             )
             plot_metric(
                 ax4[1],
@@ -384,6 +394,7 @@ def main() -> None:
                 QD_U,
                 r"Velocity [$\mathrm{rad}/\mathrm{s}$]",
                 title="BLAST",
+                eps=eps,
             )
 
             add_common_legend(ax2[0])

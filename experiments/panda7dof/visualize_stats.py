@@ -151,7 +151,7 @@ def main() -> None:
         "--eps",
         type=float,
         default=0.01,
-        help="Threshold when actuation entities are claaified as violation [defaults 0.01]",
+        help="Threshold when actuation entities are classified as violation [defaults 0.01]",
     )
 
     args = parser.parse_args()
@@ -385,21 +385,28 @@ def main() -> None:
         )
 
         logging.info("=" * 55)
-        logging.info(" VIOLATIONS RATIO ".center(55, "="))
+        logging.info(" VIOLATIONS ".center(55, "="))
         logging.info("=" * 55)
         logging.info("%s", f"  {'Type':<20} | {'BLAST':<12} | {'SCP':<12}")
         logging.info("-" * 55)
+        nblast_vel_violations = len(blast_velocity_violations)
+        nblast_trials = len(blast_trial)
+        nscp_vel_violations = len(scp_velocity_violations)
+        nscp_trials = len(scp_trial)
+        nblast_acceleration_violations = len(blast_acceleration_violations)
+        nscp_acceleration_violations = len(scp_acceleration_violations)
+
         logging.info(
             "%s",
-            f"  {'Velocity':<20} | {len(blast_velocity_violations) / len(blast_trial):<12.4f} | {len(scp_velocity_violations) / len(scp_trial):<12.4f}",
+            f"  {'Velocity':<20} | {f'{nblast_vel_violations}/{nblast_trials}':^12} | {f'{nscp_vel_violations}/{nscp_trials}':^12}",
         )
         logging.info(
             "%s",
-            f"  {'Acceleration':<20} | {len(blast_acceleration_violations) / len(blast_trial):<12.4f} | {len(scp_acceleration_violations) / len(scp_trial):<12.4f}",
+            f"  {'Acceleration':<20} | {f'{nblast_acceleration_violations}/{nblast_trials}':^12} | {f'{nscp_acceleration_violations}/{nscp_trials}':^12}",
         )
         logging.info(
             "%s",
-            f"  {'Torque':<20} | {len(blast_torque_violations) / len(blast_trial):<12.4f} | {len(scp_torque_violations) / len(scp_trial):<12.4f}\n",
+            f"  {'Torque':<20} | {f'{len(blast_torque_violations)}/{nblast_trials}':^12} | {f'{len(scp_torque_violations)}/{nscp_trials}':^12}\n",
         )
 
         shared_velocity_violations = set(scp_velocity_violations) & set(

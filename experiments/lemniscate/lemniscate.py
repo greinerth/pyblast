@@ -216,7 +216,7 @@ def main() -> None:
         # lambda_smooth=5.0,
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
-        sdot_max=0.15,
+        sdot_max=0.25,
         solver="MOSEK",
         # max_iter=10,
     )

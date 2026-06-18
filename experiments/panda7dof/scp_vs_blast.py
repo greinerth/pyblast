@@ -115,11 +115,14 @@ def main():
         default=10,
         help="Densification of waypoints [default: 10]",
     )
-    parser.add_argument("--mproc", type=int, default=8)
+    parser.add_argument(
+        "--mproc", type=int, default=8, help="Number of processes to use [default :8]"
+    )
     parser.add_argument(
         "--output-dir",
         type=str,
         default="results/scp_vs_blast",
+        help="Output directory. [default: results/scp_vs_blast]",
     )
     parser.add_argument(
         "--gamma_1",

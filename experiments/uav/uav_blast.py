@@ -300,7 +300,7 @@ def main() -> None:
         "-i",
         "--maxiter",
         type=int,
-        default=10,
+        default=100,
         help="Maximum number of iterations [default: 100]",
     )
     # parser.add_argument(
@@ -477,7 +477,7 @@ def main() -> None:
     qdd_l = np.array([-5, -5, -9])
     qdd_u = np.array([5, 5, 15])
 
-    S = fpp.SafeSet(L, U, solver="MOSEK")
+    S = fpp.SafeSet(L, U, solver="CLARABEL")
 
     discrete_planner = S.G.shortest_path(p_term)[0]
     box_seq = discrete_planner(p_init)[0]

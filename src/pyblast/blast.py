@@ -202,7 +202,7 @@ class BLAST:
         try:
             ctrlpointopt.solve()
         except OSQPException as e:
-            msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
+            msg = "Initial OSQP failed! Ensure that covnex sets are overlapping!"
             raise OSQPException(msg) from e
 
         if k_collocation < 0:
@@ -269,14 +269,14 @@ class BLAST:
             try:
                 ctrlpointopt.solve()
             except OSQPException as e:
-                msg = "OSQP solver failed, increase 'gamma_0' for numerical stability!"
+                msg = "OSQP solver failed, adjust 'gamma_1 - gamma_2' and 'sdot_max'!"
                 raise OSQPException(msg) from e
 
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
             try:
                 timeopt.solve(**socp_solver)
             except cp.SolverError as e:
-                msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
+                msg = "SOCP solver failed, adjust adjust 'gamma_1 - gamma_2' and decrease 'sdot_max'!"
                 raise cp.SolverError(msg) from e
 
             self._err = abs(time_variation)

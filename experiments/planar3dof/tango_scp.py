@@ -111,33 +111,51 @@ def main() -> None:
     #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
     # )
     parser.add_argument(
-        "--bspline_degree", type=int, default=3, help="B-Spline degree [default: 3]"
+        "--bspline-degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
 
     parser.add_argument(
-        "--bezier_degree", type=int, default=7, help="Beziér degree [default: 7]"
+        "--bezier-degree", type=int, default=7, help="Beziér degree [default: 7]"
     )
 
     parser.add_argument(
-        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
+        "--sdot-max", type=float, default=0.75, help="Maximum sdot [default: 0.75]"
     )
     parser.add_argument(
-        "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
+        "--gamma_1",
+        type=float,
+        default=0.0,
+        help="Gamma 1 - Control thermal dissipation [default: 0.0]",
     )
     parser.add_argument(
-        "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+        "--gamma_2",
+        type=float,
+        default=1e-6,
+        help="Gamma 2 - Control torque smoothness [default: 1e-6]",
+    )
+    parser.add_argument(
+        "--gamma_3",
+        type=float,
+        default=0.0,
+        help="Gamma 3 - Control kinetic energy [default: 0.0]",
+    )
+    parser.add_argument(
+        "--gamma_4",
+        type=float,
+        default=0.0,
+        help="Gamma 4 - Control actuation energy [default: 0.0]",
     )
 
     parser.add_argument(
-        "--gamma_tt", type=float, default=0.1, help="Gamma for TT-PDF [default: 0.1]"
+        "--gamma-tt", type=float, default=0.1, help="Gamma for TT-PDF [default: 0.1]"
     )
 
     parser.add_argument(
-        "--nswp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
+        "--nswp-tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
 
     parser.add_argument(
-        "--n_svals",
+        "--n-svals",
         type=int,
         default=256,
         help="Number of s values for plotting [default: 256]",
@@ -161,6 +179,8 @@ def main() -> None:
     bezier_degree: int = min(max(args.bezier_degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
     # gamma_scale: float = abs(args.gamma_scale)
     sdot_max: float = abs(args.sdot_max)
     n_svals = min(max(args.n_svals, 32), 1024)
@@ -334,6 +354,8 @@ def main() -> None:
         # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
         osqp_settings={"verbose": False, "polish": True},
         sdot_max=sdot_max,
         # verbose=True,

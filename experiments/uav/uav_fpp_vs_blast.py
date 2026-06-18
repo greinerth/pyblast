@@ -251,8 +251,8 @@ def main() -> None:
     U = np.array(U)
 
     uav_dynamics = UAVDynamics(mass=2.0)
-    # tau_l = -np.ones(3) * 20 # 40.0 / np.sqrt(3)
-    tau_l = -np.array([5, 1, 40.0 / np.sqrt(3)])
+    tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
+    # tau_l = -np.array([5, 1, 40.0 / np.sqrt(3)])
     tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 4.0])
     qdd_l = np.array([-5, -5, -9])

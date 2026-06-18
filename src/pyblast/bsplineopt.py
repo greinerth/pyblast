@@ -84,7 +84,7 @@ def _integrate_knot_span(
     degree: int,
     bfunc: Callable[[float], float],
     k: int,
-) -> np.ndarray[float]:
+) -> tuple[np.ndarray[float], np.ndarray[int]]:
     """Integrate over single knot span
 
     :param knot_vector: Knot vector
@@ -95,8 +95,8 @@ def _integrate_knot_span(
     :type bfunc: Callable[[float], float]
     :param k: Knot index
     :type k: int
-    :return: Integrated (flat) design vector and approximation error
-    :rtype: np.ndarray[float]
+    :return: Integrated (sparse) design vector and indices of the overall flat vector
+    :rtype: tuple[np.ndarray[float], np.ndarray[int]]:
     """
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
@@ -133,10 +133,10 @@ def _integrate_knot_span(
         row_global * n - row_global * (row_global - 1) // 2 + (col_global - row_global)
     )
 
-    y_flat = np.zeros(n * (n + 1) // 2)
-    y_flat[flat_indices] = y_sparse
+    # y_flat = np.zeros(n * (n + 1) // 2)
+    # y_flat[flat_indices] = y_sparse
 
-    return y_flat
+    return y_sparse, flat_indices
 
 
 # external integrator function needed for multiprocessing (pickle issue)
@@ -217,11 +217,12 @@ def get_xi_matrix(
 
     if mproc > 1 and len(tasks) > 100:
         with Pool(processes=min(mproc, cpu_count())) as pool:
-            for res in pool.starmap(_integrate_knot_span, tasks):
-                y_flat += res
+            for y_sparse, indices in pool.starmap(_integrate_knot_span, tasks):
+                y_flat[indices] += y_sparse
     else:
         for task in tasks:
-            y_flat += _integrate_knot_span(*task)
+            y_sparse, indices = _integrate_knot_span(*task)
+            y_flat[indices] += y_sparse
 
     # with Pool(processes=min(mproc, cpu_count())) as pool:
     #     for res in pool.starmap(_integrate_knot_span, tasks):

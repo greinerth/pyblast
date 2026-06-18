@@ -194,6 +194,10 @@ def main() -> None:
         bspline_degree = h5f["bspline_degree"][()]
         sdot_max = h5f["sdot_max"][()]
         bezier_degree = h5f["bezier_degree"][()]
+        n_trials = h5f["n_trials"][()]
+        ttimeout = h5f["ttimeout"][()]
+        drm_trials = h5f["drm_trials"][()]
+        densification = h5f["densification"][()]
 
         logging.info("\n%s", "=" * 50)
         logging.info(" HYPERPARAMETERS ".center(50, "="))
@@ -207,6 +211,12 @@ def main() -> None:
         logging.info("  B-Spline degree: %s", bspline_degree)
         logging.info("SCP:")
         logging.info("  Bezier degree:   %s\n", bezier_degree)
+        logging.info("Experiment Parameters".center(50, "="))
+        logging.info("=" * 50)
+        logging.info("  Trials: %s", n_trials)
+        logging.info("  DRM Trials: %s", drm_trials)
+        logging.info("  Densification: %s", densification)
+        logging.info("  Ttimeout: %s", ttimeout)
 
         for key in h5f:
             if key.startswith("trial_"):

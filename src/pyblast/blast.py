@@ -237,28 +237,26 @@ class BLAST:
                 (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
             )
 
-        self._iter += 1
-        prev_ttime = 0.0
-        # prev_time_variation = np.inf
-        # gamma = abs(gamma_0)
-        # gamma_scale = abs(gamma_0_scale)
-        init: bool = False
+        prev_ttime = 1.0 / abs(sdot_max)
+        timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+        ttime = timeopt.time
+        self._err = abs(ttime - prev_ttime)
+        msg_list = [
+            f"Iteration {self._iter}",
+            f"dt: {self._err:.4f}",
+            # f"gamma: {gamma:2e}",
+            f"optimal time: {ttime:.4f}",
+        ]
+        prev_ttime = ttime
+        msg = " - ".join(msg_list)
+        logger.info(msg)
 
         for _ in range(1, maxiter):
-            timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
-            ttime = timeopt.time
-            if not init:
-                prev_ttime = ttime
-                # gamma = gamma * gamma_scale
-                init = True
-                time_variation = float("inf")
-            else:
-                time_variation = ttime - prev_ttime
-                # gamma = (
-                #     gamma * gamma_scale
-                #     if time_variation > 0  # prev_time_variation
-                #     else gamma / gamma_scale
-                # )
+            self._iter += 1
+
+            if self._err < time_threshold:
+                break
+
             ctrlpointopt.update_tsocp(
                 timeopttraj,  # gamma=gamma, lamb=lambda_smooth
                 # qdd_l=self._qdd_l,
@@ -279,7 +277,11 @@ class BLAST:
                 msg = "SOCP solver failed, adjust adjust 'gamma_1 - gamma_2' and decrease 'sdot_max'!"
                 raise cp.SolverError(msg) from e
 
+            timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+            ttime = timeopt.time
+            time_variation = ttime - prev_ttime
             self._err = abs(time_variation)
+            prev_ttime = ttime
 
             msg_list = [
                 f"Iteration {self._iter}",
@@ -293,14 +295,6 @@ class BLAST:
                 out_ctrl_points_timeopt.append(
                     (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
                 )
-
-            self._iter += 1
-            if self._err < time_threshold:
-                break
-            # prev_time_variation = time_variation
-            prev_ttime = ttime
-
-        # self._iter += 1
 
         return ctrlpointopt, timeopt
 

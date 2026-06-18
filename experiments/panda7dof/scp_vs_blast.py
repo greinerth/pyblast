@@ -160,8 +160,8 @@ def main():
     bezier_degree = abs(args.bezier_degree)
     sdot_max = abs(args.sdot_max)
     blast_maxiter = abs(args.blast_maxiter)
-    densification = abs(args.densification)
     n_trials = abs(args.n_trials)
+    densification = args.densification
 
     logging.basicConfig(level=logging.INFO, force=True)
     rng = np.random.default_rng(2606141619)
@@ -346,6 +346,8 @@ def main():
         h5f.create_dataset("gamma_2", data=gamma_2)
         h5f.create_dataset("gamma_3", data=gamma_3)
         h5f.create_dataset("gamma_4", data=gamma_4)
+        h5f.create_dataset("ttimeout", data=timeout)
+        h5f.create_dataset("densification", data=densification)
 
         for i, (start, goal) in tqdm(
             enumerate(list(combinations(range(cstart.shape[0]), 2))[:n_trials]),

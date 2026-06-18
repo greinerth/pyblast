@@ -521,8 +521,8 @@ def main():
                         gamma_2=gamma_2,
                         gamma_3=gamma_3,
                         gamma_4=gamma_4,
-                        sdot_max=get_sdot_max_estimate(plan_in, QD_U) / 1.95,
-                        solver="MOSEK",
+                        sdot_max=get_sdot_max_estimate(plan_in, QD_U),
+                        solver="CLARABEL",
                         osqp_settings={"verbose": False, "polish": True},
                     )
                     dt_blast = default_timer() - t1

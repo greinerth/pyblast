@@ -366,7 +366,7 @@ def main() -> None:
             waypoints, robot_dynamics.robot.joint_velocity_limits
         ),
         # verbose=True,
-        solver="MOSEK",
+        solver="CLARABEL",
         maxiter=maxiter,
         time_threshold=timevar,
         # eps=eps,

@@ -88,6 +88,23 @@ def lemniscate(
     return np.array([x, y, z])
 
 
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    """Get an initial estimate of sdot using the waypoints and the maximum velocities
+
+    :param waypoints: Polygonal path
+    :type waypoints: np.ndarray[float, float]
+    :param qdmax: Maximum velocities
+    :type qdmax: np.ndarray[float]
+    :return: estimate of sdot
+    :rtype: float
+    """
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
@@ -212,12 +229,11 @@ def main() -> None:
         # len(safe_sets) * 1,
         safe_sets,
         wps,
-        maxiter=10,
-        # lambda_smooth=5.0,
+        maxiter=100,
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
-        sdot_max=0.25,
-        solver="MOSEK",
+        sdot_max=get_sdot_max_estimate(wps, v_upper),
+        solver="CLARABEL",
         # max_iter=10,
     )
     dt_blast = default_timer() - t0

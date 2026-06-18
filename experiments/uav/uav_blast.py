@@ -512,7 +512,7 @@ def main() -> None:
         gamma_3=gamma_3,
         gamma_4=gamma_4,
         sdot_max=get_sdot_max_estimate(waypoints, qd_u),
-        solver="MOSEK",
+        solver="CLARABEL",
         maxiter=maxiter,
         osqp_settings={"verbose": False, "polish": True},
         time_threshold=timevar,

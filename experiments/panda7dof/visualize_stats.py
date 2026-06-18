@@ -192,7 +192,6 @@ def main() -> None:
         gamma_3 = h5f["gamma_3"][()]
         gamma_4 = h5f["gamma_4"][()]
         bspline_degree = h5f["bspline_degree"][()]
-        sdot_max = h5f["sdot_max"][()]
         bezier_degree = h5f["bezier_degree"][()]
         n_trials = h5f["n_trials"][()]
         ttimeout = h5f["ttimeout"][()]
@@ -207,7 +206,6 @@ def main() -> None:
         logging.info("  Gamma 2:         %s", gamma_2)
         logging.info("  Gamma 3:         %s", gamma_3)
         logging.info("  Gamma 4:         %s", gamma_4)
-        logging.info("  sdot_max:        %s", sdot_max)
         logging.info("  B-Spline degree: %s", bspline_degree)
         logging.info("SCP:")
         logging.info("  Bezier degree:   %s\n", bezier_degree)

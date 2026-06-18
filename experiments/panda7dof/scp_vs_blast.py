@@ -364,12 +364,13 @@ def main():
 
             if succ:
                 drm_success_cnt += 1
-                plan = densify_waypoints(
-                    plan,
-                    drake_plant,
-                    drake_plant_context,
-                    densify=densification,
-                )
+                if densification > 1:
+                    plan = densify_waypoints(
+                        plan,
+                        drake_plant,
+                        drake_plant_context,
+                        densify=densification,
+                    )
                 hulls_in = []
                 for j in range(len(plan) - 1):
                     q1 = np.array(plan[j], dtype=np.float32)

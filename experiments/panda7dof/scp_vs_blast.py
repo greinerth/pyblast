@@ -526,6 +526,11 @@ def main():
                         osqp_settings={"verbose": False, "polish": True},
                     )
                     dt_blast = default_timer() - t1
+                    s_socp = topt.s
+                    blast_t_opt_trajectory = TimeOptTrajectory(topt.b, topt.a, s_socp)
+                    blast_s_dot = np.sqrt(
+                        blast_t_opt_trajectory.evaluate(np.linspace(0.0, 1.0, n_points))
+                    )
                 except Exception as e:
                     logging.info("BLAST failed on trial %s: %s", i, e)
                 else:
@@ -535,10 +540,6 @@ def main():
                         blast_ctrl = BLASTControl(topt, spp_opt)
                         bspline = spp_opt.get_b_spline()
 
-                        s_socp = topt.s
-                        blast_t_opt_trajectory = TimeOptTrajectory(
-                            topt.b, topt.a, s_socp
-                        )
                         blast_path_energy = spp_opt.compute_path_energy(
                             blast_t_opt_trajectory.evaluate
                         )
@@ -591,14 +592,7 @@ def main():
                         grp.create_dataset("blast_tau", data=blast_tau)
                         grp.create_dataset("blast_time", data=t_blast)
                         grp.create_dataset("blast_path_energy", data=blast_path_energy)
-                        grp.create_dataset(
-                            "blast_s_dot",
-                            data=np.sqrt(
-                                blast_t_opt_trajectory.evaluate(
-                                    np.linspace(0, 1.0, n_points)
-                                )
-                            ),
-                        )
+                        grp.create_dataset("blast_s_dot", data=blast_s_dot)
                         grp.create_dataset(
                             "blast_actuation_energy", data=blast_actuation_energy
                         )

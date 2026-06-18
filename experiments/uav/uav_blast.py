@@ -22,6 +22,23 @@ from pyblast.metrics import compute_hausdorff_distance
 RNG = np.random.default_rng(1)
 
 
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    """Get an initial estimate of sdot using the waypoints and the maximum velocities
+
+    :param waypoints: Polygonal path
+    :type waypoints: np.ndarray[float, float]
+    :param qdmax: Maximum velocities
+    :type qdmax: np.ndarray[float]
+    :return: estimate of sdot
+    :rtype: float
+    """
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
 def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
     """
     Creates a rotation matrix based on the provided image.
@@ -312,13 +329,16 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
-    )
-    parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
     )
     parser.add_argument(
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+    )
+    parser.add_argument(
+        "--gamma_3", type=float, default=0.0, help="Gamma 3 [default: 0.0]"
+    )
+    parser.add_argument(
+        "--gamma_4", type=float, default=0.0, help="Gamma 4 [default: 0.0]"
     )
     # parser.add_argument(
     #     "--lambda_smooth",
@@ -340,8 +360,8 @@ def main() -> None:
     degree: int = min(max(args.degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    # gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
 
     # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
@@ -485,24 +505,17 @@ def main() -> None:
     t0 = default_timer()
     bspline, socp = blast.solve(
         degree,
-        # len(safe_polytopes) * 8,
         safe_polytopes,
-        # waypoints_with_orientation,
         waypoints,
-        # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
-        sdot_max=sdot_max,
-        # eps=eps,
-        # solver="MOSEK",
-        # max_iter=100,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
+        sdot_max=get_sdot_max_estimate(waypoints, qd_u),
+        solver="MOSEK",
         maxiter=maxiter,
-        # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
         time_threshold=timevar,
-        # mu=10,
-        # gamma_0_scale=gamma_scale,
-        # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
     blast_bspline = bspline.get_b_spline()

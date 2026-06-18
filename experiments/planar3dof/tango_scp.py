@@ -73,6 +73,14 @@ def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
     return np.linalg.norm(qd(t))
 
 
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
 def main() -> None:
     parser = ArgumentParser("Test simple B-Spline scenario")
     parser.add_argument(
@@ -118,9 +126,6 @@ def main() -> None:
         "--bezier-degree", type=int, default=7, help="Beziér degree [default: 7]"
     )
 
-    parser.add_argument(
-        "--sdot-max", type=float, default=0.75, help="Maximum sdot [default: 0.75]"
-    )
     parser.add_argument(
         "--gamma_1",
         type=float,
@@ -182,7 +187,7 @@ def main() -> None:
     gamma_3: float = abs(args.gamma_3)
     gamma_4: float = abs(args.gamma_4)
     # gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
+
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nswp_tt, 1), 100)
@@ -357,7 +362,9 @@ def main() -> None:
         gamma_3=gamma_3,
         gamma_4=gamma_4,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=sdot_max,
+        sdot_max=get_sdot_max_estimate(
+            waypoints, robot_dynamics.robot.joint_velocity_limits
+        ),
         # verbose=True,
         solver="MOSEK",
         maxiter=maxiter,

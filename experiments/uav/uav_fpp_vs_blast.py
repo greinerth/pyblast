@@ -5,11 +5,9 @@ from argparse import ArgumentParser
 from timeit import default_timer
 
 import fastpathplanning as fpp
-import matplotlib.pyplot as plt
 import multiprocess as mp
 import numpy as np
 import pyvista as pv
-import scienceplots  # noqa: F401
 from fastpathplanning.bezier import BezierCurve, CompositeBezierCurve
 from fastpathplanning.polygonal import iterative_planner
 from fastpathplanning.smooth import seq_conv_prog
@@ -20,7 +18,7 @@ from uav_blast import (
     blast_power,
     building,
     bush,
-    differential_flatness,
+    get_sdot_max_estimate,
     tree,
 )
 from uav_fpp import init_times, scp_power
@@ -29,9 +27,7 @@ from uav_visualization import Village
 from pyblast.blast import (
     BLAST,
     BLASTControl,
-    CtrlPointBSpline,
     TimeOptTrajectory,
-    TimeSOCP,
 )
 from pyblast.metrics import compute_hausdorff_distance
 
@@ -72,7 +68,6 @@ def plan(
 
 
 def main() -> None:
-    plt.style.use("science")
     parser = ArgumentParser("FPP vs BLAST benchmark")
     parser.add_argument(
         "-i",
@@ -106,9 +101,6 @@ def main() -> None:
         "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
 
-    parser.add_argument(
-        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
-    )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
     )
@@ -153,7 +145,6 @@ def main() -> None:
     gamma_3: float = abs(args.gamma_3)
     gamma_4: float = abs(args.gamma_4)
     # gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
 
     # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
@@ -284,36 +275,25 @@ def main() -> None:
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
     blast = BLAST(uav_dynamics, qdd_l, qdd_u, tau_l, tau_u)
-    outputs: list[tuple[CtrlPointBSpline, TimeSOCP]] = []
+
     t0 = default_timer()
     blast_bspline, blast_socp = blast.solve(
         degree,
         safe_polytopes,
-        # waypoints_with_orientation,
         waypoints,
-        # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
         gamma_3=gamma_3,
         gamma_4=gamma_4,
-        # gamma_3=1e-6,
-        # gamma_4=1e-3,
-        sdot_max=sdot_max,
-        # eps=eps,
+        sdot_max=get_sdot_max_estimate(waypoints, qd_u),
         solver="MOSEK",
-        # max_iter=100,
         maxiter=maxiter,
-        # k_collocation=len(safe_polytopes) * 32,
-        # verbose=True,
         osqp_settings={
             "verbose": False,
             "polish": True,
             # "scaling": 1,
         },
         time_threshold=timevar,
-        out_ctrl_points_timeopt=outputs,
-        # gamma_0_scale=gamma_scale,
-        # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
     # blast_bspline = bspline.get_b_spline()
@@ -339,61 +319,47 @@ def main() -> None:
     #  timeopt = TimeOptTrajectory(blast_socp.b, blast_socp.a, blast_socp.s)
     # blast_path_energy: float = blast_bspline.compute_path_energy(timeopt.evaluate)
 
-    blast_path_lengths = []
-    blast_path_energies = []
-    blast_actuation_energies = []
-    blast_hausdorff_distances = []
-    blast_times = []
+    blast_path_length_val = 0
+    blast_path_energy = 0
+    blast_actuation_energy = 0
+    blast_hausdorff_distance = 0
 
     # s = blast_socp.s
-
+    bspline = blast_bspline.get_b_spline()
     with mp.Pool(mproc) as pool:
-        for blast_ctrl, blast_timeopt in outputs:
-            # blast_path_length = blast_ctrl.
-            s = blast_timeopt.s
-            bspline = blast_ctrl.get_b_spline()
+        s = blast_socp.s
 
-            def integrate(args: list[float], bspline=bspline) -> float:
-                t0, t1 = args
-                return quad(blast_path_length, t0, t1, args=(bspline,))[0]
+        def integrate(args: list[float]) -> float:
+            t0, t1 = args
+            return quad(blast_path_length, t0, t1, args=(bspline,))[0]
 
-            _blast_path_length: float = 0.0
-            for res in pool.imap_unordered(
-                integrate,
-                ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
-            ):
-                _blast_path_length += res
-            blast_path_lengths.append(_blast_path_length)
-            bfunc = TimeOptTrajectory(blast_timeopt.b, blast_timeopt.a, blast_timeopt.s)
-            blast_path_energies.append(blast_ctrl.compute_path_energy(bfunc.evaluate))
-            blast_times.append(blast_timeopt.time)
+        for res in pool.imap_unordered(
+            integrate,
+            ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
+        ):
+            blast_path_length_val += res
 
-    for blast_ctrl, blast_timeopt in outputs:
-        power = np.zeros(3)
-        bspline = blast_ctrl.get_b_spline()
-        ctrl = BLASTControl(blast_timeopt, blast_ctrl)
-        s = blast_timeopt.s
-        for i in range(s.shape[0] - 1):
-            power += quad_vec(
-                blast_power,
-                s[i],
-                s[i + 1],
-                workers=mproc,
-                args=(ctrl, uav_dynamics),
-            )[0]
-        blast_actuation_energy = float(np.sum(power))
-        blast_actuation_energies.append(blast_actuation_energy)
-    # blast_nctrl = bspline.control_points.shape[0]
-    # blast_total = socp.time
+    bfunc = TimeOptTrajectory(blast_socp.b, blast_socp.a, blast_socp.s)
+    blast_path_energy = blast_bspline.compute_path_energy(bfunc.evaluate)
 
-    for blast_ctrl, _ in outputs:
-        # bspline = blast_ctrl.get_b_spline()
-        blast_hausdorff_distance = compute_hausdorff_distance(
-            safe_polytopes,
-            blast_ctrl.control_points,
-            solver="MOSEK",
-        )
-        blast_hausdorff_distances.append(blast_hausdorff_distance)
+    power = np.zeros(3)
+
+    s = blast_socp.s
+    for i in range(s.shape[0] - 1):
+        power += quad_vec(
+            blast_power,
+            s[i],
+            s[i + 1],
+            workers=mproc,
+            args=(blast_ctrl, uav_dynamics),
+        )[0]
+    blast_actuation_energy = float(np.sum(power))
+
+    blast_hausdorff_distance = compute_hausdorff_distance(
+        safe_polytopes,
+        blast_bspline.control_points,
+        solver="MOSEK",
+    )
 
     alpha = [0, 0, 0, 1]  # cost weights
     der_init = {
@@ -459,19 +425,19 @@ def main() -> None:
 
     blast_nctrl = blast_bspline.control_points.shape[0]
 
-    msg = f"BLAST Actuation-energy: {blast_actuation_energies}"
+    msg = f"BLAST Actuation-energy: {blast_actuation_energy:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST Path-energy: {blast_path_energies}"
+    msg = f"BLAST Path-energy: {blast_path_energy:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST Path-length: {blast_path_lengths}"
+    msg = f"BLAST Path-length: {blast_path_length_val:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distances}"
+    msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distance:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST total time: {blast_times} [s]"
+    msg = f"BLAST total time: {blast_socp.time:.4f} [s]"
     logging.info(msg)
 
     msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
@@ -553,166 +519,6 @@ def main() -> None:
     plotter.show_axes()
     plotter.show(auto_close=False)
     plotter.save_graphic("blast_vs_fpp.svg")
-
-    t = np.linspace(0.0, 1.0, 2048)
-    blast_total = blast_socp.time
-    tblast = np.linspace(0.0, blast_total, 2048)
-    blast_effort = blast_ctrl.tau(t)
-
-    tscp = np.linspace(0.0, p.duration, 2048)
-    qd = p.derivative()
-    qdd = qd.derivative()
-    scp_q = np.array([p(ti) for ti in tscp])
-    scp_qd = np.array([qd(ti) for ti in tscp])
-    scp_qdd = np.array([qdd(ti) for ti in tscp])
-
-    scp_effort = np.array(
-        [
-            uav_dynamics.tau(q, qd, qdd)
-            for q, qd, qdd in zip(scp_q, scp_qd, scp_qdd, strict=True)
-        ]
-    )
-    ax = plt.subplots(2, 1, sharey=True)[1]
-    labels = ["x", "y", "z"]
-    # for j in range(blast_effort.shape[1]):
-    # line = ax[1].plot(tblast, blast_effort[:, 1], label=labels[1], color="blue")[0]
-    ax[1].plot(tblast, blast_effort[:, 1], label=labels[1], color="blue")
-    ax[1].fill_between(
-        tblast,
-        0,
-        1,
-        where=blast_effort[:, 1] > tau_u[1],
-        color="gray",
-        alpha=0.5,
-        transform=ax[1].get_xaxis_transform(),
-    )
-    ax[1].fill_between(
-        tblast,
-        0,
-        1,
-        where=blast_effort[:, 1] < tau_l[1],
-        color="gray",
-        alpha=0.5,
-        transform=ax[1].get_xaxis_transform(),
-    )
-    ax[1].axhline(tau_l[1], color="black", linestyle="--", linewidth=2.0)
-    ax[1].axhline(tau_u[1], color="black", linestyle="--", linewidth=2.0)
-
-    # line = ax[0].plot(tscp, scp_effort[:, 1], label=labels[1], color="blue")[0]
-    ax[0].plot(tscp, scp_effort[:, 1], label=labels[1], color="blue")
-    ax[0].fill_between(
-        tscp,
-        0,
-        1,
-        where=scp_effort[:, 1] > tau_u[1],
-        color="gray",
-        alpha=0.5,
-        transform=ax[0].get_xaxis_transform(),
-    )
-    ax[0].fill_between(
-        tscp,
-        0,
-        1,
-        where=scp_effort[:, 1] < tau_l[1],
-        alpha=0.5,
-        color="gray",
-        transform=ax[0].get_xaxis_transform(),
-    )
-    ax[0].axhline(tau_u[1], color="black", linestyle="--", linewidth=2.0)
-    ax[0].axhline(tau_l[1], color="black", linestyle="--", linewidth=2.0)
-
-    ax[1].set_title("BLAST")
-    ax[1].set_ylabel("Force [N]")
-    ax[0].set_title("FPP (SCP)")
-    ax[0].set_ylabel("Force [N]")
-    ax[1].set_xlabel("Time [s]")
-    handles, labels = ax[0].get_legend_handles_labels()
-
-    ax[0].legend(
-        handles,
-        labels,
-        loc="upper left",
-        frameon=True,
-        framealpha=1.0,
-        facecolor="white",
-        edgecolor="black",
-        # borderaxespad=0.0,
-        # bbox_to_anchor=(0.5, -0.3),
-        # ncol=4,
-    )
-    ax[1].legend(
-        handles,
-        labels,
-        loc="upper left",
-        frameon=True,
-        framealpha=1.0,
-        facecolor="white",
-        edgecolor="black",
-        # borderaxespad=0.0,
-        # bbox_to_anchor=(0.5, -0.3),
-        # ncol=4,
-    )
-    # ax[1].legend()
-    # ax[0].grid()
-    # ax[1].grid()
-
-    # Render poses in Meshcat where FPP violates actuation torques
-    fpp_violation_indices = np.where(
-        np.any((scp_effort > tau_u[None]) | (scp_effort < tau_l[None]), axis=1)
-    )[0]
-
-    if len(fpp_violation_indices) > 0:
-        village.trajectory("fpp_traj", fpp_traj, color=(1, 0.5, 0), r=0.015)
-        # Render every 5th violating pose to prevent too much clutter
-        for i, idx in enumerate(fpp_violation_indices[::20]):
-            uav = village.uav(f"fpp_uav_violation_{i}")
-            transform = differential_flatness(scp_q[idx], scp_qdd[idx], yaw=0.0)
-            uav.set_transform(transform)
-
-    blast_q = blast_ctrl.q(t)
-    blast_qdd = blast_ctrl.qdd(t)
-    blast_violation_indices = np.where(
-        np.any((blast_effort > tau_u[None]) | (blast_effort < tau_l[None]), axis=1)
-    )[0]
-
-    if len(blast_violation_indices) > 0:
-        village.trajectory("blast_traj", blast_traj, color=(0, 0, 0), r=0.015)
-        for i, idx in enumerate(blast_violation_indices[::20]):
-            uav = village.uav(f"blast_uav_violation_{i}")
-            transform = differential_flatness(blast_q[idx], blast_qdd[idx], yaw=0.0)
-            uav.set_transform(transform)
-
-    village.open()
-
-    def plot_violations_independently(name, q, qdd, effort, tau_l, tau_u):
-        violation_indices = np.where(
-            np.any((effort > tau_u[None]) | (effort < tau_l[None]), axis=1)
-        )[0]
-        if len(violation_indices) > 0:
-            plotter = pv.Plotter()
-            plotter.add_text(f"{name} Violations", font_size=18)
-            color = "orange" if name == "FPP" else "black"
-            mesh = pv.lines_from_points(q[:, :3])
-            plotter.add_mesh(
-                mesh, color=color, line_width=5, render_lines_as_tubes=True
-            )
-
-            for i in violation_indices[::10]:
-                transform = differential_flatness(q[i, :3], qdd[i, :3], yaw=0.0)
-                uav = pv.Cube(x_length=0.3, y_length=0.3, z_length=0.05)
-                uav.transform(transform, inplace=True)
-                plotter.add_mesh(uav, color="red")
-
-            plotter.view_xy()
-            plotter.show_axes()
-            plotter.show(auto_close=False)
-
-    plot_violations_independently(
-        "BLAST", blast_q, blast_qdd, blast_effort, tau_l, tau_u
-    )
-    plot_violations_independently("FPP", scp_q, scp_qdd, scp_effort, tau_l, tau_u)
-
-    plt.show()
 
 
 if __name__ == "__main__":

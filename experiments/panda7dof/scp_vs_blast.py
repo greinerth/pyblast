@@ -70,6 +70,14 @@ def scp_path_length(t: float, bezier: BezierCurve) -> float:
     return np.linalg.norm(qd(t))
 
 
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
 def main():
     parser = argparse.ArgumentParser()
 
@@ -81,12 +89,6 @@ def main():
         type=float,
         default=50.0,
         help="Time when trajectory is classified as infeasible [defaults 50 s]",
-    )
-    parser.add_argument(
-        "--sdot-max",
-        type=float,
-        default=0.25,
-        help="Maximum path velocity for BLAST trajectories. [default: 0.3]",
     )
     parser.add_argument(
         "--blast-maxiter",
@@ -158,7 +160,6 @@ def main():
     n_points = abs(args.n_points)
     bspline_degree = abs(args.bspline_degree)
     bezier_degree = abs(args.bezier_degree)
-    sdot_max = abs(args.sdot_max)
     blast_maxiter = abs(args.blast_maxiter)
     n_trials = abs(args.n_trials)
     densification = args.densification
@@ -340,7 +341,6 @@ def main():
         h5f.create_dataset("n_trials", data=n_trials)
         h5f.create_dataset("bspline_degree", data=bspline_degree)
         h5f.create_dataset("bezier_degree", data=bezier_degree)
-        h5f.create_dataset("sdot_max", data=sdot_max)
         h5f.create_dataset("blast_maxiter", data=blast_maxiter)
         h5f.create_dataset("gamma_1", data=gamma_1)
         h5f.create_dataset("gamma_2", data=gamma_2)
@@ -510,6 +510,7 @@ def main():
                         )
 
                 try:
+                    plan_in = np.array(plan)
                     t1 = default_timer()
                     spp_opt, topt = blast.solve(
                         bspline_degree,
@@ -520,7 +521,7 @@ def main():
                         gamma_2=gamma_2,
                         gamma_3=gamma_3,
                         gamma_4=gamma_4,
-                        sdot_max=sdot_max,
+                        sdot_max=get_sdot_max_estimate(plan_in, QD_U) / 1.95,
                         solver="MOSEK",
                         osqp_settings={"verbose": False, "polish": True},
                     )

@@ -208,13 +208,13 @@ def main() -> None:
     )
     t0 = default_timer()
     spp_opt, topt = blast.solve(
-        3,
+        4,
         # len(safe_sets) * 1,
         safe_sets,
         wps,
         maxiter=10,
         # lambda_smooth=5.0,
-        gamma_1=0.0,
+        gamma_1=1e-9,
         osqp_settings={"verbose": False, "polishing": True},
         sdot_max=0.15,
         solver="MOSEK",
@@ -222,10 +222,10 @@ def main() -> None:
     )
     dt_blast = default_timer() - t0
 
-    blast_bspline = spp_opt.get_b_spline()
+    # blast_bspline = spp_opt.get_b_spline()
     # get knot vector which is required for integrating Basis function derivatives
-    knot_vector = blast_bspline.t
-    knot_vector = knot_vector[3:-3]
+    # knot_vector = blast_bspline.t
+    # knot_vector = knot_vector[3:-3]
 
     s_socp = topt.s
     blast_ctrl = BLASTControl(topt, spp_opt)

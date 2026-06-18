@@ -100,13 +100,19 @@ def _integrate_knot_span(
     """
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
-    row, col = np.triu_indices(n)
+
+    start_idx = k - degree
+    end_idx = k + 1
+    actual_start_idx = max(0, start_idx)
+    actual_end_idx = min(end_idx, n)
+    num_active = actual_end_idx - actual_start_idx
+    row_active, col_active = np.triu_indices(num_active)
 
     def integrand(s: float | np.ndarray[float]) -> np.ndarray[float]:
         s = np.atleast_1d(s)
-        out = np.zeros((n, s.shape[0]))
+        out = np.zeros((num_active, s.shape[0]))
         # only degree - 1 basis functions are active in interval
-        for i in range(k - degree, k + 1):
+        for i in range(actual_start_idx, actual_end_idx):
             denom = knot_vector[i + degree + 1] - knot_vector[i + 1]
             if denom > 0:
                 coeffs = np.zeros((n,))
@@ -114,10 +120,21 @@ def _integrate_knot_span(
                 spline = BSpline.construct_fast(
                     knot_vector[1:-1], coeffs, degree - 1, False
                 )
-                out[i] = spline(s) / denom
-        return out[row] * out[col] * bfunc(s)
+                out[i - actual_start_idx] = spline(s) / denom
+        return out[row_active] * out[col_active] * bfunc(s)
 
-    y_flat, _ = fixed_quad(integrand, knot_vector[k], knot_vector[k + 1], n=degree + 1)
+    y_sparse, _ = fixed_quad(
+        integrand, knot_vector[k], knot_vector[k + 1], n=degree + 1
+    )
+
+    row_global = row_active + actual_start_idx
+    col_global = col_active + actual_start_idx
+    flat_indices = (
+        row_global * n - row_global * (row_global - 1) // 2 + (col_global - row_global)
+    )
+
+    y_flat = np.zeros(n * (n + 1) // 2)
+    y_flat[flat_indices] = y_sparse
 
     return y_flat
 

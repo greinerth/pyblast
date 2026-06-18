@@ -288,7 +288,6 @@ def main() -> None:
     t0 = default_timer()
     blast_bspline, blast_socp = blast.solve(
         degree,
-        # len(safe_polytopes) * 8,
         safe_polytopes,
         # waypoints_with_orientation,
         waypoints,
@@ -304,7 +303,7 @@ def main() -> None:
         solver="MOSEK",
         # max_iter=100,
         maxiter=maxiter,
-        # k_collocation=len(safe_polytopes) * 8,
+        # k_collocation=len(safe_polytopes) * 32,
         # verbose=True,
         osqp_settings={
             "verbose": False,

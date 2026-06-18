@@ -515,7 +515,7 @@ def main():
                     spp_opt, topt = blast.solve(
                         bspline_degree,
                         hulls_in,
-                        np.array(plan),
+                        plan_in,
                         maxiter=blast_maxiter,
                         gamma_1=gamma_1,
                         gamma_2=gamma_2,

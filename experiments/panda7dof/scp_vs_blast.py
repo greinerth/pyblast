@@ -606,7 +606,7 @@ def main():
                         )
                         grp.create_dataset("blast_hausdorff", data=blast_hausdorff)
 
-        h5f.create_dataset("drm_trials", data=n_trials, dtype=np.uint32)
+        h5f.create_dataset("drm_trials", data=drm_success_cnt, dtype=np.uint32)
         h5f.create_dataset("blast_trials", data=blast_success_cnt, dtype=np.uint32)
         h5f.create_dataset("scp_trials", data=scp_success_cnt, dtype=np.uint32)
 

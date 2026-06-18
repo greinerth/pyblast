@@ -172,6 +172,12 @@ def measure_waypoint_distances(
     return distance_metric(waypoints[:-1, :], waypoints[1:, :])
 
 
+def __integrate(
+    args: tuple[np.ndarray[float], int, Callable[[float], float], int],
+) -> np.ndarray[float]:
+    return _integrate_knot_span(*args)
+
+
 def get_xi_matrix(
     knot_vector: np.ndarray[float],
     degree: int,
@@ -216,6 +222,10 @@ def get_xi_matrix(
     else:
         for task in tasks:
             y_flat += _integrate_knot_span(*task)
+
+    # with Pool(processes=min(mproc, cpu_count())) as pool:
+    #     for res in pool.starmap(_integrate_knot_span, tasks):
+    #         y_flat += res
 
     row, col = np.triu_indices(n)
 

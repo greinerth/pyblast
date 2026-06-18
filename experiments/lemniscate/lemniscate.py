@@ -208,13 +208,13 @@ def main() -> None:
     )
     t0 = default_timer()
     spp_opt, topt = blast.solve(
-        4,
+        3,
         # len(safe_sets) * 1,
         safe_sets,
         wps,
         maxiter=10,
         # lambda_smooth=5.0,
-        gamma_1=1e-9,
+        gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
         sdot_max=0.15,
         solver="MOSEK",

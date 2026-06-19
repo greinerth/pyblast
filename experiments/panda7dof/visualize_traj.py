@@ -122,7 +122,7 @@ def main() -> None:
     blast_total = -1
     scp_total = -1
     blast_s_dot = None
-    sdot_max = None
+    blast_sdot_max = None
     blast_q = None
     blast_qd = None
     blast_qdd = None
@@ -203,7 +203,7 @@ def main() -> None:
                 f"Trajectory index {args.experiment_number} not found in results file."
             )
             raise ValueError(msg)
-        sdot_max = f["sdot_max"][()]
+        # sdot_max = f["sdot_max"][()]
         if "blast_tau" in f[trial]:
             blast_q = f[trial]["blast_q"][:]
             blast_qd = f[trial]["blast_qd"][:]
@@ -211,6 +211,7 @@ def main() -> None:
             blast_tau = f[trial]["blast_tau"][:]
             blast_total = f[trial]["blast_time"][()]
             blast_s_dot = f[trial]["blast_s_dot"][:]
+            blast_sdot_max = f[trial]["blast_s_dot_max"][()]
 
         if "scp_tau" in f[trial]:
             scp_q = f[trial]["scp_q"][:]
@@ -284,7 +285,9 @@ def main() -> None:
             if args.show_path_velocity:
                 svals = np.linspace(0, 1, blast_s_dot.shape[0])
                 ax0[0].plot(svals, blast_s_dot, color="black", linewidth=2.0)
-                ax0[0].axhline(sdot_max, color="black", linestyle="--", linewidth=2.0)
+                ax0[0].axhline(
+                    blast_sdot_max, color="black", linestyle="--", linewidth=2.0
+                )
                 ax0[0].set_xlabel(r"$\mathrm{s}$", fontsize=15)
                 ax0[0].set_ylabel(r"$\dot{\mathrm{s}}$", fontsize=15)
                 ax0[0].grid()

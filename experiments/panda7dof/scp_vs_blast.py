@@ -512,6 +512,7 @@ def main():
                 try:
                     plan_in = np.array(plan)
                     t1 = default_timer()
+                    blast_sdot_max = get_sdot_max_estimate(plan_in, QD_U)
                     spp_opt, topt = blast.solve(
                         bspline_degree,
                         hulls_in,
@@ -521,7 +522,7 @@ def main():
                         gamma_2=gamma_2,
                         gamma_3=gamma_3,
                         gamma_4=gamma_4,
-                        sdot_max=get_sdot_max_estimate(plan_in, QD_U),
+                        sdot_max=blast_sdot_max,
                         solver="CLARABEL",
                         osqp_settings={"verbose": False, "polish": True},
                     )
@@ -586,6 +587,7 @@ def main():
                                 for i in range(blast_q.shape[0])
                             ]
                         )
+                        grp.create_dataset("blast_sdot_max", data=blast_sdot_max)
                         grp.create_dataset("blast_q", data=blast_q)
                         grp.create_dataset("blast_qd", data=blast_qd)
                         grp.create_dataset("blast_qdd", data=blast_qdd)

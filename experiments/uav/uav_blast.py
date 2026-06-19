@@ -571,7 +571,7 @@ def main() -> None:
     hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         bspline.control_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     msg = f"BLAST Actuation-energy: {actuation_energy:.4f}"
     logging.info(msg)

@@ -475,7 +475,7 @@ def main():
                         ctrl_points = [curve.points for curve in scp.curves]
                         ctrl_points = np.concatenate(ctrl_points, axis=0)
                         scp_hausdorff = compute_hausdorff_distance(
-                            hulls_in, ctrl_points, solver="MOSEK"
+                            hulls_in, ctrl_points, solver="CLARABEL"
                         )
 
                         _q = np.array([scp(t) for t in times], dtype=float)
@@ -575,7 +575,7 @@ def main():
                             ):
                                 blast_length += res
                         blast_hausdorff = compute_hausdorff_distance(
-                            hulls_in, spp_opt.control_points, solver="MOSEK"
+                            hulls_in, spp_opt.control_points, solver="CLARABEL"
                         )
 
                         blast_q = blast_ctrl.q(np.linspace(0, 1.0, n_points))[:, :7]

@@ -413,7 +413,7 @@ def main() -> None:
             path_length += res
 
     blast_hausdorff_distance = compute_hausdorff_distance(
-        cvxsets_in, ctrlpointopt.control_points, solver="MOSEK"
+        cvxsets_in, ctrlpointopt.control_points, solver="CLARABEL"
     )
 
     msg = [
@@ -471,7 +471,7 @@ def main() -> None:
     scp_ctrl_points = [curve.points for curve in bezier.curves]
     scp_ctrl_points = np.concatenate(scp_ctrl_points, axis=0)
     scp_hausdorff_distance = compute_hausdorff_distance(
-        cvxsets_in, scp_ctrl_points, solver="MOSEK"
+        cvxsets_in, scp_ctrl_points, solver="CLARABEL"
     )
     path_length = quad(
         scp_path_length, bezier.initial_time, bezier.final_time, args=(bezier,)

@@ -222,7 +222,7 @@ if __name__ == "__main__":
     hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         ctrl_pts,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     path_length: float = 0.0
     path_energy: float = 0.0

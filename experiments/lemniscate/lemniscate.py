@@ -319,7 +319,7 @@ def main() -> None:
     blast_hausdorff = compute_hausdorff_distance(
         safe_sets,
         spp_opt.control_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
 
     scp_trajectory = []

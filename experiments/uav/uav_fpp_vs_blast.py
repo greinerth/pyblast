@@ -358,7 +358,7 @@ def main() -> None:
     blast_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         blast_bspline.control_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
 
     alpha = [0, 0, 0, 1]  # cost weights
@@ -389,7 +389,7 @@ def main() -> None:
     scp_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         scp_ctrl_pts,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     scp_path_length: float = 0.0
 

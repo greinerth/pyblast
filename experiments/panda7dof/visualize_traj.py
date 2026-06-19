@@ -211,7 +211,7 @@ def main() -> None:
             blast_tau = f[trial]["blast_tau"][:]
             blast_total = f[trial]["blast_time"][()]
             blast_s_dot = f[trial]["blast_s_dot"][:]
-            blast_sdot_max = f[trial]["blast_s_dot_max"][()]
+            blast_sdot_max = f[trial]["blast_sdot_max"][()]
 
         if "scp_tau" in f[trial]:
             scp_q = f[trial]["scp_q"][:]

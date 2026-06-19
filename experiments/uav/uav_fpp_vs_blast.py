@@ -516,7 +516,8 @@ def main() -> None:
         render_points_as_spheres=True,
     )
     plotter.view_xy()
-    plotter.show_axes()
+    # plotter.show_axes()
+    plotter.camera.roll = -90.0
     plotter.show(auto_close=False)
     plotter.save_graphic("blast_vs_fpp.svg")
 

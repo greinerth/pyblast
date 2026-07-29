@@ -53,6 +53,7 @@ def test_blast() -> None:
         gamma_2=1e-6,
         sdot_max=sdotmax,
         out_ctrl_points_timeopt=outputs,
+        solver="CLARABEL",
     )
 
     assert isinstance(

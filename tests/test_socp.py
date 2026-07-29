@@ -10,7 +10,7 @@ from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
 from pyblast.socp import TimeOptTrajectory, TimeSOCP
 
 
-class Particle2D(BaseDynamics):
+class Particle2D(BaseDynamics):  # type: ignore[misc]
     def __init__(self, mass: float = 1.0) -> None:
         super().__init__()
         self._mass = mass
@@ -73,7 +73,7 @@ def test_socp() -> None:
         gamma_2=1e-6,
         sdot_max=sdotmax,
     )
-    socp.solve(verbose=True)
+    socp.solve(verbose=True, solver="CLARABEL")
     a = socp.a
     b = socp.b
     c = socp.c

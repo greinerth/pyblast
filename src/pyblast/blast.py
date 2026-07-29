@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -33,6 +34,60 @@ class _DummyTrajectory(BaseTrajectory):
         return np.zeros_like(np.atleast_1d(s))
 
 
+class _DummyVar:
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+
+def _copy_time_socp(tsocp: TimeSOCP) -> TimeSOCP:
+    new_tsocp = copy.copy(tsocp)
+
+    def _wrap(val: Any, orig_attr: Any) -> Any:
+        if hasattr(orig_attr, "value"):
+            return _DummyVar(val)
+        return val
+
+    new_tsocp._a = _wrap(  # pylint: disable=protected-access
+        tsocp.a.copy() if tsocp.a is not None else None,
+        getattr(tsocp, "_a", None),  # pylint: disable=protected-access
+    )
+    new_tsocp._b = _wrap(  # pylint: disable=protected-access
+        tsocp.b.copy() if tsocp.b is not None else None,
+        getattr(tsocp, "_b", None),  # pylint: disable=protected-access
+    )
+    new_tsocp._c = _wrap(  # pylint: disable=protected-access
+        tsocp.c.copy() if tsocp.c is not None else None,
+        getattr(tsocp, "_c", None),  # pylint: disable=protected-access
+    )
+    new_tsocp._d = _wrap(  # pylint: disable=protected-access
+        tsocp.d.copy() if tsocp.d is not None else None,
+        getattr(tsocp, "_d", None),  # pylint: disable=protected-access
+    )
+    new_tsocp._e = _wrap(  # pylint: disable=protected-access
+        tsocp.e.copy() if tsocp.e is not None else None,
+        getattr(tsocp, "_e", None),  # pylint: disable=protected-access
+    )
+    new_tsocp._taus = _wrap(  # pylint: disable=protected-access
+        tsocp.taus.copy() if tsocp.taus is not None else None,
+        getattr(tsocp, "_taus", None),
+    )
+    new_tsocp._s = tsocp.s.copy() if tsocp.s is not None else None  # pylint: disable=protected-access
+    return new_tsocp
+
+
+def _copy_ctrl_point_bspline(bspline: CtrlPointBSpline) -> CtrlPointBSpline:
+    new_bspline = copy.copy(bspline)
+    if getattr(bspline, "_x0", None) is not None:  # pylint: disable=protected-access
+        new_bspline._x0 = bspline._x0.copy()  # pylint: disable=protected-access
+    if getattr(bspline, "_y0", None) is not None:  # pylint: disable=protected-access
+        new_bspline._y0 = bspline._y0.copy()  # pylint: disable=protected-access
+    if getattr(bspline, "_knotvector", None) is not None:  # pylint: disable=protected-access
+        new_bspline._knotvector = (  # pylint: disable=protected-access
+            bspline._knotvector.copy()  # pylint: disable=protected-access
+        )
+    return new_bspline
+
+
 class BLAST:
     """Perform Biconvex Limit-Aware System Traversal (BLAST)
     :param dynamics: System dynamics
@@ -50,7 +105,6 @@ class BLAST:
     def __init__(
         self,
         dynamics: BaseDynamics,
-        # qd_u: np.ndarray[float],
         qdd_l: np.ndarray[float],
         qdd_u: np.ndarray[float],
         tau_l: np.ndarray[float],
@@ -59,7 +113,6 @@ class BLAST:
         /,
     ) -> None:
         self._dynamics: BaseDynamics = dynamics
-        # self._qd_u: np.ndarray[float] = qd_u
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
         self._tau_l: np.ndarray[float] = tau_l
@@ -79,15 +132,18 @@ class BLAST:
         k_collocation: int = -1,
         # eps: float = 1e-8,
         time_threshold: float = 1e-3,
-        gamma_0: float = 1e-6,
+        # gamma_0: float = 1e-6,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
-        gamma_0_scale: float = 2.0,
-        lambda_smooth: float = 1e-6,
+        gamma_3: float = 0.0,
+        gamma_4: float = 0.0,
+        # gamma_0_scale: float = 2.0,
+        # lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 1.0,
         osqp_settings: dict[str, Any] | None = None,
+        out_ctrl_points_timeopt: list[tuple[CtrlPointBSpline, TimeSOCP]] | None = None,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -109,15 +165,14 @@ class BLAST:
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
         :type time_threshold: float, optional
-        :param gamma_0: Initial tuning parameter :math:`\gamma_0`; Controls the trust in the current trajectory, defaults to 1e-6.
-        :type gamma_0: float, optional
         :param gamma_1: Tuning parameter :math:`\gamma_1`. Used for controlling impact of thermal energy, defaults to 1.0, defaults to 1.0
         :type gamma_1: float, optional
         :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
-        :param gamma_0_scale: Controls the scaling of parameter 'gamma_0'; If the time of the time optimal trajectory increases,
-            'gamma_0' is multiplied by 'gamma_0_scale' else it is divided by 'gamma_0_scale'; defaults to 2.0
-        :type gamma_0_scale: float, optional
+        :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+        :type gamma_3: float, optional
+        :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+        :type gamma_4: float, optional
         :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
         :type lambda_smooth: float, optional
         :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
@@ -126,8 +181,11 @@ class BLAST:
         :type sdot_final: float, optional
         :param sdot_max: Maximum velocity of time optimal path, defaults to 0.1
         :type sdot_max: float, optional
+        :param out_ctrl_points_timeopt: Optional list to store the output of control points and time optimizations for each iteration if not None, defaults to None
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
+        :param socp_solver: Additional parameters for the SOCP solver, defaults to None
+        :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
         :rtype: tuple[CtrlPointBSpline, TimeSOCP]
         """
@@ -138,16 +196,20 @@ class BLAST:
             degree,
             cvx_polytopes,
             waypoints,
-            dummy.evaluate,
+            dummy,
             mproc=mproc,
             # eps=eps,
-            lamb=lambda_smooth,
+            # lamb=lambda_smooth,
             osqp_settings=osqp_settings,
+            # qd_l = -self._qd_u,
+            # qd_u=self._qd_u,
+            # qdd_l=self._qdd_l,
+            # qdd_u=self._qdd_u,
         )
         try:
             ctrlpointopt.solve()
         except OSQPException as e:
-            msg = "Initial OSQP failed, consider adjusting parameter 'eps' for better numerical integration!."
+            msg = "Initial OSQP failed! Ensure that covnex sets are overlapping!"
             raise OSQPException(msg) from e
 
         if k_collocation < 0:
@@ -167,6 +229,8 @@ class BLAST:
             sdot_start=sdot_start,
             gamma_1=gamma_1,
             gamma_2=gamma_2,
+            gamma_3=gamma_3,
+            gamma_4=gamma_4,
             sdot_max=sdot_max,
         )
         try:
@@ -175,59 +239,75 @@ class BLAST:
             msg = "Initial SOCP failed! Try lower values for 's_dot_max'!"
             raise cp.SolverError(msg) from e
 
-        prev_ttime = 0.0
-        # prev_time_variation = np.inf
-        gamma = abs(gamma_0)
-        gamma_scale = abs(gamma_0_scale)
-        init: bool = False
-
-        for self._iter in range(maxiter):
-            timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
-            ttime = timeopt.time
-            if not init:
-                prev_ttime = ttime
-                # gamma = gamma * gamma_scale
-                init = True
-                time_variation = float("inf")
-            else:
-                time_variation = ttime - prev_ttime
-                gamma = (
-                    gamma * gamma_scale
-                    if time_variation > 0  # prev_time_variation
-                    else gamma / gamma_scale
+        if out_ctrl_points_timeopt is not None:
+            out_ctrl_points_timeopt.append(
+                (
+                    _copy_ctrl_point_bspline(ctrlpointopt),
+                    _copy_time_socp(timeopt),
                 )
-            ctrlpointopt.update_bfunc(
-                timeopttraj.evaluate, gamma=gamma, lamb=lambda_smooth
+            )
+
+        prev_ttime = 1.0 / abs(sdot_max)
+        timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+        ttime = timeopt.time
+        self._err = abs(ttime - prev_ttime)
+        msg_list = [
+            f"Iteration {self._iter}",
+            f"dt: {self._err:.4f}",
+            # f"gamma: {gamma:2e}",
+            f"optimal time: {ttime:.4f}",
+        ]
+        prev_ttime = ttime
+        msg = " - ".join(msg_list)
+        logger.info(msg)
+
+        for _ in range(1, maxiter):
+            self._iter += 1
+
+            if self._err < time_threshold:
+                break
+
+            ctrlpointopt.update_tsocp(
+                timeopttraj,  # gamma=gamma, lamb=lambda_smooth
+                # qdd_l=self._qdd_l,
+                # qdd_u=self._qdd_u,
+                # qd_l=-self._qd_u,
+                # qd_u=self._qd_u,
             )
             try:
                 ctrlpointopt.solve()
             except OSQPException as e:
-                msg = "OSQP solver failed, increase 'gamma_0' for numerical stability!"
+                msg = "OSQP solver failed, adjust 'gamma_1 - gamma_2' and 'sdot_max'!"
                 raise OSQPException(msg) from e
 
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))
             try:
                 timeopt.solve(**socp_solver)
             except cp.SolverError as e:
-                msg = "SOCP solver failed, adjust 'gamma_1', 'gamma_2' and decrease 'sdot_max'!"
+                msg = "SOCP solver failed, adjust adjust 'gamma_1 - gamma_2' and decrease 'sdot_max'!"
                 raise cp.SolverError(msg) from e
 
+            timeopttraj = TimeOptTrajectory(timeopt.b, timeopt.a, timeopt.s)
+            ttime = timeopt.time
+            time_variation = ttime - prev_ttime
             self._err = abs(time_variation)
+            prev_ttime = ttime
 
             msg_list = [
                 f"Iteration {self._iter}",
-                f"error: {self._err:.4f}",
-                f"gamma: {gamma:2e}",
+                f"dt: {self._err:.4f}",
+                # f"gamma: {gamma:2e}",
                 f"optimal time: {ttime:.4f}",
             ]
             msg = " - ".join(msg_list)
             logger.info(msg)
-            if self._err < time_threshold:
-                break
-            # prev_time_variation = time_variation
-            prev_ttime = ttime
-
-        self._iter += 1
+            if out_ctrl_points_timeopt is not None:
+                out_ctrl_points_timeopt.append(
+                    (
+                        _copy_ctrl_point_bspline(ctrlpointopt),
+                        _copy_time_socp(timeopt),
+                    )
+                )
 
         return ctrlpointopt, timeopt
 

@@ -134,28 +134,28 @@ class Village(EnvironmentVisualizer):
         c2 = np.array([x, y, -0.005])
         return self.cylinder(name, c1, c2, r, color)
 
-    def bush(self, name, c, r, h):
+    def bush(self, name, c, r, h, opacity=1.0):
         c = np.array(c, dtype=float)
 
         lower = [c[0] - r, c[1] - r, 0]
         upper = [c[0] + r, c[1] + r, h]
         color = (0, 0.5, 0)
-        return self.box(name, lower, upper, color)
+        return self.box(name, lower, upper, color, opacity=opacity)
 
-    def tree(self, name, c, r, r_trunk):
+    def tree(self, name, c, r, r_trunk, opacity=1.0):
         c = np.array(c, dtype=float)
 
         lower = [c[0] - r_trunk, c[1] - r_trunk, 0]
         upper = [c[0] + r_trunk, c[1] + r_trunk, c[2] - r]
         color = (0.7, 0.35, 0)
-        trunk = self.box(name + "_trunk", lower, upper, color)
+        trunk = self.box(name + "_trunk", lower, upper, color, opacity=opacity)
 
         color = (0.2, 0.8, 0.2)
-        foliage = self.cube(name + "_foliage", c, r, color)
+        foliage = self.cube(name + "_foliage", c, r, color, opacity=opacity)
 
         return trunk, foliage
 
-    def building(self, name, c, r, n):
+    def building(self, name, c, r, n, opacity=1.0):
         c = np.array(c, dtype=float)
         r = np.array(r, dtype=float)
         n = np.array(n, dtype=int)
@@ -164,13 +164,13 @@ class Village(EnvironmentVisualizer):
         lower = [c[0] - r[0], c[1] - r[1], 0]
         upper = [c[0] + r[0], c[1] + r[1], h]
         color = (0.8, 0.8, 0.8)
-        body = self.box(name + "_body", lower, upper, color)
+        body = self.box(name + "_body", lower, upper, color, opacity=opacity)
 
         roof_ratio = 1 / 50
         lower[2] = h
         upper[2] = h * (1 + roof_ratio)
         color = (0.7, 0.0, 0.0)
-        roof = self.box(name + "_roof", lower, upper, color)
+        roof = self.box(name + "_roof", lower, upper, color, opacity=opacity)
 
         windows = []
         eps = 1e-2
@@ -187,10 +187,18 @@ class Village(EnvironmentVisualizer):
                 cij = np.array([c[0] - r[0] + d[0] * (i + 0.5), c[1], d[2] * (j + 0.5)])
                 lij = cij - dw
                 uij = cij + dw
-                windows.append(self.box(name + f"_window_x_{i}_{j}", lij, uij, wcolor))
+                windows.append(
+                    self.box(
+                        name + f"_window_x_{i}_{j}", lij, uij, wcolor, opacity=opacity
+                    )
+                )
                 lij -= df
                 uij += df
-                windows.append(self.box(name + f"_frame_x_{i}_{j}", lij, uij, fcolor))
+                windows.append(
+                    self.box(
+                        name + f"_frame_x_{i}_{j}", lij, uij, fcolor, opacity=opacity
+                    )
+                )
 
         dw = np.array([r[0] + 2 * eps, wr[1], wr[2]])
         df = [-eps, f[1], f[2]]
@@ -199,11 +207,19 @@ class Village(EnvironmentVisualizer):
                 cij = np.array([c[0], c[1] - r[1] + d[1] * (i + 0.5), d[2] * (j + 0.5)])
                 lij = cij - dw
                 uij = cij + dw
-                windows.append(self.box(name + f"_window_y_{i}_{j}", lij, uij, wcolor))
+                windows.append(
+                    self.box(
+                        name + f"_window_y_{i}_{j}", lij, uij, wcolor, opacity=opacity
+                    )
+                )
 
                 lij -= df
                 uij += df
-                windows.append(self.box(name + f"_frame_y_{i}_{j}", lij, uij, fcolor))
+                windows.append(
+                    self.box(
+                        name + f"_frame_y_{i}_{j}", lij, uij, fcolor, opacity=opacity
+                    )
+                )
 
         return body, roof, windows
 

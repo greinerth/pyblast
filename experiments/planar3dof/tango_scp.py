@@ -73,6 +73,14 @@ def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
     return np.linalg.norm(qd(t))
 
 
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
 def main() -> None:
     parser = ArgumentParser("Test simple B-Spline scenario")
     parser.add_argument(
@@ -83,13 +91,13 @@ def main() -> None:
         help="Maximum number of iterations [default: 10]",
     )
 
-    parser.add_argument(
-        "-g",
-        "--gamma",
-        type=float,
-        default=1e-6,
-        help="Initial proximal operator parameter [default: 1e-6]",
-    )
+    # parser.add_argument(
+    #     "-g",
+    #     "--gamma",
+    #     type=float,
+    #     default=1e-6,
+    #     help="Initial proximal operator parameter [default: 1e-6]",
+    # )
     parser.add_argument(
         "-t",
         "--timevar",
@@ -97,47 +105,62 @@ def main() -> None:
         default=1e-3,
         help="Time variation threshold [default: 1e-3]",
     )
+    # parser.add_argument(
+    #     "-s",
+    #     "--gamma_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Gamma scaling factor [default: 2.0]",
+    # )
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1.0,
+    #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    # )
     parser.add_argument(
-        "-s",
-        "--gamma_scale",
+        "--bspline-degree", type=int, default=3, help="B-Spline degree [default: 3]"
+    )
+
+    parser.add_argument(
+        "--bezier-degree", type=int, default=7, help="Beziér degree [default: 7]"
+    )
+
+    parser.add_argument(
+        "--gamma_1",
         type=float,
-        default=2.0,
-        help="Gamma scaling factor [default: 2.0]",
+        default=0.0,
+        help="Gamma 1 - Control thermal dissipation [default: 0.0]",
     )
     parser.add_argument(
-        "--lambda_smooth",
+        "--gamma_2",
         type=float,
-        default=1.0,
-        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+        default=1e-6,
+        help="Gamma 2 - Control torque smoothness [default: 1e-6]",
     )
     parser.add_argument(
-        "--bspline_degree", type=int, default=3, help="B-Spline degree [default: 3]"
-    )
-
-    parser.add_argument(
-        "--bezier_degree", type=int, default=7, help="Beziér degree [default: 7]"
-    )
-
-    parser.add_argument(
-        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
+        "--gamma_3",
+        type=float,
+        default=0.0,
+        help="Gamma 3 - Control kinetic energy [default: 0.0]",
     )
     parser.add_argument(
-        "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
-    )
-    parser.add_argument(
-        "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
+        "--gamma_4",
+        type=float,
+        default=0.0,
+        help="Gamma 4 - Control actuation energy [default: 0.0]",
     )
 
     parser.add_argument(
-        "--gamma_tt", type=float, default=0.1, help="Gamma for TT-PDF [default: 0.1]"
+        "--gamma-tt", type=float, default=0.1, help="Gamma for TT-PDF [default: 0.1]"
     )
 
     parser.add_argument(
-        "--nswp_tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
+        "--nswp-tt", type=int, default=20, help="TT-Cross sweeps [default: 20]"
     )
 
     parser.add_argument(
-        "--n_svals",
+        "--n-svals",
         type=int,
         default=256,
         help="Number of s values for plotting [default: 256]",
@@ -154,19 +177,21 @@ def main() -> None:
 
     maxiter: int = min(max(args.maxiter, 1), 100)
     # eps: float = abs(args.eps)
-    gamma: float = abs(args.gamma)
+    # gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     bspline_degree: int = min(max(args.bspline_degree, 2), 10)
     bezier_degree: int = min(max(args.bezier_degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
+    # gamma_scale: float = abs(args.gamma_scale)
+
     n_svals = min(max(args.n_svals, 32), 1024)
     gamma_tt = abs(args.gamma_tt)
     nswp_tt = min(max(args.nswp_tt, 1), 100)
-    lambda_smooth: float = abs(args.lambda_smooth)
+    # lambda_smooth: float = abs(args.lambda_smooth)
     mproc: int = min(max(args.mproc, 1), 32)
 
     pv.global_theme.allow_empty_mesh = True
@@ -315,6 +340,7 @@ def main() -> None:
 
     blast = BLAST(
         robot_dynamics,
+        # robot_dynamics.robot.joint_velocity_limits,
         -robot_dynamics.robot.joint_acceleration_limits,
         robot_dynamics.robot.joint_acceleration_limits,
         -robot_dynamics.robot.torque_limits,
@@ -330,18 +356,22 @@ def main() -> None:
         # len(cvxsets_in) * 8,
         cvxsets_in,
         waypoints,
-        gamma_0=gamma,
+        # gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
         osqp_settings={"verbose": False, "polish": True},
-        sdot_max=sdot_max,
+        sdot_max=get_sdot_max_estimate(
+            waypoints, robot_dynamics.robot.joint_velocity_limits
+        ),
         # verbose=True,
-        solver="MOSEK",
+        solver="CLARABEL",
         maxiter=maxiter,
         time_threshold=timevar,
         # eps=eps,
-        gamma_0_scale=gamma_scale,
-        lambda_smooth=lambda_smooth,
+        # gamma_0_scale=gamma_scale,
+        # lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
 
@@ -383,7 +413,7 @@ def main() -> None:
             path_length += res
 
     blast_hausdorff_distance = compute_hausdorff_distance(
-        cvxsets_in, ctrlpointopt.control_points, solver="MOSEK"
+        cvxsets_in, ctrlpointopt.control_points, solver="CLARABEL"
     )
 
     msg = [
@@ -441,7 +471,7 @@ def main() -> None:
     scp_ctrl_points = [curve.points for curve in bezier.curves]
     scp_ctrl_points = np.concatenate(scp_ctrl_points, axis=0)
     scp_hausdorff_distance = compute_hausdorff_distance(
-        cvxsets_in, scp_ctrl_points, solver="MOSEK"
+        cvxsets_in, scp_ctrl_points, solver="CLARABEL"
     )
     path_length = quad(
         scp_path_length, bezier.initial_time, bezier.final_time, args=(bezier,)

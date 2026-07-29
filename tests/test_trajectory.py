@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.spatial import ConvexHull
-from test_bsplineopt import _bfunc
 
+from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import (
     BSplineTrajectory,
     CtrlPointBSpline,
@@ -21,7 +21,7 @@ def test_trajcetory() -> None:
     rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
 
     cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
-    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _bfunc, mproc=8)
+    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=8)
     opt.solve()
     bspline = opt.get_b_spline()
 

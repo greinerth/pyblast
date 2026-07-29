@@ -18,12 +18,17 @@ from uav_blast import (
     blast_power,
     building,
     bush,
+    get_sdot_max_estimate,
     tree,
 )
 from uav_fpp import init_times, scp_power
 from uav_visualization import Village
 
-from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+from pyblast.blast import (
+    BLAST,
+    BLASTControl,
+    TimeOptTrajectory,
+)
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
@@ -71,13 +76,13 @@ def main() -> None:
         default=100,
         help="Maximum number of iterations [default: 100]",
     )
-    parser.add_argument(
-        "-g",
-        "--gamma",
-        type=float,
-        default=1e-6,
-        help="Initial proximal operator parameter [default: 1e-6]",
-    )
+    # parser.add_argument(
+    #     "-g",
+    #     "--gamma",
+    #     type=float,
+    #     default=1e-6,
+    #     help="Initial proximal operator parameter [default: 1e-6]",
+    # )
     parser.add_argument(
         "-t",
         "--timevar",
@@ -85,32 +90,41 @@ def main() -> None:
         default=1e-3,
         help="Time variation threshold [default: 1e-3]",
     )
-    parser.add_argument(
-        "-s",
-        "--gamma_scale",
-        type=float,
-        default=2.0,
-        help="Gamma scaling factor [default: 2.0]",
-    )
+    # parser.add_argument(
+    #     "-s",
+    #     "--gamma_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Gamma scaling factor [default: 2.0]",
+    # )
     parser.add_argument(
         "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
 
-    parser.add_argument(
-        "--sdot_max", type=float, default=0.1, help="Maximum sdot [default: 0.1]"
-    )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
     )
     parser.add_argument(
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
     )
+
     parser.add_argument(
-        "--lambda_smooth",
-        type=float,
-        default=1.0,
-        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+        "--gamma_3", type=float, default=0, help="Gamma 3 (System energy) [default: 0]"
     )
+
+    parser.add_argument(
+        "--gamma_4",
+        type=float,
+        default=0,
+        help="Gamma 4 (Actuation energy) [default: 0]",
+    )
+
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1.0,
+    #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    # )
     parser.add_argument(
         "--mproc", type=int, default=8, help="Number of processes [default: 8]"
     )
@@ -122,18 +136,19 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    gamma: float = abs(args.gamma)
+    # gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     degree: int = min(max(args.degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
+    # gamma_scale: float = abs(args.gamma_scale)
 
-    lambda_smooth = abs(args.lambda_smooth)
+    # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
-    npoints = min(max(args.npoints, 1), 1024)
+    npoints = min(max(args.npoints, 1), 2048)
 
     # initializes 3d environment (run this notebook to the end, and
     # then go to the link below to see the animation of the uav flight)
@@ -165,7 +180,9 @@ def main() -> None:
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4, r_uav, village_height))
+                blocks.append(
+                    building(village, i, j, 4, r_uav, village_height, opacity=0.125)
+                )
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -209,11 +226,15 @@ def main() -> None:
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = tree(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.125
+                    )
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = bush(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.125
+                    )
                     L += Lij
                     U += Uij
 
@@ -222,6 +243,7 @@ def main() -> None:
 
     uav_dynamics = UAVDynamics(mass=2.0)
     tau_l = -np.ones(3) * 40.0 / np.sqrt(3)
+    # tau_l = -np.array([5, 1, 40.0 / np.sqrt(3)])
     tau_u = -tau_l
     qd_u = np.array([20.0, 20.0, 4.0])
     qdd_l = np.array([-5, -5, -9])
@@ -253,36 +275,30 @@ def main() -> None:
         village.box(f"safe_box_{i}", low, high, color=(0, 0, 1), opacity=0.1)
 
     blast = BLAST(uav_dynamics, qdd_l, qdd_u, tau_l, tau_u)
+
     t0 = default_timer()
-    bspline, socp = blast.solve(
+    blast_bspline, blast_socp = blast.solve(
         degree,
-        # len(safe_polytopes) * 8,
         safe_polytopes,
-        # waypoints_with_orientation,
         waypoints,
-        gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
-        sdot_max=sdot_max,
-        # eps=eps,
-        solver="MOSEK",
-        # max_iter=100,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
+        sdot_max=get_sdot_max_estimate(waypoints, qd_u),
+        solver="CLARABEL",
         maxiter=maxiter,
-        # k_collocation=len(safe_polytopes) * 8,
-        # verbose=True,
         osqp_settings={
             "verbose": False,
             "polish": True,
             # "scaling": 1,
         },
         time_threshold=timevar,
-        gamma_0_scale=gamma_scale,
-        lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
-    blast_bspline = bspline.get_b_spline()
-    blast_ctrl = BLASTControl(socp, bspline)
-    s = socp.s
+    # blast_bspline = bspline.get_b_spline()
+    blast_ctrl = BLASTControl(blast_socp, blast_bspline)
+    s = blast_socp.s
     s_k_plus_1_div_2 = s[:-1] + (s[1:] - s[:-1]) / 2.0
     qdot = blast_ctrl.qd(s_k_plus_1_div_2)
 
@@ -300,25 +316,35 @@ def main() -> None:
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == tau.shape[1], "Torque constraints violated!"
 
-    timeopt = TimeOptTrajectory(socp.b, socp.a, socp.s)
-    blast_path_energy: float = bspline.compute_path_energy(timeopt.evaluate)
-    _blast_path_length: float = 0.0
+    #  timeopt = TimeOptTrajectory(blast_socp.b, blast_socp.a, blast_socp.s)
+    # blast_path_energy: float = blast_bspline.compute_path_energy(timeopt.evaluate)
 
-    s = socp.s
+    blast_path_length_val = 0
+    blast_path_energy = 0
+    blast_actuation_energy = 0
+    blast_hausdorff_distance = 0
 
+    # s = blast_socp.s
+    bspline = blast_bspline.get_b_spline()
     with mp.Pool(mproc) as pool:
+        s = blast_socp.s
 
         def integrate(args: list[float]) -> float:
             t0, t1 = args
-            return quad(blast_path_length, t0, t1, args=(blast_bspline,))[0]
+            return quad(blast_path_length, t0, t1, args=(bspline,))[0]
 
         for res in pool.imap_unordered(
             integrate,
             ((s[i], s[i + 1]) for i in range(s.shape[0] - 1)),
         ):
-            _blast_path_length += res
+            blast_path_length_val += res
+
+    bfunc = TimeOptTrajectory(blast_socp.b, blast_socp.a, blast_socp.s)
+    blast_path_energy = blast_bspline.compute_path_energy(bfunc.evaluate)
 
     power = np.zeros(3)
+
+    s = blast_socp.s
     for i in range(s.shape[0] - 1):
         power += quad_vec(
             blast_power,
@@ -327,13 +353,12 @@ def main() -> None:
             workers=mproc,
             args=(blast_ctrl, uav_dynamics),
         )[0]
-    blast_actuation_energy = np.sum(power)
-    blast_nctrl = bspline.control_points.shape[0]
-    blast_total = socp.time
+    blast_actuation_energy = float(np.sum(power))
+
     blast_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
-        bspline.control_points,
-        solver="MOSEK",
+        blast_bspline.control_points,
+        solver="CLARABEL",
     )
 
     alpha = [0, 0, 0, 1]  # cost weights
@@ -364,7 +389,7 @@ def main() -> None:
     scp_hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         scp_ctrl_pts,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     scp_path_length: float = 0.0
 
@@ -398,19 +423,21 @@ def main() -> None:
     scp_actuation_energy = np.sum(_power)
     scp_nctrl = scp_ctrl_pts.shape[0]
 
+    blast_nctrl = blast_bspline.control_points.shape[0]
+
     msg = f"BLAST Actuation-energy: {blast_actuation_energy:.4f}"
     logging.info(msg)
 
     msg = f"BLAST Path-energy: {blast_path_energy:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST Path-length: {_blast_path_length:.4f}"
+    msg = f"BLAST Path-length: {blast_path_length_val:.4f}"
     logging.info(msg)
 
     msg = f"BLAST Hausdorff-distance : {blast_hausdorff_distance:.4f}"
     logging.info(msg)
 
-    msg = f"BLAST total time: {blast_total:.4f} [s]"
+    msg = f"BLAST total time: {blast_socp.time:.4f} [s]"
     logging.info(msg)
 
     msg = f"BLAST Computation time: {dt_blast:.4f} [s]"
@@ -441,6 +468,7 @@ def main() -> None:
     logging.info(msg)
 
     t_samples = np.linspace(0, 1.0, npoints)
+    blast_ctrl = BLASTControl(blast_socp, blast_bspline)
     blast_traj = blast_ctrl.q(t_samples)
     fpp_samples = np.linspace(0.0, p.duration, npoints)
     fpp_traj = np.array([p(ti) for ti in fpp_samples])
@@ -488,7 +516,8 @@ def main() -> None:
         render_points_as_spheres=True,
     )
     plotter.view_xy()
-    plotter.show_axes()
+    # plotter.show_axes()
+    plotter.camera.roll = -90.0
     plotter.show(auto_close=False)
     plotter.save_graphic("blast_vs_fpp.svg")
 

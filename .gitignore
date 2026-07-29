@@ -189,3 +189,11 @@ Thumbs.db
 # Common editor files
 *~
 *.swp
+
+# panda7dof experiment generated files
+experiments/panda7dof/scene/
+experiments/panda7dof/util/panda_rm.map
+experiments/panda7dof/util/tmp/
+experiments/panda7dof/panda_trajectory.h5
+experiments/panda7dof/joint_efforts.png
+experiments/panda7dof/images/

@@ -15,9 +15,28 @@ from scipy.spatial.transform import Rotation as R
 from uav_visualization import Village
 
 from pyblast.blast import BLAST, BLASTControl, TimeOptTrajectory
+
+# from pyblast.blast_admm import BLASTADMM as BLAST
 from pyblast.metrics import compute_hausdorff_distance
 
 RNG = np.random.default_rng(1)
+
+
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    """Get an initial estimate of sdot using the waypoints and the maximum velocities
+
+    :param waypoints: Polygonal path
+    :type waypoints: np.ndarray[float, float]
+    :param qdmax: Maximum velocities
+    :type qdmax: np.ndarray[float]
+    :return: estimate of sdot
+    :rtype: float
+    """
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
 
 
 def get_rotation_matrix(q: np.ndarray[float]) -> np.ndarray[float, float]:
@@ -128,7 +147,7 @@ def walk(m):
     return np.array(starts), np.array(ends), np.array(blocks)
 
 
-def building(village, i, j, m, r_uav, village_height):
+def building(village, i, j, m, r_uav, village_height, opacity=1.0):
     starts, ends, blocks = walk(m)
     offset = np.array([i, j]) + 0.5
     starts += offset
@@ -139,7 +158,7 @@ def building(village, i, j, m, r_uav, village_height):
         d = np.abs(e - s) + 1
         r = [*list(0.5 * d - r_uav), village_height / 2]
         n = [*list(d), village_height]
-        village.building(f"building_{i}_{j}_{k}", c, r, n)
+        village.building(f"building_{i}_{j}_{k}", c, r, n, opacity=opacity)
     return blocks
 
 
@@ -168,7 +187,7 @@ def outer_box(bounds, x, y, r, zmin, zmax):
     return valid_L, valid_U
 
 
-def tree(village, i, j, bounds, r_uav, village_height):
+def tree(village, i, j, bounds, r_uav, village_height, opacity=1.0):
     xmin, xmax, ymin, ymax = bounds
     name = f"tree_{i}_{j}"
     r = 0.5 - r_uav - 0.05  # Radius of foliage.
@@ -176,7 +195,7 @@ def tree(village, i, j, bounds, r_uav, village_height):
     low = [i + 0.5, j + 0.5, 1]
     high = [i + 0.5, j + 0.5, village_height - 0.5]
     c = RNG.uniform(low, high)
-    village.tree(name, c, r, r_trunk)
+    village.tree(name, c, r, r_trunk, opacity=opacity)
 
     # 1. Trunk section
     z_trunk_top = c[2] - r - r_uav
@@ -215,13 +234,13 @@ def tree(village, i, j, bounds, r_uav, village_height):
     return L, U
 
 
-def bush(village, i, j, bounds, r_uav, village_height):
+def bush(village, i, j, bounds, r_uav, village_height, opacity=1.0):
     xmin, xmax, ymin, ymax = bounds
     name = f"bush_{i}_{j}"
     r = RNG.uniform(low=0.1, high=0.35)  # Radius.
     h = 4 * r  # Height.
     c = np.array([i + 0.5, j + 0.5])
-    village.bush(name, c, r, h)
+    village.bush(name, c, r, h, opacity=opacity)
 
     z_bush_top = h + r_uav
     L, U = outer_box(bounds, c[0], c[1], r + r_uav, 0, z_bush_top)  # Bush.
@@ -284,13 +303,13 @@ def main() -> None:
         default=100,
         help="Maximum number of iterations [default: 100]",
     )
-    parser.add_argument(
-        "-g",
-        "--gamma",
-        type=float,
-        default=1e-6,
-        help="Initial proximal operator parameter [default: 1e-6]",
-    )
+    # parser.add_argument(
+    #     "-g",
+    #     "--gamma",
+    #     type=float,
+    #     default=1e-6,
+    #     help="Initial proximal operator parameter [default: 1e-6]",
+    # )
     parser.add_argument(
         "-t",
         "--timevar",
@@ -298,20 +317,17 @@ def main() -> None:
         default=1e-3,
         help="Time variation threshold [default: 1e-3]",
     )
-    parser.add_argument(
-        "-s",
-        "--gamma_scale",
-        type=float,
-        default=2.0,
-        help="Gamma scaling factor [default: 2.0]",
-    )
+    # parser.add_argument(
+    #     "-s",
+    #     "--gamma_scale",
+    #     type=float,
+    #     default=2.0,
+    #     help="Gamma scaling factor [default: 2.0]",
+    # )
     parser.add_argument(
         "-d", "--degree", type=int, default=3, help="B-Spline degree [default: 3]"
     )
 
-    parser.add_argument(
-        "--sdot_max", type=float, default=0.05, help="Maximum sdot [default: 0.05]"
-    )
     parser.add_argument(
         "--gamma_1", type=float, default=0.0, help="Gamma 1 [default: 0.0]"
     )
@@ -319,11 +335,17 @@ def main() -> None:
         "--gamma_2", type=float, default=1e-6, help="Gamma 2 [default: 1e-6]"
     )
     parser.add_argument(
-        "--lambda_smooth",
-        type=float,
-        default=1.0,
-        help="Smoothness weight for B-Spline optimization [default: 1.0]",
+        "--gamma_3", type=float, default=0.0, help="Gamma 3 [default: 0.0]"
     )
+    parser.add_argument(
+        "--gamma_4", type=float, default=0.0, help="Gamma 4 [default: 0.0]"
+    )
+    # parser.add_argument(
+    #     "--lambda_smooth",
+    #     type=float,
+    #     default=1.0,
+    #     help="Smoothness weight for B-Spline optimization [default: 1.0]",
+    # )
     parser.add_argument(
         "--mproc", type=int, default=8, help="Number of processes [default: 8]"
     )
@@ -332,16 +354,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     maxiter: int = min(max(args.maxiter, 1), 100)
-    gamma: float = abs(args.gamma)
+    # gamma: float = abs(args.gamma)
     timevar: float = abs(args.timevar)
-    gamma_scale: float = abs(args.gamma_scale)
+    # gamma_scale: float = abs(args.gamma_scale)
     degree: int = min(max(args.degree, 2), 10)
     gamma_1: float = abs(args.gamma_1)
     gamma_2: float = abs(args.gamma_2)
-    gamma_scale: float = abs(args.gamma_scale)
-    sdot_max: float = abs(args.sdot_max)
+    gamma_3: float = abs(args.gamma_3)
+    gamma_4: float = abs(args.gamma_4)
 
-    lambda_smooth = abs(args.lambda_smooth)
+    # lambda_smooth = abs(args.lambda_smooth)
     mproc = min(max(args.mproc, 1), 32)
 
     # initializes 3d environment (run this notebook to the end, and
@@ -374,7 +396,9 @@ def main() -> None:
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4, r_uav, village_height))
+                blocks.append(
+                    building(village, i, j, 4, r_uav, village_height, opacity=0.3)
+                )
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -418,11 +442,15 @@ def main() -> None:
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = tree(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = bush(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
 
@@ -449,7 +477,7 @@ def main() -> None:
     qdd_l = np.array([-5, -5, -9])
     qdd_u = np.array([5, 5, 15])
 
-    S = fpp.SafeSet(L, U, solver="MOSEK")
+    S = fpp.SafeSet(L, U, solver="CLARABEL")
 
     discrete_planner = S.G.shortest_path(p_term)[0]
     box_seq = discrete_planner(p_init)[0]
@@ -477,23 +505,17 @@ def main() -> None:
     t0 = default_timer()
     bspline, socp = blast.solve(
         degree,
-        # len(safe_polytopes) * 8,
         safe_polytopes,
-        # waypoints_with_orientation,
         waypoints,
-        gamma_0=gamma,
         gamma_1=gamma_1,
         gamma_2=gamma_2,
-        sdot_max=sdot_max,
-        # eps=eps,
-        solver="MOSEK",
-        # max_iter=100,
+        gamma_3=gamma_3,
+        gamma_4=gamma_4,
+        sdot_max=get_sdot_max_estimate(waypoints, qd_u),
+        solver="CLARABEL",
         maxiter=maxiter,
-        # verbose=True,
         osqp_settings={"verbose": False, "polish": True},
         time_threshold=timevar,
-        gamma_0_scale=gamma_scale,
-        lambda_smooth=lambda_smooth,
     )
     dt_blast = default_timer() - t0
     blast_bspline = bspline.get_b_spline()
@@ -549,7 +571,7 @@ def main() -> None:
     hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         bspline.control_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     msg = f"BLAST Actuation-energy: {actuation_energy:.4f}"
     logging.info(msg)

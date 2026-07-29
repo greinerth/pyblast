@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from timeit import default_timer
 
 import multiprocess as mp
 import numpy as np
 import pyvista as pv
-from cottgcspy.iris import inscribed_ellipsoid
 from pybezier import BezierCurve, CompositeBezierCurve
 from pydrake.all import HPolyhedron
 from scipy.integrate import quad, quad_vec
@@ -80,12 +80,74 @@ def scp_path_length(t: float, bezier: CompositeBezierCurve) -> float:
 def lemniscate(
     a: float, b: float, t: float | np.ndarray[float]
 ) -> np.ndarray[float] | np.ndarray[float, float]:
+    """Construct the modified lemniscate
+
+    :param a: Control shape of x component of lemniscate
+    :type a: float
+    :param b: Control shape of y component of lemniscate)
+    :type b: float
+    :param t: Control z coordinate
+    :type t: float | np.ndarray[float]
+    :return: Coordinates depending on parameter t
+    :rtype: np.ndarray[float] | np.ndarray[float, float]
+    """
     t = np.atleast_1d(t)
     denom = 1.0 + np.square(np.sin(t))
     x = a * np.cos(t) / denom
     y = x * np.sin(t)
     z = b * t
     return np.array([x, y, z])
+
+
+def get_sdot_max_estimate(
+    waypoints: np.ndarray[float, float], qdmax: np.ndarray[float]
+) -> float:
+    """Get an initial estimate of sdot using the waypoints and the maximum velocities
+
+    :param waypoints: Polygonal path
+    :type waypoints: np.ndarray[float, float]
+    :param qdmax: Maximum velocities
+    :type qdmax: np.ndarray[float]
+    :return: estimate of sdot
+    :rtype: float
+    """
+    times = np.abs(waypoints[1:] - waypoints[:-1]) / qdmax[None]
+    tmax = np.sum(np.max(times, axis=1))
+    return 1.0 / tmax
+
+
+def check_bbox_intersection(box_a: Box, box_b: Box) -> bool:
+    """Check if bounding boxes intersect
+
+    :param box_a: Box A
+    :type box_a: Box
+    :param box_b:Box B
+    :type box_b: Box
+    :return: True if boxes intersect, False otherwise
+    :rtype: bool
+    """
+    cond_a = (box_a.lower <= box_b.upper) & (box_a.lower >= box_b.lower)
+    cond_b = (box_a.upper <= box_b.upper) & (box_a.upper >= box_b.lower)
+    return np.any(cond_a | cond_b)
+
+
+@dataclass
+class Box:
+    lower: np.ndarray[float]
+    upper: np.ndarray[float]
+
+    @property
+    def center(self) -> np.ndarray[float]:
+        diff = self.upper - self.lower
+        return self.lower + 0.5 * diff
+
+    def __and__(self, other: Box) -> Box:
+        if not check_bbox_intersection(self, other):
+            msg = "Boxes do not intersect!"
+            raise ValueError(msg)
+        lower = np.minimum(other.lower, self.upper)
+        upper = np.maximum(other.lower, self.upper)
+        return Box(lower, upper)
 
 
 def main() -> None:
@@ -110,11 +172,8 @@ def main() -> None:
 
     times = np.linspace(0.0, 4.0 * np.pi, 256)
     coords = lemniscate(3.0, 0.5, times)
-    # logging.info(coords[:, -1])
-    # logging.info(coords[:, 0])
     plotter = pv.Plotter()
-    # mesh = pv.lines_from_points(coords.T)
-    # plotter.add_mesh(mesh, render_lines_as_tubes=True, line_width=5.0, color="blue")
+
     mass = 1.0
     v_upper = np.full(3, 20.0)
     v_lower = np.full(3, -20.0)
@@ -137,17 +196,15 @@ def main() -> None:
     a_poly = HPolyhedron(a_mat, b_vec_a)
 
     safe_sets = []
+    boxes: list[Box] = []
 
     for t in reversed(np.linspace(0.0, 4.0 * np.pi, 100)):
         pos = lemniscate(3.0, 0.5, t)[:, 0]
         new_cube = cube + pos[None]
+        boxes.append(Box(cube[0] + pos, cube[-2] + pos))
         hull = ConvexHull(new_cube)
         safe_sets.append(hull.equations)
-
-        # rot = get_rot(3.0, 0.25, t)
-        # print(rot.T @ rot)
         cube_mesh = pv.Cube()
-        # cube_mesh.rotate(rot)
         cube_mesh.scale(cube_scale, inplace=True)
         cube_mesh.translate(pos, inplace=True)
         plotter.add_mesh(cube_mesh, color="blue", opacity=0.125 / 2.0)
@@ -188,13 +245,13 @@ def main() -> None:
     scp_hausdorff = compute_hausdorff_distance(
         safe_sets,
         ctrl_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     wps = np.zeros((len(safe_sets) + 1, 3))
-    for i in range(1, len(safe_sets)):
-        poly = np.concatenate([safe_sets[i - 1], safe_sets[i]], axis=0)
-        _, center = inscribed_ellipsoid(poly[:, :-1], -poly[:, -1], solver="MOSEK")
-        wps[i] = center
+    for i in range(1, len(boxes)):
+        # poly = np.concatenate([safe_sets[i - 1], safe_sets[i]], axis=0)
+        intersection_box: Box = boxes[i - 1] & boxes[i]
+        wps[i] = intersection_box.center
 
     wps[0] = coords[:, -1]
     wps[-1] = coords[:, 0]
@@ -212,20 +269,14 @@ def main() -> None:
         # len(safe_sets) * 1,
         safe_sets,
         wps,
-        maxiter=10,
-        lambda_smooth=5.0,
+        maxiter=100,
         gamma_1=0.0,
         osqp_settings={"verbose": False, "polishing": True},
-        sdot_max=0.15,
-        solver="MOSEK",
+        sdot_max=get_sdot_max_estimate(wps, v_upper),
+        solver="CLARABEL",
         # max_iter=10,
     )
     dt_blast = default_timer() - t0
-
-    blast_bspline = spp_opt.get_b_spline()
-    # get knot vector which is required for integrating Basis function derivatives
-    knot_vector = blast_bspline.t
-    knot_vector = knot_vector[3:-3]
 
     s_socp = topt.s
     blast_ctrl = BLASTControl(topt, spp_opt)
@@ -268,7 +319,7 @@ def main() -> None:
     blast_hausdorff = compute_hausdorff_distance(
         safe_sets,
         spp_opt.control_points,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
 
     scp_trajectory = []
@@ -283,12 +334,7 @@ def main() -> None:
     plotter.add_mesh(
         scp_mesh, render_lines_as_tubes=True, line_width=5.0, color="orange"
     )
-    # plotter.add_points(scp_trajectory, point_size=5, color="orange", render_points_as_spheres=True, opacity=0.5)
 
-    # blast_mesh = pv.lines_from_points(blast_trajectory)
-    # plotter.add_mesh(
-    #     blast_mesh, render_lines_as_tubes=True, line_width=5.0, color="cyan"
-    # )
     plotter.add_points(
         blast_trajectory, point_size=5, color="black", render_points_as_spheres=True
     )

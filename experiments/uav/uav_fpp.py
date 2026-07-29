@@ -83,7 +83,9 @@ if __name__ == "__main__":
     for i in range(village_side):
         for j in range(village_side):
             if (i + 1) % building_every == 0 and (j + 1) % building_every == 0:
-                blocks.append(building(village, i, j, 4, r_uav, village_height))
+                blocks.append(
+                    building(village, i, j, 4, r_uav, village_height, opacity=0.3)
+                )
     blocks = [tuple(np.round(b).astype(int)) for b in np.vstack(blocks)]
     blocks_set = set(blocks)
 
@@ -127,11 +129,15 @@ if __name__ == "__main__":
                     L.append([xmin, ymin, 0])
                     U.append([xmax, ymax, village_height])
                 elif obs_type == "tree":
-                    Lij, Uij = tree(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = tree(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
                 elif obs_type == "bush":
-                    Lij, Uij = bush(village, i, j, bounds, r_uav, village_height)
+                    Lij, Uij = bush(
+                        village, i, j, bounds, r_uav, village_height, opacity=0.3
+                    )
                     L += Lij
                     U += Uij
 
@@ -216,7 +222,7 @@ if __name__ == "__main__":
     hausdorff_distance = compute_hausdorff_distance(
         safe_polytopes,
         ctrl_pts,
-        solver="MOSEK",
+        solver="CLARABEL",
     )
     path_length: float = 0.0
     path_energy: float = 0.0

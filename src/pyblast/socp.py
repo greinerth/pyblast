@@ -37,7 +37,11 @@ class TimeSOCP:
     :type gamma_1: float, optional
     :param gamma_2: Tuning parameter :math:`\gamma_2`.
         Used for controlling smoothness of the torque, defaults to 1e-6
-    :type gamma_2: float, optional
+    :type gamma_2: float, optionalseld
+    :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+    :type gamma_3: float, optional
+    :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+    :type gamma_4: float, optional
     :param sdot_max: Maximum velocity of time optimal path, defaults to 1.0
     :type sdot_max: float, optional
     :raises ValueError: If 'qdd_l' is not a 1D array
@@ -64,6 +68,8 @@ class TimeSOCP:
         sdot_final: float = 0.0,
         gamma_1: float = 1.0,
         gamma_2: float = 1e-6,
+        gamma_3: float = 1e-6,
+        gamma_4: float = 1e-3,
         sdot_max: float = 1.0,
     ) -> None:
         # if qd_u.ndim != 1:
@@ -104,6 +110,8 @@ class TimeSOCP:
         self._s = np.linspace(0.0, 1.0, self._k + 1)
         self._gamma_1 = abs(gamma_1)
         self._gamma_2 = abs(gamma_2)
+        self._gamma_3 = abs(gamma_3)
+        self._gamma_4 = abs(gamma_4)
         self._sdot_max_square = sdot_max * sdot_max
 
         self._a = cp.Variable(self._k, "a")
@@ -112,10 +120,14 @@ class TimeSOCP:
         self._d = cp.Variable(self._k, "d")
         self._e = cp.Variable((self._k - 1, self._tau_l.shape[0]), "e")
         self._taus = cp.Variable((self._k, self._tau_l.shape[0]), "tau")
+        self._ttau = cp.Variable(self._k, "ttau")
         # n_joints = self._tau_l.shape[0]
         self._inertia_ds_params = cp.Parameter(
             (self._k, self._tau_l.shape[0]), name="inertia_ds"
         )
+        self._energy_params = cp.Parameter(self._k, name="energy")
+        # self._tenergy = cp.Variable(self._k, name="t_kinetic")
+
         self._coriolis_params = cp.Parameter(
             (self._k, self._tau_l.shape[0]), name="coriolis"
         )
@@ -134,15 +146,32 @@ class TimeSOCP:
         ds = self._s[1:] - self._s[:-1]
         objective_0 = 2.0 * ds @ self._d
         e_flat = cp.reshape(self._e, (-1,), order="C")
-        objective_1 = self._gamma_2 * np.ones(e_flat.shape[0]) @ e_flat
+        objective_1 = self._gamma_2 * cp.sum(e_flat)
+        # collocs = (self._b[:-1] + self._b[1:]) / 2.0
+        # objective_2 = gamma_3 * (collocs @ self._energy_params)
+
         self._objective = objective_0 + objective_1
         self._update_parameters(trajectory)
+        # qprime_dot_taus = cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
         constr = (
             self._get_constr_0()
             + self._get_constr_1()
             + self._get_constr_2()
+            # + self._get_constr_3()
+            # + self._get_constr_4()
             + [self._b >= 0.0, self._b <= self._sdot_max_square]
+            # [-self._tvars <= qprime_dot_taus, qprime_dot_taus <= self._tvars] +
+            # [self._tvars >= 0.0]
         )
+        if self._gamma_3 > 0.0:
+            # constr.extend(self._get_constr_3())
+            self._objective += self._gamma_3 * cp.sum(
+                cp.multiply((self._b[:-1] + self._b[1:]) / 2.0, self._energy_params)
+            )
+        if self._gamma_4 > 0.0:
+            # constr.extend(self._get_constr_4())
+            self._objective += self._gamma_4 * cp.sum(self._ttau)
+            constr.extend(self._get_constr_4())
 
         self._problem = cp.Problem(cp.Minimize(self._objective), constr)
 
@@ -156,14 +185,15 @@ class TimeSOCP:
         # q_prime_dot_q_prime_vals = np.zeros(self._k)
         q_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
         q_double_prime_vals = np.zeros((self._k, self._qdd_u.shape[0]))
+        energies = np.zeros(self._k)
 
         for i in range(self._k):
             s_k_plus_1_div_2 = (self._s[i] + self._s[i + 1]) / 2
-            inertia_ds, coriolis, gravity = self._get_mcg(s_k_plus_1_div_2)
+            inertia_ds, coriolis, gravity, energy = self._get_mcge(s_k_plus_1_div_2)
             inertia_ds_vals[i, :] = inertia_ds
             coriolis_vals[i, :] = coriolis
             gravity_vals[i, :] = gravity
-
+            energies[i] = energy
             # q_prime_dot_q_prime_vals[i] = np.sum(
             #     np.square(self._trajectory.ds(self._s[i]))
             # )
@@ -171,6 +201,7 @@ class TimeSOCP:
             q_double_prime_vals[i, :] = self._trajectory.dds(s_k_plus_1_div_2)
 
         self._inertia_ds_params.value = inertia_ds_vals
+        self._energy_params.value = energies
         self._coriolis_params.value = coriolis_vals
         self._gravity_params.value = gravity_vals
         # self._q_prime_dot_q_prime_params.value = q_prime_dot_q_prime_vals
@@ -188,15 +219,15 @@ class TimeSOCP:
         self._update_parameters(trajectory)
         return self
 
-    def _get_mcg(
+    def _get_mcge(
         self, s: float
-    ) -> tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float]]:
+    ) -> tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float], float]:
         """Get interia, coriolis/centrifugal and gravity components, given control parameter 's'.
 
         :param s: Control parameter 's'
         :type s: float
-        :return: Inertia, coriolis/centrifugal and gravity components
-        :rtype: tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float]]
+        :return: Inertia, coriolis/centrifugal, gravity components and kinetic energy at 's'
+        :rtype: tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float], float]
         """
         inertia = self._dynamics.inertia(self._trajectory.evaluate(s))
         q = self._trajectory.evaluate(s)
@@ -204,7 +235,8 @@ class TimeSOCP:
         dds = self._trajectory.dds(s)
         coriliolis = inertia @ dds + self._dynamics.coriolis(q, ds)
         gravity = self._dynamics.gravity(self._trajectory.evaluate(s))
-        return inertia @ ds, coriliolis, gravity
+        intertia_ds = inertia @ ds
+        return intertia_ds, coriliolis, gravity, 0.5 * np.dot(intertia_ds, ds)
 
     def _get_constr_0(
         self,
@@ -269,8 +301,24 @@ class TimeSOCP:
         delta_taus = (self._taus[1:] - self._taus[:-1]) / np.abs(self._tau_u[None])
         constr.append(delta_taus <= self._e)
         constr.append(delta_taus >= -self._e)
+        constr.append(self._e >= 0.0)
 
         return constr
+
+    # def _get_constr_3(self) -> list[cp.Constraint]:
+    #     collocs = (self._b[:-1] + self._b[1:]) / 2.0
+    #     return [
+    #         cp.multiply(self._energy_params, collocs) <= self._tenergy,
+    #         self._tenergy >= 0.0,
+    #     ]
+
+    def _get_constr_4(self) -> list[cp.Constraint]:
+        qprimedot_taus = cp.sum(cp.multiply(self._q_prime_params, self._taus), axis=1)
+        return [
+            qprimedot_taus >= -self._ttau,
+            qprimedot_taus <= self._ttau,
+            self._ttau >= 0.0,
+        ]
 
     def solve(self, *args: Any, **kwargs: Any) -> TimeSOCP:
         """Solve the SOCP
@@ -446,7 +494,8 @@ class TimeOptTrajectory(BaseTrajectory):
         indices = np.searchsorted(self._s, s, side="right") - 1
         msk = (indices >= 0) & (indices < self._a.shape[0])
         out = np.zeros_like(s)
-        out[msk] = 2.0 * self._a[indices[msk]]
+        # out[msk] = 2.0 * self._a[indices[msk]]
+        out[msk] = self._a[indices[msk]]
         # indices[~msk] = 0
         return out
 

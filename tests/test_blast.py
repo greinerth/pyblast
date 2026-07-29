@@ -41,6 +41,7 @@ def test_blast() -> None:
     dynamics = Particle2D(mass=1.0)
 
     blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u)
+    outputs: list[tuple[CtrlPointBSpline, TimeSOCP]] = []
 
     bsplineopt, timeopt = blast.solve(
         pdegree,
@@ -51,6 +52,8 @@ def test_blast() -> None:
         gamma_1=0.0,
         gamma_2=1e-6,
         sdot_max=sdotmax,
+        out_ctrl_points_timeopt=outputs,
+        solver="CLARABEL",
     )
 
     assert isinstance(
@@ -64,6 +67,11 @@ def test_blast() -> None:
 
     assert blast.iter <= maxiter, (
         "Expected the number of iterations to be less than the maximum number of iterations"
+    )
+
+    print(len(outputs), blast.iter)
+    assert len(outputs) == blast.iter, (
+        "Expected the number of output control points and time optimizations to match the number of iterations"
     )
 
     a = timeopt.a

@@ -295,7 +295,7 @@ def _get_constr_block(
     ctrldim = amat.shape[1]
     bvec = -cvx_set[:, -1]
     # block = kron(eye(nctrl), amat, format="csc")
-    block = block_diag([amat] * nctrl, format="csc")
+    block = block_diag([csc_matrix(amat)] * nctrl, format="csc")
     bl = csc_matrix((block.shape[0], istart * ctrldim), dtype=cvx_set.dtype)
     br = csc_matrix(
         (block.shape[0], ctrldim * (nctrl_total - nctrl - istart)),

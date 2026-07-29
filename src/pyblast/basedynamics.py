@@ -8,7 +8,7 @@ import numpy as np
 class BaseDynamics(ABC):
     """BaseDynamics class"""
 
-    def __init__(self) -> None:
+    def __init__(self) -> None:  # pylint: disable=useless-parent-delegation
         super().__init__()
 
     @abstractmethod

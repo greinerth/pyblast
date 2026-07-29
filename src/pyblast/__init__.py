@@ -14,8 +14,6 @@ __version__ = "0.1.0"
 
 __all__ = [
     "BLAST",
-    "BLASTADMM",
-    "ADMMTimeSOCP",
     "BLASTControl",
     "CtrlPointBSpline",
     "TimeOptTrajectory",

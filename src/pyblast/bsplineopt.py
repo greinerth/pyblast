@@ -224,10 +224,6 @@ def get_xi_matrix(
             y_sparse, indices = _integrate_knot_span(*task)
             y_flat[indices] += y_sparse
 
-    # with Pool(processes=min(mproc, cpu_count())) as pool:
-    #     for res in pool.starmap(_integrate_knot_span, tasks):
-    #         y_flat += res
-
     row, col = np.triu_indices(n)
 
     _out = csc_matrix((y_flat, (row, col)), shape=(n, n))
@@ -294,7 +290,6 @@ def _get_constr_block(
     amat = cvx_set[:, :-1]
     ctrldim = amat.shape[1]
     bvec = -cvx_set[:, -1]
-    # block = kron(eye(nctrl), amat, format="csc")
     block = block_diag([csc_matrix(amat)] * nctrl, format="csc")
     bl = csc_matrix((block.shape[0], istart * ctrldim), dtype=cvx_set.dtype)
     br = csc_matrix(
@@ -363,8 +358,6 @@ def _compute_gradient(
     :return: Gradient
     :rtype: np.ndarray[float]
     """
-    # ymat = ymattriu + ymattriu.T
-    # ymat -= diags(ymattriu.diagonal(), shape=ymat.shape)
     ymat = ymat.tocsr()
 
     m1_top_left = csr_matrix((ctrldim, ctrldim), dtype=ymat.dtype)
@@ -404,17 +397,11 @@ class CtrlPointOpt:
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
         and m denotes the dimension of the waypoints
     :type waypoints: np.ndarray[float, float]
-    :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
-    :type b_func: Callable[[float], float]
+    :param tsocp: Timeoptimal trajectory which controls path velocity profile :math:`b(s) = \dot{s}^2`
+    :type tsocp: BaseTrajectory
+    :type tsocp: BaseTrajectory
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param eps: Approximation error threshold for integration, defaults to 1e-8
-    :type eps: float, optional
-    :param gamma: Proximal operator parameter, which controls how far the optimization
-        is allowed to deviate from a previous solution; defaults to 1e-6
-    :type gamma: float, optional
-    :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
-    :type lamb: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
@@ -429,13 +416,10 @@ class CtrlPointOpt:
         tsocp: BaseTrajectory,
         /,
         mproc: int = 8,
-        # eps: float = 1e-8,
-        # lamb: float = 0.5 * 1e-3,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ):
         self._amat: list[csc_matrix] = []
-        # self._bvec: list[np.ndarray[float]] = []
         self._lb: list[np.ndarray[float]] = []
         self._ub: list[np.ndarray[float]] = []
         self._knotvector: np.ndarray[float]
@@ -447,14 +431,7 @@ class CtrlPointOpt:
         self._y0: np.ndarray[float]
         self._osqp_settings: dict[str, Any]
         self._cnstr_mapper: dict[str, int] = {}
-        # self._qd_l: np.ndarray[float] | None = None
-        # self._qd_u: np.ndarray[float] | None = None
         self._npolys: int = 0
-
-        # self._polytopes: (
-        #     list[np.ndarray[float, float]] | tuple[np.ndarray[float, float]]
-        # ) = cvx_polytopes
-        # self._ctrlpoint_map: dict[int, list[int]] = {}
 
         self.update_problem(
             degree,
@@ -462,9 +439,7 @@ class CtrlPointOpt:
             waypoints,
             tsocp,
             mproc=mproc,
-            # eps=eps,
             x0=x0,
-            # lamb=lamb,
             osqp_settings=osqp_settings,
         )
 
@@ -547,8 +522,8 @@ class CtrlPointOpt:
 
     def _get_acc_constr(
         self,
-        afunc: Callable[[np.array[float]], np.array[float]],
-        bfunc: Callable[[np.array[float]], np.array[float]],
+        afunc: Callable[[np.ndarray[float]], np.ndarray[float]],
+        bfunc: Callable[[np.ndarray[float]], np.ndarray[float]],
         kpolytopes: int,
         time: np.ndarray[float],
         lb: np.ndarray[float],
@@ -596,9 +571,6 @@ class CtrlPointOpt:
         tsocp: BaseTrajectory,
         /,
         mproc: int = 8,
-        # eps: float = 1e-8,
-        # gamma: float = 1e-6,
-        # lamb: float = 1e-6,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
     ) -> CtrlPointOpt:
@@ -611,17 +583,8 @@ class CtrlPointOpt:
         :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
             and m denotes the dimension of the waypoints
         :type waypoints: np.ndarray[float, float]
-        :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
-        :type b_func: Callable[[float], float]
         :param mproc: Number of processors to use for integration and optimization, defaults to 8
         :type mproc: int, optional
-        :param eps: Approximation error threshold for integration, defaults to 1e-8
-        :type eps: float, optional
-        :param gamma: Proximal operator parameter, which controls how far the optimization
-            is allowed to deviate from a previous solution; defaults to 1e-6
-        :type gamma: float, optional
-        :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
-        :type lamb: float, optional
         :param x0: Initial control points, defaults to None
         :type x0: np.ndarray[float] | None, optional
         :param osqp_settings: Additional settings for OSQP, defaults to None
@@ -667,8 +630,6 @@ class CtrlPointOpt:
         blocks: list[spmatrix] = []
         rhs: list[np.ndarray[float]] = []
 
-        # self._ctrlpoint_map = {}
-        # assign the constraints
         for i, cvx_set in enumerate(cvx_polytopes):
             # Deterministic assignment based on B-Spline properties
             # We assume that the control points are distributed such that
@@ -736,20 +697,7 @@ class CtrlPointOpt:
             osqp_settings = {"verbose": False}
 
         self._osqp_settings = osqp_settings
-        # gamma = abs(gamma)
-        # lamb = abs(lamb)
-
-        # if gamma > 0:
-        #     pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
-        #     dvec = -gamma * self._x0
-        # else:
         dvec = np.zeros(pmat.shape[1])
-
-        # if lamb > 0:
-        #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
-        #         self._x0.shape[0] // ctrldim, ctrldim
-        #     )
-
         self._problem.setup(
             P=pmat,
             q=dvec,
@@ -759,8 +707,6 @@ class CtrlPointOpt:
             **osqp_settings,
         )
         self._problem.warm_start(x=self._x0)
-
-        # self._problem.update
 
         return self
 
@@ -772,44 +718,6 @@ class CtrlPointOpt:
         res = self._problem.solve(raise_error=True)
         self._x0 = res.x
         self._y0 = res.y
-        # ctrlpoints = np.reshape(res.x, (-1, self._waypoints.shape[1]), "C")
-        # flagged = np.zeros((ctrlpoints.shape[0],), dtype=bool)
-
-        # for i in range(ctrlpoints.shape[0]):
-        #     if (element := self._ctrlpoint_map.get(i, None)) is not None:
-        #         poly = np.concatenate([self._polytopes[e] for e in element], axis=0)
-        #         amat = poly[:, :-1]
-        #         bvec = -poly[:, -1]
-        #         lhs = amat @ ctrlpoints[i]
-        #         msk = np.logical_and.reduce(lhs <= bvec)
-        #         if not msk.any():
-        #             # msg = f"Control point {i} violates convex set after optimization!"
-        #             # logger.warning(msg)
-        #             flagged[i] = True
-
-        # idx = np.where(flagged)[0]
-        # for i in range(idx.shape[0]):
-        #     element = self._ctrlpoint_map.get(idx[i], None)
-        #     if element is not None:
-        #         poly = np.concatenate([self._polytopes[e] for e in element], axis=0)
-        #         amat = poly[:, :-1]
-        #         bvec = -poly[:, -1]
-        #         # project control point back to convex set if it violates the constraints
-        #         # by solving a QP with identity cost and the violated convex set as constraint
-        #         prob = osqp.OSQP()
-        #         prob.setup(
-        #             P=eye(amat.shape[1], format="csc"),
-        #             q=-ctrlpoints[idx[i]],
-        #             A=csc_matrix(amat),
-        #             l=-np.inf * np.ones_like(bvec),
-        #             u=bvec,
-        #             verbose=False,
-        #             polish=True,
-        #         )
-        #         res = prob.solve()
-        #         if res.x is not None:
-        #             ctrlpoints[idx[i]] = res.x
-        # self._x0 = np.ravel(ctrlpoints, "C")
         return res
 
     def update_tsocp(
@@ -820,21 +728,19 @@ class CtrlPointOpt:
         qd_u: np.ndarray[float] | None = None,
         qdd_l: np.ndarray[float] | None = None,
         qdd_u: np.ndarray[float] | None = None,
-        # eps: float = 1e-8,
-        # gamma: float = 1e-6,
-        # lamb: float = 1e-6,
     ) -> CtrlPointOpt:
-        """Update bfunc which controls the time traversal of the trajectory
+        """Update path velocity profile b(s)
 
-        :param b_func: Function, which controls the time traversal of the trajectory
-        :type b_func: Callable[[float], float]
-        :param eps: Integration error threshold, defaults to 1e-8
-        :type eps: float, optional
-        :param gamma: Proximal operator parameter, which controls how far the optimization
-            is allowed to deviate from a previous solution; defaults to 1e-6
-        :type gamma: float, optional
-        :param lamb: Smoothing penalty for B-Spline control points, defaults to 1e-6
-        :type lamb: float, optional
+        :param tsocp: Time optimal path velocity profile
+        :type tsocp: BaseTrajectory
+        :param qd_l: Lower bound for velocity profile
+        :type qd_l: np.ndarray[float] | None
+        :param qd_u: Upper bound for velocity profile
+        :type qd_u: np.ndarray[float] | None
+        :param qdd_l: Lower bound for acceleration profile
+        :type qdd_l: np.ndarray[float] | None
+        :param qdd_u: Upper bound for acceleration profile
+        :type qdd_u: np.ndarray[float] | None
         :raises ValueError: If the numerical approximation error during the integration is too high
         :return: Reference to the CtrlPointOpt object
         :rtype: CtrlPointOpt
@@ -851,11 +757,11 @@ class CtrlPointOpt:
         update_vel = qd_l is not None and qd_u is not None
         update_acc = qdd_l is not None and qdd_u is not None
 
-        if update_vel or update_acc:
-            time = self._knotvector[self._degree + 1 : -(self._degree + 1)]
-            tin = (time[:-1] + time[1:]) / 2.0
+        # if update_vel or update_acc:
+        time = self._knotvector[self._degree + 1 : -(self._degree + 1)]
 
         if update_vel:
+            tin = (time[:-1] + time[1:]) / 2.0
             amat_vel, lb_vel, ub_vel = self._get_velocity_constr(
                 tsocp.evaluate,
                 self._npolys,
@@ -896,20 +802,8 @@ class CtrlPointOpt:
                 contr_idx = len(self._amat) - 1
                 self._cnstr_mapper["acceleration"] = contr_idx
 
-        # gamma = abs(gamma)
-        # lamb = abs(lamb)
         pmat = self._get_p_matrix(ymat, ctrldim)
 
-        # if gamma > 0:
-        #     pmat = pmat + gamma * eye(pmat.shape[1], format="csc")
-        #     dvec = -gamma * self._x0
-        # else:
-        #     dvec = np.zeros(pmat.shape[1])
-
-        # if lamb > 0:
-        #     pmat = pmat + lamb * self._get_diff_penalty_matrix(
-        #         self._x0.shape[0] // ctrldim, ctrldim
-        #     )
         if update_vel or update_acc:
             ain = vstack(self._amat, format="csc")
             lin = np.concatenate(self._lb)
@@ -924,9 +818,7 @@ class CtrlPointOpt:
         else:
             self._problem.update(
                 P=pmat,
-                # q=dvec,
             )
-        # self._problem.update(Px=triu(pmat).data, q=dvec)
         self._problem.warm_start(x=self._x0, y=self._y0)
         return self
 
@@ -937,27 +829,23 @@ class CtrlPointBSpline(CtrlPointOpt):
     :param degree: Polynomial degree of B-Spline basis functions
     :type degree: int
     :param cvx_polytopes: Safe convex sets
-    :type cvx_polytopes: tuple[np.ndarray[float, float]]
+    :type cvx_polytopes: tuple[np.ndarray[float, float]] | list[np.ndarray[float, float]]
     :param waypoints: Waypoints of shape [n, m], where n denotes the number of total waypoints,
         and m denotes the dimension of the waypoints
     :type waypoints: np.ndarray[float, float]
-    :param b_func: Function :math:`b\left(s\right) = \dot{s}^2`
-    :type b_func: Callable[[float], float]
+    :param tsocp: Timeoptimal trajectory which controls path velocity profile :math:`b(s) = \dot{s}^2`
+    :type tsocp: BaseTrajectory
+    :type tsocp: BaseTrajectory
     :param mproc: Number of processors to use for integration and optimization, defaults to 8
     :type mproc: int, optional
-    :param eps: Approximation error threshold for integration, defaults to 1e-8
-    :type eps: float, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
-    :param osqp_settings: Additional settings for OSQP, defaults to None
-    :type osqp_settings: dict[str, Any] | None, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        # self._res: SimpleNamespace
 
     def get_b_spline(self) -> BSpline:
         """Get the B-spline after optimization
@@ -970,14 +858,12 @@ class CtrlPointBSpline(CtrlPointOpt):
 
     def compute_path_energy(
         self,
-        b_func: Callable[[float], float],  # , eps: float = 1e-8
+        b_func: Callable[[float], float],
     ) -> float:
         r"""Compute path energy given the latest `b_func`
 
         :param b_func: Function, which controls the time traversal of the trajectory
         :type b_func: Callable[[float], float]
-        :param eps: Integration error threshold, defaults to 1e-8
-        :type eps: float, optional
         :raises ValueError: If optimization was not performed at least once
         :raises ValueError: If integration error :math:`\epsilon` is too high
         :return: Path energys

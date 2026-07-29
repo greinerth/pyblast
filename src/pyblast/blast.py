@@ -47,37 +47,44 @@ def _copy_time_socp(tsocp: TimeSOCP) -> TimeSOCP:
             return _DummyVar(val)
         return val
 
-    new_tsocp._a = _wrap(
-        tsocp.a.copy() if tsocp.a is not None else None, getattr(tsocp, "_a", None)
+    new_tsocp._a = _wrap(  # pylint: disable=protected-access
+        tsocp.a.copy() if tsocp.a is not None else None,
+        getattr(tsocp, "_a", None),  # pylint: disable=protected-access
     )
-    new_tsocp._b = _wrap(
-        tsocp.b.copy() if tsocp.b is not None else None, getattr(tsocp, "_b", None)
+    new_tsocp._b = _wrap(  # pylint: disable=protected-access
+        tsocp.b.copy() if tsocp.b is not None else None,
+        getattr(tsocp, "_b", None),  # pylint: disable=protected-access
     )
-    new_tsocp._c = _wrap(
-        tsocp.c.copy() if tsocp.c is not None else None, getattr(tsocp, "_c", None)
+    new_tsocp._c = _wrap(  # pylint: disable=protected-access
+        tsocp.c.copy() if tsocp.c is not None else None,
+        getattr(tsocp, "_c", None),  # pylint: disable=protected-access
     )
-    new_tsocp._d = _wrap(
-        tsocp.d.copy() if tsocp.d is not None else None, getattr(tsocp, "_d", None)
+    new_tsocp._d = _wrap(  # pylint: disable=protected-access
+        tsocp.d.copy() if tsocp.d is not None else None,
+        getattr(tsocp, "_d", None),  # pylint: disable=protected-access
     )
-    new_tsocp._e = _wrap(
-        tsocp.e.copy() if tsocp.e is not None else None, getattr(tsocp, "_e", None)
+    new_tsocp._e = _wrap(  # pylint: disable=protected-access
+        tsocp.e.copy() if tsocp.e is not None else None,
+        getattr(tsocp, "_e", None),  # pylint: disable=protected-access
     )
-    new_tsocp._taus = _wrap(
+    new_tsocp._taus = _wrap(  # pylint: disable=protected-access
         tsocp.taus.copy() if tsocp.taus is not None else None,
         getattr(tsocp, "_taus", None),
     )
-    new_tsocp._s = tsocp.s.copy() if tsocp.s is not None else None
+    new_tsocp._s = tsocp.s.copy() if tsocp.s is not None else None  # pylint: disable=protected-access
     return new_tsocp
 
 
 def _copy_ctrl_point_bspline(bspline: CtrlPointBSpline) -> CtrlPointBSpline:
     new_bspline = copy.copy(bspline)
-    if getattr(bspline, "_x0", None) is not None:
-        new_bspline._x0 = bspline._x0.copy()
-    if getattr(bspline, "_y0", None) is not None:
-        new_bspline._y0 = bspline._y0.copy()
-    if getattr(bspline, "_knotvector", None) is not None:
-        new_bspline._knotvector = bspline._knotvector.copy()
+    if getattr(bspline, "_x0", None) is not None:  # pylint: disable=protected-access
+        new_bspline._x0 = bspline._x0.copy()  # pylint: disable=protected-access
+    if getattr(bspline, "_y0", None) is not None:  # pylint: disable=protected-access
+        new_bspline._y0 = bspline._y0.copy()  # pylint: disable=protected-access
+    if getattr(bspline, "_knotvector", None) is not None:  # pylint: disable=protected-access
+        new_bspline._knotvector = (  # pylint: disable=protected-access
+            bspline._knotvector.copy()  # pylint: disable=protected-access
+        )
     return new_bspline
 
 
@@ -234,7 +241,10 @@ class BLAST:
 
         if out_ctrl_points_timeopt is not None:
             out_ctrl_points_timeopt.append(
-                (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
+                (
+                    _copy_ctrl_point_bspline(ctrlpointopt),
+                    _copy_time_socp(timeopt),
+                )
             )
 
         prev_ttime = 1.0 / abs(sdot_max)
@@ -293,7 +303,10 @@ class BLAST:
             logger.info(msg)
             if out_ctrl_points_timeopt is not None:
                 out_ctrl_points_timeopt.append(
-                    (_copy_ctrl_point_bspline(ctrlpointopt), _copy_time_socp(timeopt))
+                    (
+                        _copy_ctrl_point_bspline(ctrlpointopt),
+                        _copy_time_socp(timeopt),
+                    )
                 )
 
         return ctrlpointopt, timeopt

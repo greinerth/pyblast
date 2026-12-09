@@ -4,6 +4,8 @@
 :maxdepth: 2
 :hidden:
 
+agent_workflow
+api/pyblast
 ```
 
 ```{include} ../README.md

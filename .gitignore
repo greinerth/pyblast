@@ -197,3 +197,6 @@ experiments/panda7dof/util/tmp/
 experiments/panda7dof/panda_trajectory.h5
 experiments/panda7dof/joint_efforts.png
 experiments/panda7dof/images/
+
+# Claude Code personal settings
+.claude/settings.local.json

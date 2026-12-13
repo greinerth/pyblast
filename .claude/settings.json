@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/results/**)",
+      "Read(/images/**)",
+      "Read(/trajectory_images/**)",
+      "Read(/docs/_build/**)",
+      "Read(/experiments/**/results/**)",
+      "Read(/experiments/**/images/**)",
+      "Read(/experiments/**/*.svg)",
+      "Read(/experiments/**/*.pdf)",
+      "Read(/experiments/**/*.png)",
+      "Read(/*.svg)",
+      "Read(/*.pdf)",
+      "Read(/*.png)",
+      "Read(/*.aux)",
+      "Read(/*.dvi)",
+      "Read(/*.log)"
+    ]
+  }
+}

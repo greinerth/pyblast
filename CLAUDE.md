@@ -27,6 +27,9 @@ If it is unclear whether a task is trivial, treat it as non-trivial.
   that returns X for input Y.
 - Write the acceptance criterion down before starting the subtask. The reviewer
   checks the work against it.
+- Several tiny mechanical changes to a small, closely related set of files, such
+  as a rename in a module and its tests, count as one subtask with one combined
+  acceptance criterion. Do not split them into separate subagents and reviews.
 - Order subtasks by dependency. Run independent subtasks in parallel.
 
 ## 3. One subagent per subtask, with minimal context
@@ -88,3 +91,30 @@ Use the `gh` CLI for everything that touches GitHub, for example:
   `gh issue view <n>`
 - pull requests: `gh pr create`, `gh pr view`, `gh pr checks`
 - CI: `gh run list`, `gh run view <id> --log-failed`
+
+## 8. Token economy
+
+- Search before reading. Locate code with Grep or Glob, then read only the
+  relevant line ranges of large files. Do not re-read files that have not
+  changed.
+- Start Claude Code sessions at the repository root. Claude Code loads
+  `.claude/settings.json` only from the directory a session starts in, so the
+  block list below does not apply to sessions started in a subdirectory.
+- Do not read generated data, figures, or build output into the context.
+  `.claude/settings.json` blocks reading and editing these paths:
+  - the folders `results/`, `images/`, `trajectory_images/` and `docs/_build/`
+    in the repository root,
+  - `results/` and `images/` folders and `*.svg`, `*.pdf` and `*.png` files
+    anywhere under `experiments/`,
+  - `*.svg`, `*.pdf`, `*.png`, `*.aux`, `*.dvi` and `*.log` files in the
+    repository root.
+- Do not try to read these files another way, for example with `cat`. Running
+  project scripts that use them, such as plotting or table generation, is fine,
+  as long as their output is kept short. If the contents of such a file are
+  needed, or one of them has to be edited, ask the user. Subagents stop and
+  report instead (see section 1).
+- Keep command output short: filter it with `tail` or `grep`, and use quiet
+  flags where the tool has them.
+- Subagents report briefly: the result, findings with `file:line`, and open
+  questions. Reviewers also give the failure scenario and verdict required by
+  section 4. They do not paste file contents.

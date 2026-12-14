@@ -46,6 +46,15 @@ def blast_power(
     return np.abs(_qd * tau)
 
 
+def blast_kinetic_energy(
+    t: float, blast_ctrl: BLASTControl, dynamics: PandaDynamics
+) -> float:
+    _qd = blast_ctrl.qd(t)[0][:7]
+    _q = blast_ctrl.q(t)[0][:7]
+    inertia = dynamics.inertia(_q)
+    return 0.5 * np.linalg.multi_dot([_qd.T, inertia, _qd])
+
+
 def blast_path_length(t: float, bspline: BSpline) -> float:
     qd = bspline(t, nu=1, extrapolate=False)
     return np.linalg.norm(qd)
@@ -63,6 +72,18 @@ def scp_power(
 
     tau = dynamics.tau(_q_in, _qd_in, _qdd_in)
     return np.abs(_qd_in * tau)
+
+
+def scp_kinetic_energy(
+    t: float, bezier: CompositeBezierCurve, dynamics: PandaDynamics
+) -> float:
+    _qd = bezier.derivative()
+
+    _q_in = np.array(bezier(t), dtype=float).reshape(-1)
+    _qd_in = np.array(_qd(t), dtype=float).reshape(-1)
+
+    inertia = dynamics.inertia(_q_in)
+    return 0.5 * np.linalg.multi_dot([_qd_in.T, inertia, _qd_in])
 
 
 def scp_path_length(t: float, bezier: BezierCurve) -> float:
@@ -440,19 +461,27 @@ def main():
                     times = np.linspace(scp.initial_time, scp.final_time, n_points)
                     if bezier_time <= timeout:
                         scp_success_cnt += 1
-                        scp_energy = np.zeros(
+                        scp_actuation_energy = np.zeros(
                             7,
                         )
+                        scp_kinetic_energy = 0.0
                         for curve in scp.curves:
-                            scp_energy += quad_vec(
+                            scp_actuation_energy += quad_vec(
                                 scp_power,
                                 curve.initial_time,
                                 curve.final_time,
                                 # workers=args.mproc,
                                 args=(curve, dynamics),
                             )[0]
+                            scp_kinetic_energy += quad(
+                                scp_kinetic_energy,
+                                curve.initial_time,
+                                curve.final_time,
+                                # workers=args.mproc,
+                                args=(curve, dynamics),
+                            )[0]
 
-                        scp_actuation_energy = np.sum(scp_energy)
+                        scp_actuation_energy = np.sum(scp_actuation_energy)
                         scp_length = 0.0
                         with mp.Pool(args.mproc) as pool:
                             for res in pool.imap_unordered(
@@ -502,6 +531,9 @@ def main():
                             "scp_actuation_energy",
                             data=scp_actuation_energy,
                         )
+                        grp.create_dataset(
+                            "scp_kinetic_energy", data=scp_kinetic_energy
+                        )
                         grp.create_dataset("scp_path_length", data=scp_length)
                         grp.create_dataset("dt_scp", data=dt_scp)
                         grp.create_dataset("scp_hausdorff", data=scp_hausdorff)
@@ -546,9 +578,16 @@ def main():
                         )
 
                         _blast_power = np.zeros(7)
+                        _blast_kinetic_energy = 0.0
                         for j in range(s_socp.shape[0] - 1):
                             _blast_power += quad_vec(
                                 blast_power,
+                                s_socp[j],
+                                s_socp[j + 1],
+                                args=(blast_ctrl, dynamics),
+                            )[0]
+                            _blast_kinetic_energy += quad(
+                                blast_kinetic_energy,
                                 s_socp[j],
                                 s_socp[j + 1],
                                 args=(blast_ctrl, dynamics),
@@ -597,6 +636,9 @@ def main():
                         grp.create_dataset("blast_s_dot", data=blast_s_dot)
                         grp.create_dataset(
                             "blast_actuation_energy", data=blast_actuation_energy
+                        )
+                        grp.create_dataset(
+                            "blast_kinetic_energy", data=_blast_kinetic_energy
                         )
                         grp.create_dataset("blast_path_length", data=blast_length)
                         grp.create_dataset("dt_blast", data=dt_blast)

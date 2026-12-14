@@ -461,19 +461,19 @@ def main():
                     times = np.linspace(scp.initial_time, scp.final_time, n_points)
                     if bezier_time <= timeout:
                         scp_success_cnt += 1
-                        scp_actuation_energy = np.zeros(
+                        _scp_actuation_energy = np.zeros(
                             7,
                         )
-                        scp_kinetic_energy = 0.0
+                        _scp_kinetic_energy = 0.0
                         for curve in scp.curves:
-                            scp_actuation_energy += quad_vec(
+                            _scp_actuation_energy += quad_vec(
                                 scp_power,
                                 curve.initial_time,
                                 curve.final_time,
                                 # workers=args.mproc,
                                 args=(curve, dynamics),
                             )[0]
-                            scp_kinetic_energy += quad(
+                            _scp_kinetic_energy += quad(
                                 scp_kinetic_energy,
                                 curve.initial_time,
                                 curve.final_time,
@@ -481,7 +481,7 @@ def main():
                                 args=(curve, dynamics),
                             )[0]
 
-                        scp_actuation_energy = np.sum(scp_actuation_energy)
+                        scp_actuation_energy = np.sum(_scp_actuation_energy)
                         scp_length = 0.0
                         with mp.Pool(args.mproc) as pool:
                             for res in pool.imap_unordered(
@@ -532,7 +532,7 @@ def main():
                             data=scp_actuation_energy,
                         )
                         grp.create_dataset(
-                            "scp_kinetic_energy", data=scp_kinetic_energy
+                            "scp_kinetic_energy", data=_scp_kinetic_energy
                         )
                         grp.create_dataset("scp_path_length", data=scp_length)
                         grp.create_dataset("dt_scp", data=dt_scp)

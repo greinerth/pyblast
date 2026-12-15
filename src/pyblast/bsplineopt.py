@@ -535,7 +535,7 @@ class CtrlPointOpt:
 
         constraints: list[csc_matrix] = []
         for t in time:
-            d0 = get_design_vector(t, self._knotvector, self._degree) * bfunc(t)[0]
+            d0 = get_design_vector(t, self._knotvector, self._degree)
             d1, d2 = _get_acc_design_vectors(t, self._knotvector, self._degree)
             n0 = kron(csc_matrix(d0), eye(dim), "csc")
             n_bar = kron(csc_matrix(d1), eye(dim), "csc")
@@ -549,7 +549,7 @@ class CtrlPointOpt:
             d_hat = hstack(
                 [diffop_left, csc_matrix((n_hat.shape[1], dim))], format="csc"
             )
-            left = p_times_pminus1 * (n_bar @ d_bar - n_hat @ d_hat)
+            left = p_times_pminus1 * (n_bar @ d_bar - n_hat @ d_hat) * bfunc(t)[0]
             amat_right = eye(n0.shape[1], nctrl * dim, format="csc")
             bmat_right = eye(n0.shape[1], nctrl * dim, dim, format="csc")
             diffop_right = -amat_right + bmat_right

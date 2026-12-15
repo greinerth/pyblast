@@ -424,3 +424,47 @@ def test_optimizer() -> None:
 
     np.testing.assert_almost_equal(opt.control_points[0], waypoints[0], decimal=6)
     np.testing.assert_almost_equal(opt.control_points[-1], waypoints[-1], decimal=6)
+
+
+@pytest.mark.parametrize("degree", [2, 3, 4])
+def test_acc_constr(degree: int) -> None:
+    """Acceleration rows must implement q''(s) = C''(s) b(s) + C'(s) a(s)"""
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    rectangle_0 = ConvexHull(np.array([[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]]))
+    rectangle_1 = ConvexHull(np.array([[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]]))
+    rectangle_2 = ConvexHull(np.array([[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]]))
+    cvx_sets = [rectangle_0.equations, rectangle_1.equations, rectangle_2.equations]
+    opt = CtrlPointBSpline(degree, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1)
+    knotvector = opt._knotvector  # pylint: disable=protected-access
+    kpolytopes = len(cvx_sets)
+    nctrl = degree * (kpolytopes + 1)
+    dim = waypoints.shape[1]
+
+    # Non-constant a(s), b(s) so that a misplaced factor is detected.
+    def bfunc(s: float | np.ndarray[float]) -> np.ndarray[float]:
+        s = np.atleast_1d(s)
+        return 0.5 + np.square(s) + 0.3 * np.sin(3.0 * s)
+
+    def afunc(s: float | np.ndarray[float]) -> np.ndarray[float]:
+        s = np.atleast_1d(s)
+        return np.cos(2.0 * s) - 0.4
+
+    rng = np.random.default_rng(42)
+    ctrl = rng.uniform(-2.0, 2.0, size=(nctrl, dim))
+    spline = BSpline(knotvector, ctrl, degree)
+
+    time = np.array(
+        [0.0, 1e-6, 0.05, knotvector[degree + 1], 0.37, 0.5, 0.83, 1.0 - 1e-6, 1.0]
+    )
+    lb = -np.ones(dim)
+    ub = np.ones(dim)
+    amat, lb_out, ub_out = opt._get_acc_constr(  # pylint: disable=protected-access
+        afunc, bfunc, kpolytopes, time, lb, ub
+    )
+    assert amat.shape == (time.shape[0] * dim, nctrl * dim)
+    assert lb_out.shape == ub_out.shape == (time.shape[0] * dim,)
+
+    qdd = (amat @ np.ravel(ctrl, "C")).reshape(-1, dim)
+    for i, s in enumerate(time):
+        expected = spline(s, 2) * bfunc(s)[0] + spline(s, 1) * afunc(s)[0]
+        np.testing.assert_allclose(qdd[i], expected, rtol=1e-8, atol=1e-8)

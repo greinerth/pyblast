@@ -330,6 +330,11 @@ class BLAST:
                 ctrlpointopt.solve()
             except OSQPException as e:
                 msg = "OSQP solver failed, adjust 'gamma_1 - gamma_2' and 'sdot_max'!"
+                if vel_constr or acc_constr:
+                    msg += (
+                        " The kinematic constraints may be infeasible for the current"
+                        " time scaling, relax or disable 'vel_constr'/'acc_constr'."
+                    )
                 raise OSQPException(msg) from e
 
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))

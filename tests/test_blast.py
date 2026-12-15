@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from osqp import OSQPException
 from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 from test_socp import Particle2D
@@ -382,3 +383,30 @@ def test_blast_kinematic_constraints_active(
     if acc:
         assert free_acc > 1.05
         assert 0.99 < con_acc <= 1 + 1e-5
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_infeasible_kinematic_constraints_message() -> None:
+    """An infeasible B-Spline QP with kinematic constraints names them in the error"""
+    dynamics, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d(_TIGHT_QDD)
+    qd_u = np.ones((2,)) * _TIGHT_QD
+    blast = BLAST(dynamics, qdd_l, qdd_u, tau_l, tau_u, qd_l=-qd_u, qd_u=qd_u)
+    # The SOCP time scaling with 100 collocation points is too fast for both bounds
+    # together on this problem (see GitHub issue #43).
+    with pytest.raises(OSQPException, match="kinematic constraints"):
+        blast.solve(
+            3,
+            cvx_sets,
+            waypoints,
+            mproc=1,
+            maxiter=6,
+            k_collocation=100,
+            time_threshold=0.0,
+            gamma_1=0.0,
+            gamma_2=1e-6,
+            sdot_max=0.1,
+            osqp_settings=_TIGHT_OSQP,
+            vel_constr=True,
+            acc_constr=True,
+            solver="CLARABEL",
+        )

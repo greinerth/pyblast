@@ -389,14 +389,9 @@ def _compute_gradient(
 
 
 def _unit_func(s: float | np.ndarray[float]) -> np.ndarray[float]:
-    r"""Constant one, used to extract the parts of the kinematic constraints that
-    scale with :math:`\sqrt{b(s)}`, :math:`b(s)` or :math:`a(s)`."""
+    r"""Constant time scaling :math:`b(s) = 1`, used to build the sparsity pattern
+    of the cost matrix :math:`P` at setup."""
     return np.ones_like(np.atleast_1d(np.asarray(s, dtype=float)))
-
-
-def _zero_func(s: float | np.ndarray[float]) -> np.ndarray[float]:
-    """Constant zero, counterpart to :func:`_unit_func`."""
-    return np.zeros_like(np.atleast_1d(np.asarray(s, dtype=float)))
 
 
 def _kinematic_samples(knot_vector: np.ndarray[float]) -> np.ndarray[float]:
@@ -1345,9 +1340,10 @@ class CtrlPointOpt:
         enforced at all distinct knots (including :math:`s = 0` and :math:`s = 1`)
         and at the midpoints of all knot spans of positive length. Their rows have
         to be reserved at construction (`vel_constr`, `acc_constr`). Each call
-        activates exactly those reserved constraint types whose lower and upper
-        bounds are given (both or neither); the others are inactive and their
-        entries do not depend on `tsocp`, e.g. :math:`a(s)` is only evaluated if
+        activates exactly those reserved constraint types for which both the lower
+        and the upper bound are given (passing only one of them raises a
+        `ValueError`); types without bounds are inactive and their entries do not
+        depend on `tsocp`, e.g. :math:`a(s)` is only evaluated if
         acceleration constraints are active.
 
         Only the values of the OSQP problem (`P`, `A`, `l`, `u`) are updated, the
@@ -1409,7 +1405,11 @@ class CtrlPointOpt:
         # OSQP only reports (and ignores) inconsistent updates, check them against
         # the sizes recorded at the last successful setup.
         sizes = (px.shape[0], ax.shape[0], lin.shape[0])
-        if sizes != self._osqp_sizes or uin.shape != lin.shape:
+        if (
+            sizes != self._osqp_sizes
+            or uin.shape != lin.shape
+            or lin.shape[0] != self._problem.m
+        ):
             msg = (
                 f"Update with (len(Px), len(Ax), len(l)) = {sizes} does not match "
                 f"the problem stored by OSQP {self._osqp_sizes}!"

@@ -79,8 +79,9 @@ def _copy_ctrl_point_bspline(bspline: CtrlPointBSpline) -> CtrlPointBSpline:
     new_bspline = copy.copy(bspline)
     if getattr(bspline, "_x0", None) is not None:  # pylint: disable=protected-access
         new_bspline._x0 = bspline._x0.copy()  # pylint: disable=protected-access
-    if getattr(bspline, "_y0", None) is not None:  # pylint: disable=protected-access
-        new_bspline._y0 = bspline._y0.copy()  # pylint: disable=protected-access
+    y0 = getattr(bspline, "_y0", None)
+    if y0 is not None:
+        new_bspline._y0 = y0.copy()  # pylint: disable=protected-access
     if getattr(bspline, "_knotvector", None) is not None:  # pylint: disable=protected-access
         new_bspline._knotvector = (  # pylint: disable=protected-access
             bspline._knotvector.copy()  # pylint: disable=protected-access
@@ -100,6 +101,19 @@ class BLAST:
     :type tau_l: np.ndarray[float]
     :param tau_u: Upper force/torque bound
     :type tau_u: np.ndarray
+    :param qd_l: Lower velocity bound, only used if :meth:`solve` is called with
+        `vel_constr=True`. May contain ``-inf`` (no limit). The bounds are
+        enforced in the B-Spline step only at the knots (including s=0 and s=1)
+        and span midpoints, for the time scaling of the previous SOCP iteration.
+        There is no guarantee between these samples or for the final time
+        scaling, defaults to None
+    :type qd_l: np.ndarray[float] | None, optional
+    :param qd_u: Upper velocity bound, only used if :meth:`solve` is called with
+        `vel_constr=True`. May contain ``+inf`` (no limit), defaults to None
+    :type qd_u: np.ndarray[float] | None, optional
+    :raises ValueError: If only one of `qd_l` and `qd_u` is given, if their shape
+        differs from the one of `qdd_l`, if any element is NaN or
+        if `qd_l > qd_u` for any element
     """
 
     def __init__(
@@ -111,7 +125,30 @@ class BLAST:
         tau_u: np.ndarray[float],
         # k: int,
         /,
+        *,
+        qd_l: np.ndarray[float] | None = None,
+        qd_u: np.ndarray[float] | None = None,
     ) -> None:
+        if (qd_l is None) != (qd_u is None):
+            msg = "Velocity bounds 'qd_l' and 'qd_u' must be given together!"
+            raise ValueError(msg)
+        qd_l_arr: np.ndarray[float] | None = None
+        qd_u_arr: np.ndarray[float] | None = None
+        if qd_l is not None and qd_u is not None:
+            qd_l_arr = np.asarray(qd_l, dtype=float)
+            qd_u_arr = np.asarray(qd_u, dtype=float)
+            shape = tuple(np.shape(qdd_l))
+            if qd_l_arr.ndim != 1 or qd_l_arr.shape != shape or qd_u_arr.shape != shape:
+                msg = f"Velocity bounds must be 1-D with shape {shape}, got {qd_l_arr.shape} and {qd_u_arr.shape}!"
+                raise ValueError(msg)
+            if np.any(np.isnan(qd_l_arr)) or np.any(np.isnan(qd_u_arr)):
+                msg = "Velocity bounds 'qd_l' and 'qd_u' must not contain NaN!"
+                raise ValueError(msg)
+            if np.any(qd_l_arr > qd_u_arr):
+                msg = "Lower velocity bound 'qd_l' must not exceed 'qd_u'!"
+                raise ValueError(msg)
+        self._qd_l: np.ndarray[float] | None = qd_l_arr
+        self._qd_u: np.ndarray[float] | None = qd_u_arr
         self._dynamics: BaseDynamics = dynamics
         self._qdd_l: np.ndarray[float] = qdd_l
         self._qdd_u: np.ndarray[float] = qdd_u
@@ -144,6 +181,8 @@ class BLAST:
         sdot_max: float = 1.0,
         osqp_settings: dict[str, Any] | None = None,
         out_ctrl_points_timeopt: list[tuple[CtrlPointBSpline, TimeSOCP]] | None = None,
+        vel_constr: bool = False,
+        acc_constr: bool = False,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -184,11 +223,26 @@ class BLAST:
         :param out_ctrl_points_timeopt: Optional list to store the output of control points and time optimizations for each iteration if not None, defaults to None
         :param osqp_settings: Additional OSQP settings, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
+        :param vel_constr: Enforce the joint velocity bounds `qd_l`, `qd_u` in the
+            B-Spline step of every iteration. They are enforced only at the knots
+            (including s=0 and s=1) and span midpoints, for the time scaling of the
+            previous SOCP iteration; there is no guarantee between these samples or
+            for the final time scaling, defaults to False
+        :type vel_constr: bool, optional
+        :param acc_constr: Additionally enforce the joint acceleration bounds
+            `qdd_l`, `qdd_u` in the B-Spline step of every iteration, sampled as
+            for `vel_constr`. The SOCP step enforces `qdd_l`, `qdd_u` at its
+            collocation points in any case, defaults to False
+        :type acc_constr: bool, optional
         :param socp_solver: Additional parameters for the SOCP solver, defaults to None
         :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
         :rtype: tuple[CtrlPointBSpline, TimeSOCP]
+        :raises ValueError: If `vel_constr` is True and no velocity bounds were given
         """
+        if vel_constr and (self._qd_l is None or self._qd_u is None):
+            msg = "'vel_constr=True' requires velocity bounds 'qd_l' and 'qd_u'!"
+            raise ValueError(msg)
         self._iter = 0
         time_threshold = abs(time_threshold)
         dummy = _DummyTrajectory(sdot_max)
@@ -201,10 +255,8 @@ class BLAST:
             # eps=eps,
             # lamb=lambda_smooth,
             osqp_settings=osqp_settings,
-            # qd_l = -self._qd_u,
-            # qd_u=self._qd_u,
-            # qdd_l=self._qdd_l,
-            # qdd_u=self._qdd_u,
+            vel_constr=vel_constr,
+            acc_constr=acc_constr,
         )
         try:
             ctrlpointopt.solve()
@@ -269,15 +321,20 @@ class BLAST:
 
             ctrlpointopt.update_tsocp(
                 timeopttraj,  # gamma=gamma, lamb=lambda_smooth
-                # qdd_l=self._qdd_l,
-                # qdd_u=self._qdd_u,
-                # qd_l=-self._qd_u,
-                # qd_u=self._qd_u,
+                qd_l=self._qd_l if vel_constr else None,
+                qd_u=self._qd_u if vel_constr else None,
+                qdd_l=self._qdd_l if acc_constr else None,
+                qdd_u=self._qdd_u if acc_constr else None,
             )
             try:
                 ctrlpointopt.solve()
             except OSQPException as e:
                 msg = "OSQP solver failed, adjust 'gamma_1 - gamma_2' and 'sdot_max'!"
+                if vel_constr or acc_constr:
+                    msg += (
+                        " The kinematic constraints may be infeasible for the current"
+                        " time scaling, relax or disable 'vel_constr'/'acc_constr'."
+                    )
                 raise OSQPException(msg) from e
 
             timeopt.update_trajectory(BSplineTrajectory(ctrlpointopt.get_b_spline()))

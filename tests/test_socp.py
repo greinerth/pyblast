@@ -138,3 +138,23 @@ def test_socp() -> None:
     _a = timeopt.ds(s[:-1])  # a = 0.5*b'(s)
     np.testing.assert_almost_equal(_b, b)
     np.testing.assert_almost_equal(_a, a)
+
+
+def test_time_opt_trajectory_ds_piecewise() -> None:
+    s = np.array([0.0, 0.1, 0.4, 0.5, 1.0])
+    a = np.array([1.0, 0.6, -0.3, -0.8])
+    b = np.zeros_like(s)
+    traj = TimeOptTrajectory(b, a, s)
+    # s[0], inside segments, interior grid points (right-continuous), end
+    pts = np.array([0.0, 0.05, 0.1, 0.25, 0.4, 0.45, 0.5, 0.75, 1.0 - 1e-12, 1.0])
+    expected = np.array([1.0, 1.0, 0.6, 0.6, -0.3, -0.3, -0.8, -0.8, -0.8, -0.8])
+    np.testing.assert_array_equal(traj.ds(pts), expected)
+    # outside range -> 0
+    np.testing.assert_array_equal(traj.ds(np.array([-1e-9, 1.0 + 1e-9, 2.0])), 0.0)
+    # scalar input
+    for x, e in zip(pts, expected, strict=True):
+        out = traj.ds(float(x))
+        assert out.shape == (1,)
+        assert out[0] == e
+    assert traj.ds(1.0)[0] == a[-1]
+    assert traj.ds(-0.5)[0] == 0.0

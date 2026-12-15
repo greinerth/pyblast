@@ -483,20 +483,25 @@ class TimeOptTrajectory(BaseTrajectory):
         return np.atleast_1d(np.interp(s, self._s, b))
 
     def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        """Get derivative b'(s)
+        """Get the path acceleration a(s) = s_ddot = b'(s) / 2
 
-        :param s: Current value for computing b'(s)
+        The acceleration is piecewise constant per segment. Grid points belong
+        to the segment on their right (right-continuous), except the last grid
+        point, which belongs to the last segment. Outside of ``[s[0], s[-1]]``
+        zeros are returned.
+
+        :param s: Current value for computing a(s)
         :type s: float | np.ndarray[float]
-        :return: b'(s)
+        :return: a(s)
         :rtype: np.ndarray[float]
         """
         s = np.atleast_1d(s)
         indices = np.searchsorted(self._s, s, side="right") - 1
+        # closed right end: s == s[-1] belongs to the last segment
+        indices[s == self._s[-1]] = self._a.shape[0] - 1
         msk = (indices >= 0) & (indices < self._a.shape[0])
         out = np.zeros_like(s)
-        # out[msk] = 2.0 * self._a[indices[msk]]
         out[msk] = self._a[indices[msk]]
-        # indices[~msk] = 0
         return out
 
     def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:

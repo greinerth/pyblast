@@ -18,6 +18,7 @@ from scipy.sparse import (
     hstack,
     kron,
     spmatrix,
+    triu,
     vstack,
 )
 
@@ -387,6 +388,76 @@ def _compute_gradient(
     return mtotal @ xvar
 
 
+def _unit_func(s: float | np.ndarray[float]) -> np.ndarray[float]:
+    r"""Constant one, used to extract the parts of the kinematic constraints that
+    scale with :math:`\sqrt{b(s)}`, :math:`b(s)` or :math:`a(s)`."""
+    return np.ones_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+
+def _zero_func(s: float | np.ndarray[float]) -> np.ndarray[float]:
+    """Constant zero, counterpart to :func:`_unit_func`."""
+    return np.zeros_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+
+def _csc_pattern_keys(mat: csc_matrix) -> np.ndarray[int]:
+    """Get the linear index `col * nrows + row` of every stored entry of a CSC matrix.
+
+    For a CSC matrix in canonical format (sorted indices, no duplicates) the keys
+    are strictly increasing and follow the order of `mat.data`.
+
+    :param mat: CSC matrix in canonical format
+    :type mat: csc_matrix
+    :return: Linear indices of the stored entries
+    :rtype: np.ndarray[int]
+    """
+    cols = np.repeat(np.arange(mat.shape[1], dtype=np.int64), np.diff(mat.indptr))
+    return cols * mat.shape[0] + mat.indices.astype(np.int64)
+
+
+def _scatter_onto_pattern(
+    mat: spmatrix,
+    pattern_keys: np.ndarray[int],
+    nrows: int,
+    name: str,
+    row_offset: int = 0,
+) -> np.ndarray[float]:
+    """Map the nonzero values of `mat` onto the data layout of a fixed CSC pattern.
+
+    Entries of the pattern that are not set by `mat` are explicit zeros. Zeros
+    stored in `mat` are ignored, hence values that vanish never change the pattern.
+
+    :param mat: Sparse matrix (or block of rows) with the new values
+    :type mat: spmatrix
+    :param pattern_keys: Keys of the fixed pattern, see :func:`_csc_pattern_keys`
+    :type pattern_keys: np.ndarray[int]
+    :param nrows: Number of rows of the matrix the pattern belongs to
+    :type nrows: int
+    :param name: Name of the matrix used in error messages
+    :type name: str
+    :param row_offset: Row of the pattern matrix at which `mat` starts, defaults to 0
+    :type row_offset: int, optional
+    :raises ValueError: If a nonzero of `mat` lies outside the pattern
+    :return: Values aligned with the data array of the pattern
+    :rtype: np.ndarray[float]
+    """
+    triplets = mat.tocoo()
+    nonzero = triplets.data != 0
+    data = triplets.data[nonzero]
+    keys = triplets.col[nonzero].astype(np.int64) * nrows + (
+        triplets.row[nonzero].astype(np.int64) + row_offset
+    )
+    pos = np.searchsorted(pattern_keys, keys)
+    found = pos < pattern_keys.shape[0]
+    found[found] = pattern_keys[pos[found]] == keys[found]
+    if not np.all(found):
+        msg = (
+            f"{np.count_nonzero(~found)} nonzero entries of {name} lie outside of "
+            "the sparsity pattern fixed at setup!"
+        )
+        raise ValueError(msg)
+    return np.bincount(pos, weights=data, minlength=pattern_keys.shape[0])
+
+
 class CtrlPointOpt:
     r"""Optimize the control points of the B-Spline
 
@@ -404,6 +475,14 @@ class CtrlPointOpt:
     :type mproc: int, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
+    :param osqp_settings: Additional settings for OSQP, defaults to None
+    :type osqp_settings: dict[str, Any] | None, optional
+    :param vel_constr: Reserve rows for joint velocity constraints, which can then
+        be activated by :meth:`update_tsocp`, defaults to False
+    :type vel_constr: bool, optional
+    :param acc_constr: Reserve rows for joint acceleration constraints, which can
+        then be activated by :meth:`update_tsocp`, defaults to False
+    :type acc_constr: bool, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     """
@@ -418,20 +497,41 @@ class CtrlPointOpt:
         mproc: int = 8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
+        *,
+        vel_constr: bool = False,
+        acc_constr: bool = False,
     ):
-        self._amat: list[csc_matrix] = []
-        self._lb: list[np.ndarray[float]] = []
-        self._ub: list[np.ndarray[float]] = []
         self._knotvector: np.ndarray[float]
         self._mproc: int
         self._waypoints: np.ndarray[float, float]
         self._degree: int
         self._problem: osqp.OSQP = osqp.OSQP()
         self._x0: np.ndarray[float]
-        self._y0: np.ndarray[float]
+        self._y0: np.ndarray[float] | None = None
         self._osqp_settings: dict[str, Any]
-        self._cnstr_mapper: dict[str, int] = {}
         self._npolys: int = 0
+        # Sparsity patterns of the (upper triangular) cost matrix P and of the
+        # constraint matrix A stored by OSQP and the keys of their entries
+        self._p_pattern: csc_matrix
+        self._p_keys: np.ndarray[int]
+        self._a_pattern: csc_matrix
+        # Data of the constraint matrix A stored by OSQP with zeros at the entries
+        # of the kinematic rows, which depend on the time scaling
+        self._a_base: np.ndarray[float]
+        # Kinematic entries of A: position in the data of A, sample index and the
+        # coefficients of sqrt(b(s)), b(s) and a(s)
+        self._kin_idx: np.ndarray[int]
+        self._kin_sample: np.ndarray[int]
+        self._kin_coef_sdot: np.ndarray[float]
+        self._kin_coef_b: np.ndarray[float]
+        self._kin_coef_a: np.ndarray[float]
+        self._kin_samples: np.ndarray[float]
+        # Bounds with all kinematic rows inactive
+        self._l_base: np.ndarray[float]
+        self._u_base: np.ndarray[float]
+        # Rows reserved for the kinematic constraints (None if not reserved)
+        self._vel_rows: slice | None = None
+        self._acc_rows: slice | None = None
 
         self.update_problem(
             degree,
@@ -441,6 +541,8 @@ class CtrlPointOpt:
             mproc=mproc,
             x0=x0,
             osqp_settings=osqp_settings,
+            vel_constr=vel_constr,
+            acc_constr=acc_constr,
         )
 
     def _setup_knotvector(self, degree: int, nctrl: int) -> np.ndarray[float]:
@@ -494,6 +596,20 @@ class CtrlPointOpt:
         res = mat_a + mat_b
         return res.T @ res
 
+    def _get_kinematic_samples(self) -> np.ndarray[float]:
+        r"""Get the path parameters at which kinematic constraints are enforced.
+
+        The samples are all distinct knot values in :math:`[0, 1]` (including
+        :math:`s = 0` and :math:`s = 1`) together with the midpoint of every knot
+        span of positive length.
+
+        :return: Sorted, duplicate free samples :math:`s \in [0, 1]`
+        :rtype: np.ndarray[float]
+        """
+        knots = np.unique(self._knotvector)
+        midpoints = 0.5 * (knots[:-1] + knots[1:])
+        return np.union1d(knots, midpoints)
+
     def _get_velocity_constr(
         self,
         bfunc: Callable[[np.ndarray[float]], np.ndarray[float]],
@@ -512,7 +628,10 @@ class CtrlPointOpt:
             amat = eye(_constr.shape[1], nctrl * dim, format="csc")
             bmat = eye(_constr.shape[1], nctrl * dim, dim, format="csc")
             diffop = -amat + bmat
-            constr = self._degree * ((np.sqrt(bfunc(t)[0]) * _constr) @ diffop)
+            # b(s) = sdot^2 is zero at rest (typically at s = 0 and s = 1) and may
+            # be slightly negative due to interpolation; clip to avoid NaN.
+            sdot = np.sqrt(max(float(bfunc(t)[0]), 0.0))
+            constr = self._degree * ((sdot * _constr) @ diffop)
             constraints.append(constr)
         _out = vstack(constraints, format="csc")
         reps = _out.shape[0] // dim
@@ -573,8 +692,16 @@ class CtrlPointOpt:
         mproc: int = 8,
         x0: np.ndarray[float] | None = None,
         osqp_settings: dict[str, Any] | None = None,
+        *,
+        vel_constr: bool = False,
+        acc_constr: bool = False,
     ) -> CtrlPointOpt:
         r"""Setup the optimization problem
+
+        Rows for the enabled kinematic constraint types are reserved for all samples
+        of :meth:`_get_kinematic_samples` and set inactive (:math:`l = -\infty`,
+        :math:`u = \infty`). They are activated by :meth:`update_tsocp`, which only
+        updates the values of the OSQP problem set up here.
 
         :param degree: Polynomial degree of B-Spline basis functions
         :type degree: int
@@ -589,8 +716,15 @@ class CtrlPointOpt:
         :type x0: np.ndarray[float] | None, optional
         :param osqp_settings: Additional settings for OSQP, defaults to None
         :type osqp_settings: dict[str, Any] | None, optional
+        :param vel_constr: Reserve rows for joint velocity constraints, defaults to False
+        :type vel_constr: bool, optional
+        :param acc_constr: Reserve rows for joint acceleration constraints,
+            defaults to False
+        :type acc_constr: bool, optional
         :raises ValueError: If number of line segments doesn't match number of safe convex sets
         :raises ValueError: If numerical approximation error is too high
+        :return: Reference to the CtrlPointOpt object
+        :rtype: CtrlPointOpt
         """
         if waypoints.shape[0] - 1 != len(cvx_polytopes):
             msg = (
@@ -670,9 +804,6 @@ class CtrlPointOpt:
             ]
         ).tocsc()
 
-        self._amat.append(amat)
-        cnstr_idx = 0
-
         ub = np.concatenate(
             [
                 self._waypoints[0],
@@ -680,7 +811,6 @@ class CtrlPointOpt:
                 self._waypoints[-1],
             ]
         )
-        self._ub.append(ub)
 
         lb = np.concatenate(
             [
@@ -690,25 +820,226 @@ class CtrlPointOpt:
             ]
         )
 
-        self._lb.append(lb)
-        self._cnstr_mapper["polyhedral"] = cnstr_idx
-
         if osqp_settings is None:
             osqp_settings = {"verbose": False}
-
         self._osqp_settings = osqp_settings
-        dvec = np.zeros(pmat.shape[1])
+
+        self._setup_osqp(tsocp, pmat, amat, lb, ub, vel_constr, acc_constr)
+        return self
+
+    def _setup_osqp(
+        self,
+        tsocp: BaseTrajectory,
+        pmat: spmatrix,
+        amat: csc_matrix,
+        lb: np.ndarray[float],
+        ub: np.ndarray[float],
+        vel_constr: bool,
+        acc_constr: bool,
+    ) -> None:
+        r"""Set up OSQP with sparsity patterns that stay fixed for all updates.
+
+        OSQP only allows to update the values of `P` and `A` for the sparsity
+        pattern given at setup (`Px`/`Ax` follow the CSC data layout, for `P` only
+        its upper triangle is stored). Hence, the patterns are chosen such that they
+        contain all entries for any time scaling:
+
+        * `P`: upper triangle of :math:`|D|^T |Y_1| |D|`, where :math:`Y_1` is the
+          regressor matrix for :math:`b(s) = 1` and :math:`D` the difference
+          operator of the control points.
+        * Kinematic rows: the velocity rows are :math:`\sqrt{b(s)} V(s)`, the
+          acceleration rows :math:`b(s) L(s) + a(s) R(s)`, where :math:`V, L, R`
+          only depend on the knots. They are computed once here.
+
+        :param tsocp: Time scaling used for the initial values
+        :type tsocp: BaseTrajectory
+        :param pmat: Quadratic cost matrix (full, symmetric)
+        :type pmat: spmatrix
+        :param amat: Constraint matrix of the waypoint and polyhedral constraints
+        :type amat: csc_matrix
+        :param lb: Lower bounds of `amat`
+        :type lb: np.ndarray[float]
+        :param ub: Upper bounds of `amat`
+        :type ub: np.ndarray[float]
+        :param vel_constr: Reserve rows for velocity constraints
+        :type vel_constr: bool
+        :param acc_constr: Reserve rows for acceleration constraints
+        :type acc_constr: bool
+        """
+        dim = self._waypoints.shape[1]
+        nvars = amat.shape[1]
+        nctrl = nvars // dim
+
+        # Cost matrix P
+        ymat_unit = get_y_matrix(
+            self._knotvector, self._degree, dim, _unit_func, mproc=self._mproc
+        )
+        diffop = abs(
+            eye((nctrl - 1) * dim, nvars, k=dim, format="csc")
+            - eye((nctrl - 1) * dim, nvars, format="csc")
+        )
+        p_pattern = triu(diffop.T @ abs(ymat_unit) @ diffop, format="csc")
+        p_pattern.sum_duplicates()
+        self._p_pattern = p_pattern
+        self._p_keys = _csc_pattern_keys(p_pattern)
+        px = self._get_p_data(pmat)
+
+        # Constraint matrix A
+        samples = self._get_kinematic_samples()
+        zeros = np.zeros(dim)
+        blocks: list[spmatrix] = [amat]
+        pattern_blocks: list[spmatrix] = [amat]
+        offset = amat.shape[0]
+        self._vel_rows = None
+        self._acc_rows = None
+        if vel_constr:
+            vmat, _, _ = self._get_velocity_constr(
+                _unit_func, self._npolys, samples, zeros, zeros
+            )
+            blocks.append(vmat)
+            pattern_blocks.append(abs(vmat))
+            self._vel_rows = slice(offset, offset + vmat.shape[0])
+            offset += vmat.shape[0]
+        if acc_constr:
+            lmat, _, _ = self._get_acc_constr(
+                _zero_func, _unit_func, self._npolys, samples, zeros, zeros
+            )
+            rmat, _, _ = self._get_acc_constr(
+                _unit_func, _zero_func, self._npolys, samples, zeros, zeros
+            )
+            blocks.extend([lmat, rmat])
+            pattern_blocks.append(abs(lmat) + abs(rmat))
+            self._acc_rows = slice(offset, offset + lmat.shape[0])
+            offset += lmat.shape[0]
+
+        a_pattern = vstack(pattern_blocks, format="csc")
+        a_pattern.sum_duplicates()
+        self._a_pattern = a_pattern
+        a_keys = _csc_pattern_keys(a_pattern)
+        nrows = a_pattern.shape[0]
+        a_rows = a_pattern.indices
+        kin_mask = a_rows >= amat.shape[0]
+        a_base = a_pattern.data.copy()
+        a_base[kin_mask] = 0.0
+
+        coef_sdot = np.zeros_like(a_base)
+        coef_b = np.zeros_like(a_base)
+        coef_a = np.zeros_like(a_base)
+        sample_of_row = np.zeros(nrows, dtype=np.int64)
+        if self._vel_rows is not None:
+            coef_sdot = _scatter_onto_pattern(
+                blocks[1], a_keys, nrows, "A", self._vel_rows.start
+            )
+            sample_of_row[self._vel_rows] = np.repeat(np.arange(samples.size), dim)
+        if self._acc_rows is not None:
+            coef_b = _scatter_onto_pattern(
+                blocks[-2], a_keys, nrows, "A", self._acc_rows.start
+            )
+            coef_a = _scatter_onto_pattern(
+                blocks[-1], a_keys, nrows, "A", self._acc_rows.start
+            )
+            sample_of_row[self._acc_rows] = np.repeat(np.arange(samples.size), dim)
+
+        self._kin_samples = samples
+        self._a_base = a_base
+        self._kin_idx = np.flatnonzero(kin_mask)
+        self._kin_sample = sample_of_row[a_rows[kin_mask]]
+        self._kin_coef_sdot = coef_sdot[kin_mask]
+        self._kin_coef_b = coef_b[kin_mask]
+        self._kin_coef_a = coef_a[kin_mask]
+
+        nkin = nrows - amat.shape[0]
+        self._l_base = np.concatenate([lb, np.full(nkin, -np.inf)])
+        self._u_base = np.concatenate([ub, np.full(nkin, np.inf)])
+
+        # A new problem invalidates the dual variables. OSQP keeps a reference to
+        # the matrices passed to setup and overwrites their data on update.
+        self._y0 = None
+        self._problem = osqp.OSQP()
         self._problem.setup(
-            P=pmat,
-            q=dvec,
-            A=amat,
-            l=lb,
-            u=ub,
-            **osqp_settings,
+            P=csc_matrix((px, p_pattern.indices, p_pattern.indptr), p_pattern.shape),
+            q=np.zeros(nvars),
+            A=csc_matrix(
+                (self._get_a_data(tsocp), a_pattern.indices, a_pattern.indptr),
+                a_pattern.shape,
+            ),
+            l=self._l_base.copy(),
+            u=self._u_base.copy(),
+            **self._osqp_settings,
         )
         self._problem.warm_start(x=self._x0)
 
-        return self
+    def _get_p_data(self, pmat: spmatrix) -> np.ndarray[float]:
+        """Get the values of the upper triangle of `pmat` in the data layout of the
+        pattern of `P` stored by OSQP.
+
+        :param pmat: Quadratic cost matrix (full, symmetric)
+        :type pmat: spmatrix
+        :raises ValueError: If `pmat` has nonzeros outside the stored pattern or
+            non-finite values
+        :return: Data of `P` for OSQP
+        :rtype: np.ndarray[float]
+        """
+        px = _scatter_onto_pattern(
+            triu(pmat, format="csc"), self._p_keys, pmat.shape[0], "P"
+        )
+        if not np.all(np.isfinite(px)):
+            msg = "Cost matrix P contains non-finite values!"
+            raise ValueError(msg)
+        return px
+
+    def _eval_at_samples(
+        self, func: Callable[[np.ndarray[float]], np.ndarray[float]]
+    ) -> np.ndarray[float]:
+        """Evaluate a scalar function of the path parameter at the kinematic samples
+
+        :param func: Function :math:`f(s)`, e.g. :math:`b(s)` or :math:`a(s)`
+        :type func: Callable[[np.ndarray[float]], np.ndarray[float]]
+        :return: :math:`f(s)` for all kinematic samples
+        :rtype: np.ndarray[float]
+        """
+        samples = self._kin_samples
+        values = np.asarray(func(samples), dtype=float).reshape(-1)
+        if values.shape != samples.shape:
+            values = np.array(
+                [np.atleast_1d(func(np.atleast_1d(s)))[0] for s in samples], dtype=float
+            )
+        return values
+
+    def _get_a_data(self, tsocp: BaseTrajectory) -> np.ndarray[float]:
+        """Get the values of `A` in the data layout of the pattern stored by OSQP
+
+        :param tsocp: Time scaling with :math:`b(s)` (`evaluate`) and :math:`a(s)`
+            (`ds`)
+        :type tsocp: BaseTrajectory
+        :raises ValueError: If the kinematic rows contain non-finite values
+        :return: Data of `A` for OSQP
+        :rtype: np.ndarray[float]
+        """
+        ax = self._a_base.copy()
+        if self._kin_idx.size == 0:
+            return ax
+        bvals = self._eval_at_samples(tsocp.evaluate)
+        # b(s) = sdot^2 is zero at rest (typically at s = 0 and s = 1) and may be
+        # slightly negative due to interpolation; clip to avoid NaN.
+        sdot = np.sqrt(np.maximum(bvals, 0.0))
+        if self._acc_rows is not None:
+            avals = self._eval_at_samples(tsocp.ds)
+        else:
+            avals = np.zeros_like(bvals)
+        idx = self._kin_sample
+        kin = (
+            self._kin_coef_sdot * sdot[idx]
+            + self._kin_coef_b * bvals[idx]
+            + self._kin_coef_a * avals[idx]
+        )
+        if not np.all(np.isfinite(kin)):
+            msg = (
+                "Kinematic constraints contain non-finite values, check b(s) and a(s)!"
+            )
+            raise ValueError(msg)
+        ax[self._kin_idx] = kin
+        return ax
 
     def solve(self) -> Any:
         """Solve the optimization problem
@@ -720,6 +1051,58 @@ class CtrlPointOpt:
         self._y0 = res.y
         return res
 
+    def _check_bounds(
+        self,
+        lb: np.ndarray[float] | None,
+        ub: np.ndarray[float] | None,
+        rows: slice | None,
+        name: str,
+        flag: str,
+    ) -> tuple[np.ndarray[float], np.ndarray[float]] | None:
+        """Validate the bounds of one kinematic constraint type
+
+        :param lb: Lower bound
+        :type lb: np.ndarray[float] | None
+        :param ub: Upper bound
+        :type ub: np.ndarray[float] | None
+        :param rows: Reserved rows of the constraint type
+        :type rows: slice | None
+        :param name: Name of the constraint type
+        :type name: str
+        :param flag: Constructor flag, which reserves the rows
+        :type flag: str
+        :raises ValueError: If bounds are given, but no rows are reserved
+        :raises ValueError: If the bounds have the wrong shape or lb > ub
+        :return: Bounds or None if the constraint type is inactive
+        :rtype: tuple[np.ndarray[float], np.ndarray[float]] | None
+        """
+        if lb is None and ub is None:
+            return None
+        if rows is None:
+            msg = (
+                f"No rows reserved for {name} constraints, pass {flag}=True to the "
+                "constructor (or update_problem) to enable them!"
+            )
+            raise ValueError(msg)
+        if lb is None or ub is None:
+            logger.warning(
+                "Only one %s bound given, %s constraints are disabled!", name, name
+            )
+            return None
+        dim = self._waypoints.shape[1]
+        _lb = np.asarray(lb, dtype=float)
+        _ub = np.asarray(ub, dtype=float)
+        if _lb.shape != (dim,) or _ub.shape != (dim,):
+            msg = (
+                f"Expected {name} bounds of shape ({dim},), "
+                f"got {_lb.shape} and {_ub.shape}!"
+            )
+            raise ValueError(msg)
+        if not np.all(_lb <= _ub):
+            msg = f"Expected lower {name} bounds <= upper {name} bounds!"
+            raise ValueError(msg)
+        return _lb, _ub
+
     def update_tsocp(
         self,
         tsocp: BaseTrajectory,
@@ -729,7 +1112,18 @@ class CtrlPointOpt:
         qdd_l: np.ndarray[float] | None = None,
         qdd_u: np.ndarray[float] | None = None,
     ) -> CtrlPointOpt:
-        """Update path velocity profile b(s)
+        r"""Update path velocity profile b(s) and the kinematic constraints
+
+        Joint velocity constraints :math:`\dot{q}(s) = C'(s) \sqrt{b(s)}` and joint
+        acceleration constraints :math:`\ddot{q}(s) = C''(s) b(s) + C'(s) a(s)` are
+        enforced at all distinct knots (including :math:`s = 0` and :math:`s = 1`)
+        and at the midpoints of all knot spans of positive length. Their rows have
+        to be reserved at construction (`vel_constr`, `acc_constr`). Each call
+        activates exactly those reserved constraint types whose lower and upper
+        bounds are both given; the others are inactive.
+
+        Only the values of the OSQP problem (`P`, `A`, `l`, `u`) are updated, the
+        problem is not set up again. Primal and dual warm starts are kept.
 
         :param tsocp: Time optimal path velocity profile
         :type tsocp: BaseTrajectory
@@ -742,9 +1136,19 @@ class CtrlPointOpt:
         :param qdd_u: Upper bound for acceleration profile
         :type qdd_u: np.ndarray[float] | None
         :raises ValueError: If the numerical approximation error during the integration is too high
+        :raises ValueError: If bounds are given for a constraint type, whose rows were
+            not reserved at construction
+        :raises ValueError: If the bounds do not match the dimension of the waypoints
         :return: Reference to the CtrlPointOpt object
         :rtype: CtrlPointOpt
         """
+        vel_bounds = self._check_bounds(
+            qd_l, qd_u, self._vel_rows, "velocity", "vel_constr"
+        )
+        acc_bounds = self._check_bounds(
+            qdd_l, qdd_u, self._acc_rows, "acceleration", "acc_constr"
+        )
+
         ctrldim = self._waypoints.shape[1]
         ymat = get_y_matrix(
             self._knotvector,
@@ -753,73 +1157,31 @@ class CtrlPointOpt:
             tsocp.evaluate,
             mproc=self._mproc,  # , eps=eps
         )
+        px = self._get_p_data(self._get_p_matrix(ymat, ctrldim))
+        ax = self._get_a_data(tsocp)
 
-        update_vel = qd_l is not None and qd_u is not None
-        update_acc = qdd_l is not None and qdd_u is not None
+        lin = self._l_base.copy()
+        uin = self._u_base.copy()
+        nsamples = self._kin_samples.shape[0]
+        for rows, bounds in (
+            (self._vel_rows, vel_bounds),
+            (self._acc_rows, acc_bounds),
+        ):
+            if rows is not None and bounds is not None:
+                lin[rows] = np.tile(bounds[0], nsamples)
+                uin[rows] = np.tile(bounds[1], nsamples)
 
-        # if update_vel or update_acc:
-        time = self._knotvector[self._degree + 1 : -(self._degree + 1)]
+        # OSQP only reports (and ignores) inconsistent updates, check them here.
+        if px.shape != self._p_keys.shape or ax.shape != self._a_base.shape:
+            msg = "Matrix update does not match the pattern stored by OSQP!"
+            raise RuntimeError(msg)
+        self._problem.update(Px=px, Ax=ax, l=lin, u=uin)
 
-        if update_vel:
-            tin = (time[:-1] + time[1:]) / 2.0
-            amat_vel, lb_vel, ub_vel = self._get_velocity_constr(
-                tsocp.evaluate,
-                self._npolys,
-                tin,
-                qd_l,
-                qd_u,
-            )
-            idx = self._cnstr_mapper.get("velocity", None)
-            if idx is not None:
-                self._amat[idx] = amat_vel
-                self._lb[idx] = lb_vel
-                self._ub[idx] = ub_vel
-            else:
-                self._amat.append(amat_vel)
-                self._lb.append(lb_vel)
-                self._ub.append(ub_vel)
-                contr_idx = len(self._amat) - 1
-                self._cnstr_mapper["velocity"] = contr_idx
-
-        if update_acc:
-            amat_acc, lb_acc, ub_acc = self._get_acc_constr(
-                tsocp.ds,
-                tsocp.evaluate,
-                self._npolys,
-                time,
-                qdd_l,
-                qdd_u,
-            )
-            idx = self._cnstr_mapper.get("acceleration", None)
-            if idx is not None:
-                self._amat[idx] = amat_acc
-                self._lb[idx] = lb_acc
-                self._ub[idx] = ub_acc
-            else:
-                self._amat.append(amat_acc)
-                self._lb.append(lb_acc)
-                self._ub.append(ub_acc)
-                contr_idx = len(self._amat) - 1
-                self._cnstr_mapper["acceleration"] = contr_idx
-
-        pmat = self._get_p_matrix(ymat, ctrldim)
-
-        if update_vel or update_acc:
-            ain = vstack(self._amat, format="csc")
-            lin = np.concatenate(self._lb)
-            uin = np.concatenate(self._ub)
-
-            self._problem.update(
-                P=pmat,
-                A=ain,
-                l=lin,
-                u=uin,
-            )
-        else:
-            self._problem.update(
-                P=pmat,
-            )
-        self._problem.warm_start(x=self._x0, y=self._y0)
+        y0 = None
+        if self._y0 is not None:
+            # Duals of inactive constraints are zero.
+            y0 = np.where(np.isinf(lin) & np.isinf(uin), 0.0, self._y0)
+        self._problem.warm_start(x=self._x0, y=y0)
         return self
 
 
@@ -840,6 +1202,14 @@ class CtrlPointBSpline(CtrlPointOpt):
     :type mproc: int, optional
     :param x0: Initial control points, defaults to None
     :type x0: np.ndarray[float] | None, optional
+    :param osqp_settings: Additional settings for OSQP, defaults to None
+    :type osqp_settings: dict[str, Any] | None, optional
+    :param vel_constr: Reserve rows for joint velocity constraints, which can then
+        be activated by :meth:`update_tsocp`, defaults to False
+    :type vel_constr: bool, optional
+    :param acc_constr: Reserve rows for joint acceleration constraints, which can
+        then be activated by :meth:`update_tsocp`, defaults to False
+    :type acc_constr: bool, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     """

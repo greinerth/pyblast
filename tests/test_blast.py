@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
+from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull
 from test_socp import Particle2D
 
@@ -141,3 +144,241 @@ def test_blast() -> None:
     msk = (tau >= tau_l[None]) & (tau <= tau_u[None])
     msk = np.logical_and.reduce(msk, axis=0)
     assert np.sum(msk) == tau.shape[1], "Tau constraints violated!"
+
+
+_QD = 17.0
+_QDD = 10.0
+
+
+# Asymmetric bounds (loose enough to keep the problem feasible) so that mixing up
+# lower and upper bounds is detected
+_ASYM_QD_L = np.array([-17.0, -15.0])
+_ASYM_QD_U = np.array([16.0, 17.0])
+_ASYM_QDD_L = np.array([-10.0, -9.0])
+_ASYM_QDD_U = np.array([8.0, 10.0])
+
+
+def _problem_2d(qdd_max: float = _QDD, asym: bool = False) -> tuple[Any, ...]:
+    """Dynamics, bounds, polytopes and waypoints of the 2D problem of `test_blast`"""
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    boxes = [
+        [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]],
+        [[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]],
+        [[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]],
+    ]
+    cvx_sets = [ConvexHull(np.array(box)).equations for box in boxes]
+    qdd_u = np.ones((2,)) * qdd_max
+    tau_u = np.ones((2,)) * 5.0
+    qdd_l = -qdd_u
+    if asym:
+        qdd_l, qdd_u = _ASYM_QDD_L, _ASYM_QDD_U
+    return Particle2D(mass=1.0), qdd_l, qdd_u, -tau_u, tau_u, cvx_sets, waypoints
+
+
+def _solve_spied(
+    monkeypatch: pytest.MonkeyPatch,
+    with_qd: bool,
+    qd_max: float = _QD,
+    qdd_max: float = _QDD,
+    maxiter: int = 4,
+    asym: bool = False,
+    **flags: Any,
+) -> tuple[list[dict[str, Any]], list[tuple[Any, dict[str, Any]]], BLAST, Any]:
+    """Run a short BLAST solve and record all constructor and update_tsocp calls
+
+    `time_threshold=0.0` disables the early stop so that all `maxiter` iterations run.
+    """
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d(qdd_max, asym)
+    qd: dict[str, Any] = {}
+    if with_qd:
+        qd = {"qd_l": -np.ones(2) * qd_max, "qd_u": np.ones(2) * qd_max}
+        if asym:
+            qd = {"qd_l": _ASYM_QD_L, "qd_u": _ASYM_QD_U}
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u, **qd)
+
+    inits: list[dict[str, Any]] = []
+    updates: list[tuple[Any, dict[str, Any]]] = []
+    orig_init = CtrlPointBSpline.__init__
+    orig_update = CtrlPointBSpline.update_tsocp
+
+    def init_spy(self: Any, *args: Any, **kwargs: Any) -> None:
+        inits.append(kwargs)
+        orig_init(self, *args, **kwargs)
+
+    def update_spy(self: Any, tsocp: Any, /, **kwargs: Any) -> Any:
+        updates.append((tsocp, kwargs))
+        return orig_update(self, tsocp, **kwargs)
+
+    monkeypatch.setattr(CtrlPointBSpline, "__init__", init_spy)
+    monkeypatch.setattr(CtrlPointBSpline, "update_tsocp", update_spy)
+    result = blast.solve(
+        3,
+        cvx_sets,
+        waypoints,
+        mproc=1,
+        maxiter=maxiter,
+        time_threshold=0.0,
+        k_collocation=30,
+        gamma_1=0.0,
+        gamma_2=1e-6,
+        sdot_max=0.1,
+        solver="CLARABEL",
+        **flags,
+    )
+    return inits, updates, blast, result
+
+
+def _check_calls(
+    inits: list[dict[str, Any]],
+    updates: list[tuple[Any, dict[str, Any]]],
+    vel: bool,
+    acc: bool,
+    asym: bool = False,
+) -> None:
+    qd_l, qd_u = (_ASYM_QD_L, _ASYM_QD_U) if asym else (-_QD, _QD)
+    qdd_l, qdd_u = (_ASYM_QDD_L, _ASYM_QDD_U) if asym else (-_QDD, _QDD)
+    qd_l, qd_u, qdd_l, qdd_u = (np.ones(2) * v for v in (qd_l, qd_u, qdd_l, qdd_u))
+    assert len(inits) == 1
+    assert bool(inits[0].get("vel_constr", False)) is vel
+    assert bool(inits[0].get("acc_constr", False)) is acc
+    # forwarding must be checked over several iterations, not only the first one
+    assert len(updates) >= 2
+    for _, kw in updates:
+        if vel:
+            np.testing.assert_array_equal(kw["qd_l"], qd_l)
+            np.testing.assert_array_equal(kw["qd_u"], qd_u)
+        else:
+            assert kw.get("qd_l") is None
+            assert kw.get("qd_u") is None
+        if acc:
+            np.testing.assert_array_equal(kw["qdd_l"], qdd_l)
+            np.testing.assert_array_equal(kw["qdd_u"], qdd_u)
+        else:
+            assert kw.get("qdd_l") is None
+            assert kw.get("qdd_u") is None
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_kinematic_flags_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defaults enable no kinematic constraint"""
+    inits, updates, _, _ = _solve_spied(monkeypatch, with_qd=True)
+    _check_calls(inits, updates, vel=False, acc=False)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(("vel", "acc"), [(False, True), (True, False), (True, True)])
+def test_blast_kinematic_flags_forwarded(
+    monkeypatch: pytest.MonkeyPatch, vel: bool, acc: bool
+) -> None:
+    """Flags reach the constructor and the (asymmetric) bounds every `update_tsocp`"""
+    inits, updates, _, _ = _solve_spied(
+        monkeypatch, with_qd=True, asym=True, vel_constr=vel, acc_constr=acc
+    )
+    _check_calls(inits, updates, vel=vel, acc=acc, asym=True)
+
+
+def test_blast_vel_constr_requires_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`vel_constr=True` without velocity bounds fails before any optimisation"""
+    constructed: list[int] = []
+    orig_init = CtrlPointBSpline.__init__
+
+    def init_spy(self: Any, *args: Any, **kwargs: Any) -> None:
+        constructed.append(1)
+        orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(CtrlPointBSpline, "__init__", init_spy)
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d()
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u)
+    with pytest.raises(ValueError, match="vel_constr"):
+        blast.solve(3, cvx_sets, waypoints, mproc=1, vel_constr=True)
+    assert not constructed
+
+
+@pytest.mark.parametrize(
+    "qd",
+    [
+        {"qd_u": np.ones(2)},
+        {"qd_l": -np.ones(2)},
+        {"qd_l": -np.ones(3), "qd_u": np.ones(3)},
+        {"qd_l": -np.ones(2), "qd_u": np.ones(3)},
+        {"qd_l": -np.ones((2, 1)), "qd_u": np.ones((2, 1))},
+        {"qd_l": np.array([-1.0, 2.0]), "qd_u": np.array([1.0, 1.0])},
+        {"qd_l": np.array([-1.0, np.nan]), "qd_u": np.ones(2)},
+        {"qd_l": -np.ones(2), "qd_u": np.array([np.nan, 1.0])},
+    ],
+)
+def test_blast_invalid_velocity_bounds(qd: dict[str, Any]) -> None:
+    """Invalid velocity bounds raise a ValueError"""
+    dyn, qdd_l, qdd_u, tau_l, tau_u, _, _ = _problem_2d()
+    with pytest.raises(ValueError, match=r"elocity|qd_"):
+        BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u, **qd)
+
+
+def test_blast_infinite_velocity_bounds_accepted() -> None:
+    """Infinite velocity bounds mean 'no limit' and are accepted"""
+    dyn, qdd_l, qdd_u, tau_l, tau_u, _, _ = _problem_2d()
+    BLAST(
+        dyn,
+        qdd_l,
+        qdd_u,
+        tau_l,
+        tau_u,
+        qd_l=-np.inf * np.ones(2),
+        qd_u=np.inf * np.ones(2),
+    )
+
+
+_TIGHT_QD = 0.75
+_TIGHT_QDD = 2.2
+# Tight OSQP settings: the default tolerances (eps_abs = eps_rel = 1e-3) do not
+# guarantee that active bounds hold within the 1e-5 tolerance used below; the
+# overshoot depends on the OSQP version and platform.
+_TIGHT_OSQP = {"eps_abs": 1e-7, "eps_rel": 1e-7, "polishing": True, "verbose": False}
+
+
+def _kinematic_ratios(
+    monkeypatch: pytest.MonkeyPatch, **flags: Any
+) -> tuple[float, float]:
+    """Max |velocity|/bound and |acceleration|/bound of the last B-spline"""
+    _, updates, _, (bsplineopt, _) = _solve_spied(
+        monkeypatch,
+        with_qd=True,
+        qd_max=_TIGHT_QD,
+        qdd_max=_TIGHT_QDD,
+        maxiter=6,
+        osqp_settings=_TIGHT_OSQP,
+        **flags,
+    )
+    traj = updates[-1][0]
+    samples = bsplineopt._get_kinematic_samples()
+    spline = bsplineopt.get_b_spline()
+    assert isinstance(spline, BSpline)
+    dq = spline.derivative(1)(samples)
+    ddq = spline.derivative(2)(samples)
+    b = traj.evaluate(samples)[:, None]
+    a = traj.ds(samples)[:, None]
+    qd = dq * np.sqrt(b)
+    qdd = ddq * b + dq * a
+    return (
+        float(np.max(np.abs(qd)) / _TIGHT_QD),
+        float(np.max(np.abs(qdd)) / _TIGHT_QDD),
+    )
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(("vel", "acc"), [(True, False), (False, True), (True, True)])
+def test_blast_kinematic_constraints_active(
+    monkeypatch: pytest.MonkeyPatch, vel: bool, acc: bool
+) -> None:
+    """Enabled bounds are active and satisfied; the unconstrained run violates them"""
+    # separate monkeypatch contexts so that the spies of the two runs do not stack
+    with monkeypatch.context() as mp:
+        free_vel, free_acc = _kinematic_ratios(mp)
+    with monkeypatch.context() as mp:
+        con_vel, con_acc = _kinematic_ratios(mp, vel_constr=vel, acc_constr=acc)
+    if vel:
+        assert free_vel > 1.02
+        assert 0.99 < con_vel <= 1 + 1e-5
+    if acc:
+        assert free_acc > 1.05
+        assert 0.99 < con_acc <= 1 + 1e-5

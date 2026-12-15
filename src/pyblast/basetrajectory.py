@@ -24,7 +24,10 @@ class BaseTrajectory(ABC):
 
     @abstractmethod
     def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
-        """Get derivative (velocity) at 's'
+        """Get derivative of the trajectory at 's'
+
+        Time-scaling trajectories (e.g. ``TimeOptTrajectory``) return the path
+        acceleration a(s) = s_ddot = b'(s) / 2 instead.
 
         :param s: Control parameter of the trajectory
         :type s: float | np.ndarray[float]

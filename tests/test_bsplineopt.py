@@ -10,14 +10,17 @@ from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
 
+from pyblast import bsplineopt
 from pyblast.basetrajectory import BaseTrajectory
 from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import (
     CtrlPointBSpline,
+    CtrlPointOpt,
     _compute_gradient,
     _construct_constraints,
     _csc_pattern_keys,
     _get_constr_block,
+    _get_kinematic_matrices,
     _integrate,
     _scatter_onto_pattern,
     get_design_vector,
@@ -572,25 +575,19 @@ def test_kinematic_samples(degree: int, monkeypatch: pytest.MonkeyPatch) -> None
     """Velocity and acceleration rows are reserved for the same sample set S"""
     waypoints, cvx_sets = _kin_problem()
     dim = waypoints.shape[1]
-    recorded: dict[str, list[np.ndarray]] = {"velocity": [], "acceleration": []}
-    vel_constr = CtrlPointBSpline._get_velocity_constr  # pylint: disable=protected-access
-    acc_constr = CtrlPointBSpline._get_acc_constr  # pylint: disable=protected-access
+    # Velocity and acceleration rows are built from the same matrices V(s), L(s)
+    recorded: list[np.ndarray] = []
 
-    def spy_vel(self, bfunc, kpolytopes, time, lb, ub):
-        recorded["velocity"].append(np.array(time))
-        return vel_constr(self, bfunc, kpolytopes, time, lb, ub)
+    def spy(knot_vector, deg, dim, samples):
+        recorded.append(np.array(samples))
+        return _get_kinematic_matrices(knot_vector, deg, dim, samples)
 
-    def spy_acc(self, afunc, bfunc, kpolytopes, time, lb, ub):
-        recorded["acceleration"].append(np.array(time))
-        return acc_constr(self, afunc, bfunc, kpolytopes, time, lb, ub)
-
-    monkeypatch.setattr(CtrlPointBSpline, "_get_velocity_constr", spy_vel)
-    monkeypatch.setattr(CtrlPointBSpline, "_get_acc_constr", spy_acc)
+    monkeypatch.setattr(bsplineopt, "_get_kinematic_matrices", spy)
 
     plain = CtrlPointBSpline(
         degree, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1
     )
-    assert recorded == {"velocity": [], "acceleration": []}
+    assert recorded == []
     opt = CtrlPointBSpline(
         degree,
         cvx_sets,
@@ -613,10 +610,8 @@ def test_kinematic_samples(degree: int, monkeypatch: pytest.MonkeyPatch) -> None
     # one midpoint per knot span of positive length
     assert samples.shape[0] == 2 * np.unique(knotvector).shape[0] - 1
 
-    assert len(recorded["velocity"]) >= 1
-    assert len(recorded["acceleration"]) >= 1
-    for time in recorded["velocity"] + recorded["acceleration"]:
-        np.testing.assert_array_equal(time, expected)
+    assert len(recorded) == 1
+    np.testing.assert_array_equal(recorded[0], expected)
 
     # rows for all samples are reserved, none without flags
     nrows = samples.shape[0] * dim
@@ -715,7 +710,7 @@ def test_kinematic_rows_match_constr(traj: BaseTrajectory) -> None:
     zeros = np.zeros(waypoints.shape[1])
     a_pat = opt._a_pattern  # pylint: disable=protected-access
     amat = csc_matrix(
-        (opt._get_a_data(traj), a_pat.indices, a_pat.indptr),  # pylint: disable=protected-access
+        (opt._get_a_data(traj, vel=True, acc=True), a_pat.indices, a_pat.indptr),  # pylint: disable=protected-access
         a_pat.shape,
     ).toarray()
     vel, _, _ = opt._get_velocity_constr(  # pylint: disable=protected-access
@@ -725,16 +720,16 @@ def test_kinematic_rows_match_constr(traj: BaseTrajectory) -> None:
         traj.ds, traj.evaluate, len(cvx_sets), samples, zeros, zeros
     )
     np.testing.assert_allclose(
-        amat[opt._vel_rows],
+        amat[opt._vel_rows],  # pylint: disable=protected-access
         vel.toarray(),
         rtol=1e-12,
-        atol=1e-12,  # pylint: disable=protected-access
+        atol=1e-12,
     )
     np.testing.assert_allclose(
-        amat[opt._acc_rows],
+        amat[opt._acc_rows],  # pylint: disable=protected-access
         acc.toarray(),
         rtol=1e-12,
-        atol=1e-12,  # pylint: disable=protected-access
+        atol=1e-12,
     )
 
     ymat = get_y_matrix(opt._knotvector, degree, 2, traj.evaluate, mproc=1)  # pylint: disable=protected-access
@@ -957,3 +952,271 @@ def test_update_tsocp_bound_shape() -> None:
         opt.update_tsocp(_TRAJ_POSITIVE, qd_l=-np.ones(3), qd_u=np.ones(3))
     with pytest.raises(ValueError, match="acceleration"):
         opt.update_tsocp(_TRAJ_POSITIVE, qdd_l=np.ones(2), qdd_u=-np.ones(2))
+
+
+class _ConstTrajectory(BaseTrajectory):
+    """Constant path velocity profile b(s) and path acceleration a(s)"""
+
+    def __init__(self, b: float, a: float) -> None:
+        self._b = b
+        self._a = a
+
+    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.full(np.atleast_1d(s).shape, self._b, dtype=float)
+
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.full(np.atleast_1d(s).shape, self._a, dtype=float)
+
+    def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.zeros_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+
+class _NanTrajectory(_ParabolicTrajectory):
+    """_TRAJ_POSITIVE with NaN in a(s) everywhere and optionally in b(s) at s = 0.
+    b(0) is never evaluated by the (Gauss-Legendre) integration of the cost."""
+
+    def __init__(self, nan_a: bool, nan_b0: bool) -> None:
+        super().__init__(1.0, 0.2, 0.0)
+        self._nan_a = nan_a
+        self._nan_b0 = nan_b0
+
+    def evaluate(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        out = super().evaluate(s)
+        if self._nan_b0:
+            out[np.atleast_1d(s) == 0.0] = np.nan
+        return out
+
+    def ds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
+        out = super().ds(s)
+        if self._nan_a:
+            out[:] = np.nan
+        return out
+
+
+def _box_chain(dim: int, npolys: int) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Chain of overlapping boxes along the first axis with one waypoint in every
+    intersection (and in the first and last box)."""
+    cvx_sets = []
+    for k in range(npolys):
+        lo = -np.ones(dim)
+        hi = np.ones(dim)
+        lo[0], hi[0] = k, k + 1.5
+        cvx_sets.append(
+            np.vstack(
+                [
+                    np.hstack([np.eye(dim), -hi[:, None]]),
+                    np.hstack([-np.eye(dim), lo[:, None]]),
+                ]
+            )
+        )
+    waypoints = np.zeros((npolys + 1, dim))
+    waypoints[:, 0] = [0.1, *[k + 0.25 for k in range(1, npolys)], npolys + 0.4]
+    return waypoints, cvx_sets
+
+
+@pytest.mark.parametrize("npolys", [2, 3, 6])
+@pytest.mark.parametrize("dim", [1, 2, 7])
+@pytest.mark.parametrize("degree", [2, 3, 4, 5])
+def test_kinematic_matrices_match_reference(degree: int, dim: int, npolys: int) -> None:
+    """V, L (velocity/acceleration rows for b = 1, a = 0) and R (acceleration rows
+    for b = 0, a = 1) of the setup equal the per-sample reference construction"""
+    waypoints, cvx_sets = _box_chain(dim, npolys)
+    opt = CtrlPointBSpline(
+        degree,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        vel_constr=True,
+        acc_constr=True,
+    )
+    samples = opt._get_kinematic_samples()  # pylint: disable=protected-access
+    assert samples[0] == 0.0
+    assert samples[-1] == 1.0
+    zeros = np.zeros(dim)
+
+    def unit(s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.ones_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+    def zero(s: float | np.ndarray[float]) -> np.ndarray[float]:
+        return np.zeros_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+    # pylint: disable=protected-access
+    v_ref, _, _ = opt._get_velocity_constr(unit, npolys, samples, zeros, zeros)
+    l_ref, _, _ = opt._get_acc_constr(zero, unit, npolys, samples, zeros, zeros)
+    r_ref, _, _ = opt._get_acc_constr(unit, zero, npolys, samples, zeros, zeros)
+    a_pat = opt._a_pattern
+
+    def rows(traj: BaseTrajectory) -> tuple[np.ndarray, np.ndarray]:
+        ax = opt._get_a_data(traj, vel=True, acc=True)
+        amat = csc_matrix((ax, a_pat.indices, a_pat.indptr), a_pat.shape).toarray()
+        return amat[opt._vel_rows], amat[opt._acc_rows]
+
+    # pylint: enable=protected-access
+    vel, acc_l = rows(_ConstTrajectory(1.0, 0.0))
+    vel_0, acc_r = rows(_ConstTrajectory(0.0, 1.0))
+    np.testing.assert_array_equal(vel_0, 0.0)
+    for new, ref in ((vel, v_ref), (acc_l, l_ref), (acc_r, r_ref)):
+        ref_dense = ref.toarray()
+        assert new.shape == ref_dense.shape
+        atol = 1e-12 * max(1.0, np.max(np.abs(ref_dense)))
+        np.testing.assert_allclose(new, ref_dense, rtol=1e-12, atol=atol)
+
+    # The direct construction gives the same matrices (R = V)
+    vmat, lmat = _get_kinematic_matrices(
+        opt._knotvector,  # pylint: disable=protected-access
+        degree,
+        dim,
+        samples,
+    )
+    np.testing.assert_allclose(vmat.toarray(), vel, rtol=0, atol=0)
+    np.testing.assert_allclose(lmat.toarray(), acc_l, rtol=0, atol=0)
+
+
+def test_setup_avoids_per_sample_construction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setup builds the kinematic rows without the per-sample (and per basis
+    function) reference functions"""
+
+    def forbidden(*_args, **_kwargs):
+        msg = "reference construction used in setup"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(bsplineopt, "get_design_vector", forbidden)
+    monkeypatch.setattr(bsplineopt, "_get_acc_design_vectors", forbidden)
+    monkeypatch.setattr(CtrlPointOpt, "_get_velocity_constr", forbidden)
+    monkeypatch.setattr(CtrlPointOpt, "_get_acc_constr", forbidden)
+    calls: list[int] = []
+    kinematic_matrices = bsplineopt._get_kinematic_matrices  # pylint: disable=protected-access
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return kinematic_matrices(*args, **kwargs)
+
+    monkeypatch.setattr(bsplineopt, "_get_kinematic_matrices", spy)
+    opt = _kin_opt(3, _TRAJ_POSITIVE)
+    assert calls == [1]
+    _, vmax, amax = _unconstrained(3, _TRAJ_REST)
+    opt.update_tsocp(_TRAJ_REST, **_bounds(vmax, amax, 0.8, 1.5))
+    assert opt.solve().info.status == "solved"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"qd_l": -np.ones(2)}, {"qd_u": np.ones(2)}],
+    ids=["qd_l", "qd_u"],
+)
+@pytest.mark.parametrize("other", [{}, {"qdd_l": -np.ones(2), "qdd_u": np.ones(2)}])
+def test_update_tsocp_one_sided_bounds(
+    kwargs: dict[str, np.ndarray], other: dict[str, np.ndarray]
+) -> None:
+    """Only one bound of a reserved constraint type is rejected (both types)"""
+    opt = _kin_opt(3, _DummyTrajectory(0.1))
+    with pytest.raises(ValueError, match="Only one velocity bound"):
+        opt.update_tsocp(_TRAJ_POSITIVE, **kwargs, **other)
+    acc_kwargs = {key.replace("qd_", "qdd_"): val for key, val in kwargs.items()}
+    vel_other = {key.replace("qdd_", "qd_"): val for key, val in other.items()}
+    with pytest.raises(ValueError, match="Only one acceleration bound"):
+        opt.update_tsocp(_TRAJ_POSITIVE, **acc_kwargs, **vel_other)
+
+
+def test_update_tsocp_nan_of_inactive_type() -> None:
+    """Non-finite a(s) or b(s) only matters for the active constraint types"""
+    degree = 3
+    bound = 5.0 * np.ones(2)
+    vel_bounds = {"qd_l": -bound, "qd_u": bound}
+    acc_bounds = {"qdd_l": -bound, "qdd_u": bound}
+    nan_a = _NanTrajectory(nan_a=True, nan_b0=False)
+
+    opt = _kin_opt(degree, _DummyTrajectory(0.1))
+    ref = _kin_opt(degree, _DummyTrajectory(0.1))
+    # NaN in a(s): velocity only or no kinematic constraints
+    for kwargs in (vel_bounds, {}):
+        opt.update_tsocp(nan_a, **kwargs)
+        ref.update_tsocp(_TRAJ_POSITIVE, **kwargs)
+        np.testing.assert_array_equal(
+            opt._get_a_data(nan_a, vel=bool(kwargs), acc=False),  # pylint: disable=protected-access
+            ref._get_a_data(_TRAJ_POSITIVE, vel=bool(kwargs), acc=False),  # pylint: disable=protected-access
+        )
+        assert opt.solve().info.status == "solved"
+        np.testing.assert_allclose(
+            opt.control_points, ref.solve().x.reshape(-1, 2), atol=1e-12
+        )
+    # acceleration rows reserved but no velocity rows
+    acc_only = _kin_opt(degree, _DummyTrajectory(0.1), vel_constr=False)
+    acc_only.update_tsocp(nan_a)
+    assert acc_only.solve().info.status == "solved"
+    # NaN in a(s) with active acceleration constraints
+    for kwargs in (acc_bounds, {**vel_bounds, **acc_bounds}):
+        with pytest.raises(ValueError, match="non-finite"):
+            opt.update_tsocp(nan_a, **kwargs)
+
+    # NaN in b(0): both constraint types depend on b(s)
+    nan_b = _NanTrajectory(nan_a=False, nan_b0=True)
+    opt.update_tsocp(nan_b)
+    assert opt.solve().info.status == "solved"
+    for kwargs in (vel_bounds, acc_bounds):
+        with pytest.raises(ValueError, match="non-finite"):
+            opt.update_tsocp(nan_b, **kwargs)
+
+
+@pytest.mark.parametrize("failure", ["nan-cost", "osqp-setup"])
+def test_update_problem_failure_keeps_problem(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed update_problem leaves the previous problem usable and unchanged"""
+    degree = 3
+    opt = _kin_opt(degree, _TRAJ_POSITIVE)
+    ref = _kin_opt(degree, _TRAJ_POSITIVE)
+    opt.solve()
+    ref.solve()
+    problem = opt._problem  # pylint: disable=protected-access
+    knotvector = opt._knotvector.copy()  # pylint: disable=protected-access
+
+    # a larger problem (degree 4, no kinematic rows) which fails during setup
+    waypoints, cvx_sets = _kin_problem()
+    if failure == "nan-cost":
+        traj: BaseTrajectory = _ConstTrajectory(np.nan, 0.0)
+    else:
+        traj = _TRAJ_REST
+
+        def failing_setup(_self, *_args, **_kwargs):
+            msg = "OSQP setup failed"
+            raise ValueError(msg)
+
+        monkeypatch.setattr(osqp.OSQP, "setup", failing_setup)
+    with pytest.raises(ValueError, match=r"non-finite|OSQP setup failed"):
+        opt.update_problem(4, cvx_sets, waypoints, traj, mproc=1)
+    monkeypatch.undo()
+
+    # pylint: disable=protected-access
+    assert opt._problem is problem
+    assert opt._degree == degree
+    np.testing.assert_array_equal(opt._knotvector, knotvector)
+    assert opt._vel_rows == ref._vel_rows
+    assert opt._acc_rows == ref._acc_rows
+    assert opt._y0 is not None
+    # pylint: enable=protected-access
+
+    _, vmax, amax = _unconstrained(degree, _TRAJ_REST)
+    kwargs = _bounds(vmax, amax, 0.8, 1.5)
+    for obj in (opt, ref):
+        obj.update_tsocp(_TRAJ_REST, **kwargs)
+    res = opt.solve()
+    res_ref = ref.solve()
+    assert res.info.status == res_ref.info.status == "solved"
+    np.testing.assert_allclose(res.x, res_ref.x, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("attr", ["_p_keys", "_a_base", "_l_base"])
+def test_update_tsocp_size_guard(attr: str) -> None:
+    """Updates, whose size does not match the problem stored by OSQP, raise"""
+    opt = _kin_opt(3, _DummyTrajectory(0.1))
+    good = getattr(opt, attr)
+    # append an entry (for P a key beyond the last entry of the pattern)
+    extra = good[-1] + 1 if attr == "_p_keys" else 0.0
+    setattr(opt, attr, np.append(good, extra))
+    with pytest.raises(RuntimeError, match="does not match the problem stored"):
+        opt.update_tsocp(_TRAJ_POSITIVE)
+    setattr(opt, attr, good)
+    opt.update_tsocp(_TRAJ_POSITIVE)
+    assert opt.solve().info.status == "solved"

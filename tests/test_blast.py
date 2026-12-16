@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from functools import cache
 from typing import Any
 
@@ -930,3 +931,87 @@ def test_blast_pin_tangents(
         assert np.max(np.abs(qd)) <= qd_max * (1 + 1e-5)
     if flags.get("acc_constr"):
         assert np.max(np.abs(qdd)) <= qdd_max * (1 + 1e-5)
+
+
+@pytest.fixture(scope="module")
+def qdd_ctrl() -> tuple[BLASTControl, CtrlPointBSpline, TimeSOCP]:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        bsplineopt, timeopt = _solve_grid(k_collocation=30)
+    return BLASTControl(timeopt, bsplineopt), bsplineopt, timeopt
+
+
+def _qdd_s_values(s_socp: np.ndarray) -> np.ndarray:
+    """Mix of random points, segment quarter points and nodes of the SOCP grid"""
+    rng = np.random.default_rng(0)
+    quarter = s_socp[:-1] + 0.25 * np.diff(s_socp)
+    return np.concatenate([rng.uniform(0.0, 1.0, 200), quarter, s_socp])
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blastcontrol_qdd_formula(
+    qdd_ctrl: tuple[BLASTControl, CtrlPointBSpline, TimeSOCP],
+) -> None:
+    """`qdd(s) = C''(s) b(s) + C'(s) a_k` with b interpolated at s"""
+    ctrl, bsplineopt, timeopt = qdd_ctrl
+    spline = bsplineopt.get_b_spline()
+    s = _qdd_s_values(timeopt.s)
+    idx = np.clip(
+        np.searchsorted(timeopt.s, s, side="right") - 1, 0, timeopt.a.size - 1
+    )
+    b = np.interp(s, timeopt.s, timeopt.b)
+    expected = spline(s, nu=2) * b[:, None] + spline(s, nu=1) * timeopt.a[idx][:, None]
+    np.testing.assert_allclose(ctrl.qdd(s), expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blastcontrol_qdd_matches_qd_derivative(
+    qdd_ctrl: tuple[BLASTControl, CtrlPointBSpline, TimeSOCP],
+) -> None:
+    """Inside segments `qdd = d(qd)/ds * sqrt(b)` (central finite differences)
+
+    Two regions: the interior segments (saturated phase, `b` constant, `a ~ 0`) and
+    the first/last segment where `a` is active and the `C' a_k` term matters.
+    """
+    ctrl, _, timeopt = qdd_ctrl
+    s_socp = timeopt.s
+    seg_len = np.diff(s_socp)
+
+    def max_dev(
+        seg: np.ndarray, fractions: tuple[float, ...], h: float
+    ) -> tuple[float, float]:
+        # sample points stay inside a segment (h is far below the segment length)
+        s = np.concatenate([s_socp[seg] + f * seg_len[seg] for f in fractions])
+        b = np.interp(s, s_socp, timeopt.b)
+        assert np.all(b > 1e-3)
+        fd = (ctrl.qd(s + h) - ctrl.qd(s - h)) / (2.0 * h) * np.sqrt(b)[:, None]
+        return np.max(np.abs(ctrl.qdd(s) - fd)), np.max(np.abs(fd))
+
+    # Interior: measured central-difference error 6e-12 (scale of qdd 0.93, h = 1% of
+    # the smallest segment); tolerance 1e-10 * scale = 9e-11 is ~15x above it and
+    # ~90x below the smallest mutation deviation (b at segment midpoint: 8.5e-9).
+    interior = np.flatnonzero((s_socp[:-1] > 0.1) & (s_socp[1:] < 0.9))
+    err, scale = max_dev(interior, (0.25, 0.5, 0.75), 1e-2 * np.min(seg_len))
+    assert err <= 1e-10 * scale
+
+    # First/last segment (|a| large, b > 2.5e-3): the FD error is O(h^2) and measured
+    # 9e-6 for h = 0.1% of the smallest segment (scale 4.2); tolerance 3e-5 * scale =
+    # 1.3e-4 is ~14x above it and ~900x below the smallest mutation deviation
+    # (b at segment midpoint: 0.12; dropping a-term or using a_{k-1}: 4.3).
+    edge = np.array([0, timeopt.a.size - 1])
+    err, scale = max_dev(edge, (0.5, 0.75), 1e-3 * np.min(seg_len))
+    assert err <= 3e-5 * scale
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blastcontrol_qdd_midpoint_is_collocation_value(
+    qdd_ctrl: tuple[BLASTControl, CtrlPointBSpline, TimeSOCP],
+) -> None:
+    """At segment midpoints `qdd` equals the SOCP collocation value"""
+    ctrl, bsplineopt, timeopt = qdd_ctrl
+    spline = bsplineopt.get_b_spline()
+    s, b, a = timeopt.s, timeopt.b, timeopt.a
+    s_mid = 0.5 * (s[:-1] + s[1:])
+    b_mid = 0.5 * (b[:-1] + b[1:])
+    expected = spline(s_mid, nu=2) * b_mid[:, None] + spline(s_mid, nu=1) * a[:, None]
+    np.testing.assert_allclose(ctrl.qdd(s_mid), expected, rtol=1e-12, atol=1e-12)

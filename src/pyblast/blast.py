@@ -567,7 +567,8 @@ class BLASTControl:
 
     def qdd(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         r"""Get acceleration :math:`\ddot{q} = q''\left(s\right) b\left(s\right) + q'\left(s\right) a\left(s\right)`
-        for :math:`s \in [0, 1]`
+        for :math:`s \in [0, 1]`, where :math:`b` is interpolated linearly and :math:`a` is
+        the constant of the SOCP segment containing :math:`s`
 
         :param s: Controlparameter which controls the traversal of the trajectory
         :type s: float | np.ndarray[float]
@@ -584,12 +585,11 @@ class BLASTControl:
             s_socp.shape[0] - 2,
         )
 
-        bkplus1div2 = 0.5 * (b_socp[idx] + b_socp[idx + 1])
-        skplus1div2 = 0.5 * (s_socp[idx] + s_socp[idx + 1])
+        b = np.atleast_1d(np.interp(s, s_socp, b_socp))
         ak = a_socp[idx]
         return (
-            self._ctrl(skplus1div2, nu=1, extrapolate=False) * ak[:, None]
-            + self._ctrl(skplus1div2, nu=2, extrapolate=False) * bkplus1div2[:, None]
+            self._ctrl(s, nu=1, extrapolate=False) * ak[:, None]
+            + self._ctrl(s, nu=2, extrapolate=False) * b[:, None]
         )
 
     def tau(self, s: float | np.ndarray[float]) -> np.ndarray[float]:

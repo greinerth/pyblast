@@ -15,6 +15,7 @@ from .basetrajectory import BaseTrajectory
 from .bsplineopt import (
     BSplineTrajectory,
     CtrlPointBSpline,
+    _check_bool,
     _check_nonneg_finite,
     _check_reg_kind,
 )
@@ -198,6 +199,7 @@ class BLAST:
         end_refinement: int = 4,
         reg_eps: float = 0.0,
         reg_kind: str = "exact",
+        pin_tangents: bool = False,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -301,6 +303,31 @@ class BLAST:
             step. The P-spline form needs a larger `reg_eps` for a similar effect
             (about 5 times in 2D tests). Defaults to ``"exact"``
         :type reg_kind: str, optional
+        :param pin_tangents: Pin the end tangents of the B-Spline, i.e. constrain
+            :math:`P_1 = P_0` and :math:`P_{n-2} = P_{n-1}`, see
+            :class:`CtrlPointBSpline`. Then :math:`C'(0) = C'(1) = 0`, so with
+            :math:`b(0) = b(1) = 0` the joint acceleration :math:`\ddot{q} =
+            C''(s) b(s) + C'(s) a(s)` is zero at start and goal (not only the joint
+            velocity). It changes the path from the initial B-Spline step on.
+            The acceleration peaks move just inside the endpoints, where a
+            refined grid (`end_refinement` > 1) resolves them better; however,
+            the combination with the end refinement currently makes the SOCP
+            fail most often (see below). Requires degree >= 2
+            and at least 4 control points; with degree >= 2 this minimum is
+            automatically met for >= 1 safe set (degree 2 with a single safe set
+            currently fails in the knot vector setup, see issue #40). Knot
+            vectors whose first or last knot value is repeated more than
+            degree + 1 times (issue #40; e.g. degree 3 with a single safe set)
+            are rejected, because there the pins do not give
+            :math:`C'(0) = C'(1) = 0`. With `vel_constr=True`, pinning can make
+            the path step infeasible for velocity bounds below the natural
+            maximum of the pinned path, because
+            the SOCP does not enforce velocity bounds. Pinning currently makes
+            the SOCP fail more often (Clarabel ``optimal_inaccurate``, issue
+            #47); in the 2D tests the failures were much rarer with
+            `end_refinement=1` than with the default 4. False keeps the unpinned
+            behaviour, defaults to False
+        :type pin_tangents: bool, optional
         :param socp_solver: Additional parameters for the SOCP solver, defaults to None
         :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
@@ -310,6 +337,9 @@ class BLAST:
             rejected) or is 0, or if `end_refinement` is not an integer >= 1
         :raises ValueError: If `reg_eps` is negative or not finite, or if
             `reg_kind` is not ``"exact"`` or ``"pspline"``
+        :raises ValueError: If `pin_tangents` is not a bool, or if it is True and
+            `degree` < 2, the B-Spline has fewer than 4 control points or its
+            knot vector is degenerate at an end (multiplicity above degree + 1)
         """
         if vel_constr and (self._qd_l is None or self._qd_u is None):
             msg = "'vel_constr=True' requires velocity bounds 'qd_l' and 'qd_u'!"
@@ -321,6 +351,14 @@ class BLAST:
         end_refinement = _check_end_refinement(end_refinement)
         reg_eps = _check_nonneg_finite(reg_eps, "reg_eps")
         reg_kind = _check_reg_kind(reg_kind)
+        pin_tangents = _check_bool(pin_tangents, "pin_tangents")
+        if pin_tangents and degree < 2:
+            msg = (
+                "'pin_tangents=True' requires degree >= 2, got degree"
+                f" {degree}: P_1 belongs to the first two safe convex sets, so"
+                " pinning it to the first waypoint is practically infeasible!"
+            )
+            raise ValueError(msg)
         self._iter = 0
         time_threshold = abs(time_threshold)
         dummy = _DummyTrajectory(sdot_max)
@@ -335,6 +373,7 @@ class BLAST:
             vel_constr=vel_constr,
             acc_constr=acc_constr,
             reg_kind=reg_kind,
+            pin_tangents=pin_tangents,
         )
         try:
             ctrlpointopt.solve()

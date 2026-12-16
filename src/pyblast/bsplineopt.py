@@ -472,6 +472,59 @@ def _check_reg_kind(reg_kind: Any) -> str:
     return reg_kind
 
 
+def _check_bool(value: Any, name: str) -> bool:
+    """Validate a boolean flag.
+
+    :param value: Flag to validate
+    :type value: Any
+    :param name: Name of the parameter used in error messages
+    :type name: str
+    :raises ValueError: If `value` is not a bool (Python or NumPy bool)
+    :return: `value` as Python bool
+    :rtype: bool
+    """
+    is_bool = isinstance(value, (bool, np.bool_))
+    if not is_bool:
+        msg = f"'{name}' must be a bool, got {value!r}!"
+        raise ValueError(msg)
+    return bool(value)
+
+
+def _check_pinnable_knots(knots: np.ndarray[float], degree: int, npolys: int) -> None:
+    r"""Check that pinned end tangents give :math:`C'(0) = C'(1) = 0`.
+
+    The pins :math:`P_1 = P_0` and :math:`P_{n-2} = P_{n-1}` only zero the end
+    derivatives if the first and the last knot value are repeated exactly
+    `degree` + 1 times (clamped knot vector), because only then :math:`C'(0)`
+    depends on :math:`P_0, P_1` alone (and :math:`C'(1)` on
+    :math:`P_{n-2}, P_{n-1}`). A higher multiplicity (degenerate knot vector,
+    e.g. degree 3 with a single safe set, see GitHub issue #40) leaves the
+    derivative at that end free. Only this case is checked: the knot vectors
+    of :meth:`CtrlPointOpt._setup_knotvector` are always clamped, so a lower
+    multiplicity does not occur.
+
+    :param knots: Knot vector (non-decreasing)
+    :type knots: np.ndarray[float]
+    :param degree: Polynomial degree of the B-Spline basis functions
+    :type degree: int
+    :param npolys: Number of safe convex sets (for the error message)
+    :type npolys: int
+    :raises ValueError: If the multiplicity of the first or the last knot value
+        exceeds `degree` + 1
+    """
+    mult_start = int(np.count_nonzero(knots == knots[0]))
+    mult_end = int(np.count_nonzero(knots == knots[-1]))
+    if mult_start > degree + 1 or mult_end > degree + 1:
+        msg = (
+            "'pin_tangents=True' requires end knots of multiplicity at most degree + 1 ="
+            f" {degree + 1}, got {mult_start} (start) and {mult_end} (end) for"
+            f" degree {degree} with {npolys} safe convex sets: with this degenerate"
+            " knot vector (GitHub issue #40) the pins do not give C'(0) = C'(1)"
+            " = 0! Use another degree or number of safe convex sets."
+        )
+        raise ValueError(msg)
+
+
 def _check_nonneg_finite(value: Any, name: str) -> float:
     """Validate a finite, non-negative scalar (e.g. a regularization weight).
 
@@ -813,9 +866,39 @@ class CtrlPointOpt:
         x_0` is fixed by the first successful :meth:`solve` (solution
         :math:`x_0`), see :attr:`reg_kappa`. Defaults to ``"exact"``
     :type reg_kind: str, optional
+    :param pin_tangents: Pin the end tangents, i.e. add the equality constraints
+        :math:`P_1 = P_0` and :math:`P_{n-2} = P_{n-1}` (both ends fixed to the
+        first and last waypoint). For the clamped B-Spline :math:`C'(0) =
+        p/\delta\,(P_1 - P_0)` (:math:`\delta`: length of the first knot span)
+        and likewise at :math:`s = 1`, hence :math:`C'(0) = C'(1) = 0` and, with
+        :math:`b(0) = b(1) = 0`, also the joint acceleration :math:`\ddot{q} =
+        C''(s) b(s) + C'(s) a(s)` is zero at start and goal. It changes the path
+        (including the initial one) and moves the acceleration peaks just inside
+        the endpoints, where a refined time scaling grid resolves them better.
+        Requires degree >= 2 (for degree 1, :math:`P_1` also
+        belongs to the second safe set, so the pin would force the start point
+        into it) and at least 4 control points; with degree >= 2 this minimum is
+        automatically met for >= 1 safe set (degree 2 with a single safe set
+        currently fails earlier, in the knot vector setup, see issue #40).
+        Knot vectors whose first or last knot value is repeated more than
+        degree + 1 times (issue #40; e.g. degree 3 with a single safe set) are
+        rejected, because there the pins do not give :math:`C'(0) = C'(1) = 0`.
+        With ``vel_constr=True`` in :class:`pyblast.blast.BLAST`, pinning can make
+        the path step infeasible for velocity bounds below the natural maximum
+        of the pinned path, because the SOCP does not enforce velocity bounds.
+        Pinning currently makes the time scaling SOCP of
+        :class:`pyblast.blast.BLAST` fail more often (Clarabel
+        ``optimal_inaccurate``, issue #47), most of all together with the end
+        refinement of the aligned grid. It is fixed for the
+        lifetime of the object (also kept by :meth:`update_problem`). Defaults to
+        False (no additional constraints)
+    :type pin_tangents: bool, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     :raises ValueError: If `reg_kind` is not ``"exact"`` or ``"pspline"``
+    :raises ValueError: If `pin_tangents` is not a bool, or if it is True and
+        the degree is below 2, there are fewer than 4 control points or the
+        knot vector is degenerate at an end (multiplicity above degree + 1)
     """
 
     def __init__(
@@ -832,10 +915,14 @@ class CtrlPointOpt:
         vel_constr: bool = False,
         acc_constr: bool = False,
         reg_kind: str = "exact",
+        pin_tangents: bool = False,
     ):
         # Form of the first-order regularization, fixed for the lifetime of the
         # object (also kept by update_problem)
         self._reg_kind: str = _check_reg_kind(reg_kind)
+        # Pinning of the end tangents (P_1 = P_0, P_{n-2} = P_{n-1}), fixed for
+        # the lifetime of the object (also kept by update_problem)
+        self._pin_tangents: bool = _check_bool(pin_tangents, "pin_tangents")
         # Cost matrix P(1) of the constant weight b(s) = 1 (full, symmetric) and
         # the first-difference penalty D^T D (only for "pspline", else None), both
         # rebuilt by every successful setup
@@ -895,6 +982,14 @@ class CtrlPointOpt:
         :rtype: str
         """
         return self._reg_kind
+
+    @property
+    def pin_tangents(self) -> bool:
+        """End tangents are pinned (:math:`P_1 = P_0`, :math:`P_{n-2} = P_{n-1}`)
+
+        :rtype: bool
+        """
+        return self._pin_tangents
 
     @property
     def reg_kappa(self) -> float | None:
@@ -1117,6 +1212,9 @@ class CtrlPointOpt:
         :meth:`solve`. On failure, the previous problem (including the
         regularization and :attr:`reg_kappa`) is kept.
 
+        The pinning of the end tangents (`pin_tangents` of the constructor) is
+        kept as well, see :attr:`pin_tangents`.
+
         :param degree: Polynomial degree of B-Spline basis functions
         :type degree: int
         :param cvx_polytopes: Safe convex sets
@@ -1137,6 +1235,10 @@ class CtrlPointOpt:
         :type acc_constr: bool, optional
         :raises ValueError: If number of line segments doesn't match number of safe convex sets
         :raises ValueError: If numerical approximation error is too high
+        :raises ValueError: If the end tangents are pinned and the degree is
+            below 2, there are fewer than 4 control points or the knot vector is
+            degenerate at an end (end knot multiplicity above degree + 1, e.g.
+            degree 3 with a single safe set, issue #40)
         :return: Reference to the CtrlPointOpt object
         :rtype: CtrlPointOpt
         """
@@ -1150,7 +1252,26 @@ class CtrlPointOpt:
         # of the B-Splines!
 
         nctrl = (len(cvx_polytopes) + 1) * degree
+        if self._pin_tangents and degree < 2:
+            # For degree 1, P_1 lies in the first two safe sets; the pin
+            # P_1 = waypoints[0] would force the start point into the second one
+            msg = (
+                "'pin_tangents=True' requires degree >= 2, got degree"
+                f" {degree}: P_1 belongs to the first two safe convex sets, so"
+                " pinning it to the first waypoint is practically infeasible!"
+            )
+            raise ValueError(msg)
+        if self._pin_tangents and nctrl < 4:
+            # The pins P_1 = P_0 and P_{n-2} = P_{n-1} of both ends must not overlap
+            msg = (
+                "'pin_tangents=True' requires at least 4 control points, got"
+                f" {nctrl} (degree {degree}, {len(cvx_polytopes)} safe convex sets)!"
+            )
+            raise ValueError(msg)
         knot_uniform = self._setup_knotvector(degree, nctrl)
+        if self._pin_tangents:
+            # Before any state changes: a failing update keeps the old problem
+            _check_pinnable_knots(knot_uniform, degree, len(cvx_polytopes))
         ymat = get_y_matrix(
             knot_uniform,
             degree,
@@ -1201,29 +1322,40 @@ class CtrlPointOpt:
 
         pmat = self._get_p_matrix(ymat, ctrldim)
 
+        # Equality rows of the end control points: P_0 = waypoints[0] and
+        # P_{n-1} = waypoints[-1]. Pinned end tangents add P_1 = waypoints[0]
+        # (rows directly after those of P_0) and P_{n-2} = waypoints[-1] (rows
+        # directly before those of P_{n-1}). The variables are the control points
+        # in C order, i.e. the first (last) `npin` points are the first (last)
+        # `npin * d` variables. All rows below the polyhedral constraints (the
+        # reserved kinematic rows) are placed after `amat` by _setup_osqp.
         d = waypoints.shape[1]
         n_vars = amat_ineq.shape[1]
+        npin = 2 if self._pin_tangents else 1
+        neq = npin * d
         amat = vstack(
             [
-                hstack([eye(d), csc_matrix((d, n_vars - d))]),
+                hstack([eye(neq), csc_matrix((neq, n_vars - neq))]),
                 amat_ineq,
-                hstack([csc_matrix((d, n_vars - d)), eye(d)]),
+                hstack([csc_matrix((neq, n_vars - neq)), eye(neq)]),
             ]
         ).tocsc()
+        start = np.tile(waypoints[0], npin)
+        goal = np.tile(waypoints[-1], npin)
 
         ub = np.concatenate(
             [
-                waypoints[0],
+                start,
                 bvec,
-                waypoints[-1],
+                goal,
             ]
         )
 
         lb = np.concatenate(
             [
-                waypoints[0],
+                start,
                 -np.inf * np.ones_like(bvec),
-                waypoints[-1],
+                goal,
             ]
         )
 
@@ -1306,7 +1438,9 @@ class CtrlPointOpt:
         :type osqp_settings: dict[str, Any]
         :param pmat: Quadratic cost matrix (full, symmetric)
         :type pmat: spmatrix
-        :param amat: Constraint matrix of the waypoint and polyhedral constraints
+        :param amat: Constraint matrix of the waypoint (and pinned end tangent)
+            and polyhedral constraints. The reserved kinematic rows are appended
+            after its rows.
         :type amat: csc_matrix
         :param lb: Lower bounds of `amat`
         :type lb: np.ndarray[float]
@@ -1726,9 +1860,39 @@ class CtrlPointBSpline(CtrlPointOpt):
         x_0` is fixed by the first successful :meth:`solve` (solution
         :math:`x_0`), see :attr:`reg_kappa`. Defaults to ``"exact"``
     :type reg_kind: str, optional
+    :param pin_tangents: Pin the end tangents, i.e. add the equality constraints
+        :math:`P_1 = P_0` and :math:`P_{n-2} = P_{n-1}` (both ends fixed to the
+        first and last waypoint). For the clamped B-Spline :math:`C'(0) =
+        p/\delta\,(P_1 - P_0)` (:math:`\delta`: length of the first knot span)
+        and likewise at :math:`s = 1`, hence :math:`C'(0) = C'(1) = 0` and, with
+        :math:`b(0) = b(1) = 0`, also the joint acceleration :math:`\ddot{q} =
+        C''(s) b(s) + C'(s) a(s)` is zero at start and goal. It changes the path
+        (including the initial one) and moves the acceleration peaks just inside
+        the endpoints, where a refined time scaling grid resolves them better.
+        Requires degree >= 2 (for degree 1, :math:`P_1` also
+        belongs to the second safe set, so the pin would force the start point
+        into it) and at least 4 control points; with degree >= 2 this minimum is
+        automatically met for >= 1 safe set (degree 2 with a single safe set
+        currently fails earlier, in the knot vector setup, see issue #40).
+        Knot vectors whose first or last knot value is repeated more than
+        degree + 1 times (issue #40; e.g. degree 3 with a single safe set) are
+        rejected, because there the pins do not give :math:`C'(0) = C'(1) = 0`.
+        With ``vel_constr=True`` in :class:`pyblast.blast.BLAST`, pinning can make
+        the path step infeasible for velocity bounds below the natural maximum
+        of the pinned path, because the SOCP does not enforce velocity bounds.
+        Pinning currently makes the time scaling SOCP of
+        :class:`pyblast.blast.BLAST` fail more often (Clarabel
+        ``optimal_inaccurate``, issue #47), most of all together with the end
+        refinement of the aligned grid. It is fixed for the
+        lifetime of the object (also kept by :meth:`update_problem`). Defaults to
+        False (no additional constraints)
+    :type pin_tangents: bool, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
     :raises ValueError: If `reg_kind` is not ``"exact"`` or ``"pspline"``
+    :raises ValueError: If `pin_tangents` is not a bool, or if it is True and
+        the degree is below 2, there are fewer than 4 control points or the
+        knot vector is degenerate at an end (multiplicity above degree + 1)
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

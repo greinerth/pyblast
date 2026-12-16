@@ -1776,3 +1776,499 @@ def test_pspline_failed_first_solve_keeps_kappa_unset(
         opt.update_tsocp(_reg_time_scaling(), reg_weight=1.0)
     opt.solve()
     assert opt.reg_kappa is not None
+
+
+# --- Pinned end tangents (P_1 = P_0, P_{n-2} = P_{n-1}) -------------------------
+
+_PIN_TOL = 1e-6
+
+
+def _capture_setup(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Record copies of A, l, u handed to `OSQP.setup`"""
+    captured: list[dict[str, Any]] = []
+    setup = osqp.OSQP.setup
+
+    def spy_setup(self, *args, **kwargs):
+        captured.append(
+            {
+                "A": kwargs["A"].copy(),
+                "l": np.array(kwargs["l"], copy=True),
+                "u": np.array(kwargs["u"], copy=True),
+            }
+        )
+        return setup(self, *args, **kwargs)
+
+    monkeypatch.setattr(osqp.OSQP, "setup", spy_setup)
+    return captured
+
+
+def _capture_update(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Record copies of the arguments handed to `OSQP.update`"""
+    captured: list[dict[str, Any]] = []
+    update = osqp.OSQP.update
+
+    def spy_update(self, **kwargs):
+        captured.append({k: np.array(v, copy=True) for k, v in kwargs.items()})
+        return update(self, **kwargs)
+
+    monkeypatch.setattr(osqp.OSQP, "update", spy_update)
+    return captured
+
+
+def _unpinned_reference(
+    degree: int, cvx_sets: list[np.ndarray], waypoints: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Dense A, l, u of the waypoint and polyhedral rows without pinned tangents
+    (the construction before `pin_tangents` was introduced)"""
+    d = waypoints.shape[1]
+    nctrl = (len(cvx_sets) + 1) * degree
+    nvars = nctrl * d
+    blocks, rhs = [], []
+    for i, cvx_set in enumerate(cvx_sets):
+        for j in range(i * degree, (i + 2) * degree):
+            block, _rhs = _get_constr_block(cvx_set, j, 1, nctrl)
+            blocks.append(block)
+            rhs.append(_rhs)
+    amat = vstack(
+        [
+            hstack([eye(d), csc_matrix((d, nvars - d))]),
+            vstack(blocks),
+            hstack([csc_matrix((d, nvars - d)), eye(d)]),
+        ]
+    ).toarray()
+    bvec = np.concatenate(rhs)
+    lb = np.concatenate([waypoints[0], -np.inf * np.ones_like(bvec), waypoints[-1]])
+    ub = np.concatenate([waypoints[0], bvec, waypoints[-1]])
+    return amat, lb, ub
+
+
+def _pin_opt(
+    degree: int = 3,
+    traj: BaseTrajectory | None = None,
+    **kwargs: Any,
+) -> CtrlPointBSpline:
+    waypoints, cvx_sets = _kin_problem()
+    return CtrlPointBSpline(
+        degree,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1) if traj is None else traj,
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+        **kwargs,
+    )
+
+
+def _assert_pinned(opt: CtrlPointBSpline, waypoints: np.ndarray) -> None:
+    """Pinned end tangents: P_1 = P_0, P_{n-2} = P_{n-1} and C'(0) = C'(1) = 0"""
+    ctrl = opt.control_points
+    np.testing.assert_allclose(ctrl[0], waypoints[0], atol=_PIN_TOL)
+    np.testing.assert_allclose(ctrl[-1], waypoints[-1], atol=_PIN_TOL)
+    assert np.linalg.norm(ctrl[1] - ctrl[0]) <= _PIN_TOL
+    assert np.linalg.norm(ctrl[-2] - ctrl[-1]) <= _PIN_TOL
+    spline = opt.get_b_spline()
+    assert np.linalg.norm(spline(0.0, 1)) <= _PIN_TOL
+    assert np.linalg.norm(spline(1.0, 1)) <= _PIN_TOL
+
+
+@pytest.mark.parametrize(
+    "bad", [1, 0, 1.0, None, "True", np.array([True]), np.int64(1)]
+)
+def test_pin_tangents_invalid(bad: Any) -> None:
+    with pytest.raises(ValueError, match="pin_tangents"):
+        _pin_opt(pin_tangents=bad)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(False, False), (True, True), (np.bool_(True), True), (np.bool_(False), False)],
+)
+def test_pin_tangents_property(value: Any, expected: bool) -> None:
+    assert _pin_opt().pin_tangents is False
+    opt = _pin_opt(pin_tangents=value)
+    assert opt.pin_tangents is expected
+
+
+@pytest.mark.parametrize(("degree", "npolys"), [(1, 1), (1, 2), (1, 3)])
+def test_pin_tangents_degree_one_rejected(degree: int, npolys: int) -> None:
+    """For degree 1, P_1 belongs to the first two safe sets: pinning is rejected"""
+    waypoints, cvx_sets = _box_chain(2, npolys)
+    with pytest.raises(ValueError, match="degree >= 2"):
+        CtrlPointBSpline(
+            degree, cvx_sets, waypoints, _DummyTrajectory(0.1), pin_tangents=True
+        )
+
+
+@pytest.mark.parametrize("cls", [CtrlPointOpt, CtrlPointBSpline])
+@pytest.mark.parametrize("degree", [2, 3])
+def test_pin_tangents_too_few_ctrlpoints(cls: type[CtrlPointOpt], degree: int) -> None:
+    """Pinning with fewer than 4 control points (0 safe sets: `degree` control
+    points) is rejected by the constructor, because the two pins would overlap"""
+    waypoints = np.array([[0.1, 0.2]])
+    with pytest.raises(
+        ValueError,
+        match=rf"at least 4 control points, got {degree} \(degree {degree}, 0 safe",
+    ):
+        cls(degree, [], waypoints, _DummyTrajectory(0.1), pin_tangents=True)
+
+
+def test_pin_tangents_minimal_ctrlpoints() -> None:
+    """Degree 2 with the fewest safe sets that work is accepted and solved
+    with both pins
+
+    (Degree 2 with one safe set, i.e. exactly 4 control points, raises a
+    ZeroDivisionError in the knot vector, see GitHub issue #40; two safe sets
+    (6 control points) is the smallest working configuration.)
+    """
+    waypoints, cvx_sets = _box_chain(2, 2)
+    opt = CtrlPointBSpline(
+        2,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+        pin_tangents=True,
+    )
+    assert opt.control_points.shape[0] == 6
+    assert opt.solve().info.status == "solved"
+    _assert_pinned(opt, waypoints)
+
+
+def test_pin_tangents_update_problem_degree_one_keeps_problem() -> None:
+    """A failing update_problem (degree 1 with pinning) keeps the problem"""
+    opt = _pin_opt(pin_tangents=True)
+    sizes = opt._osqp_sizes  # pylint: disable=protected-access
+    problem = opt._problem  # pylint: disable=protected-access
+    waypoints, cvx_sets = _box_chain(2, 2)
+    with pytest.raises(ValueError, match="degree >= 2"):
+        opt.update_problem(1, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1)
+    assert opt._osqp_sizes == sizes  # pylint: disable=protected-access
+    assert opt._problem is problem  # pylint: disable=protected-access
+    opt.solve()
+    _assert_pinned(opt, _kin_problem()[0])
+
+
+@pytest.mark.parametrize("cls", [CtrlPointOpt, CtrlPointBSpline])
+def test_pin_tangents_degenerate_knots_rejected(cls: type[CtrlPointOpt]) -> None:
+    """Degree 3 with a single safe set gives the degenerate knot vector
+    [0, 0, 0, 0, 0, 1, 1, 1, 1, 1] (GitHub issue #40), where the pins do not
+    give C'(0) = 0: pinning is rejected, without pinning it is accepted"""
+    waypoints, cvx_sets = _box_chain(2, 1)
+    with pytest.raises(ValueError, match=r"pin_tangents.*got 5 \(start\).*#40"):
+        cls(3, cvx_sets, waypoints, _DummyTrajectory(0.1), pin_tangents=True)
+    opt = cls(3, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1)
+    assert not opt.pin_tangents
+
+
+def test_pin_tangents_update_problem_degenerate_keeps_problem() -> None:
+    """A failing update_problem (degenerate knot vector with pinning) keeps the
+    previous problem"""
+    opt = _pin_opt(pin_tangents=True)
+    sizes = opt._osqp_sizes  # pylint: disable=protected-access
+    problem = opt._problem  # pylint: disable=protected-access
+    knots = opt._knotvector  # pylint: disable=protected-access
+    waypoints, cvx_sets = _box_chain(2, 1)
+    with pytest.raises(ValueError, match="#40"):
+        opt.update_problem(3, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1)
+    assert opt._osqp_sizes == sizes  # pylint: disable=protected-access
+    assert opt._problem is problem  # pylint: disable=protected-access
+    assert opt._knotvector is knots  # pylint: disable=protected-access
+    opt.solve()
+    _assert_pinned(opt, _kin_problem()[0])
+
+
+@pytest.mark.parametrize(
+    ("knots", "degree", "raises"),
+    [
+        ([0, 0, 0, 0, 0.5, 1, 1, 1, 1], 3, False),
+        ([0, 0, 0, 0, 0, 1, 1, 1, 1, 1], 3, True),
+        ([0, 0, 0, 0, 1, 1, 1], 2, True),
+        ([0, 0, 0, 0.5, 1, 1, 1, 1], 2, True),
+        ([0, 0, 0, 0.5, 0.5, 0.5, 1, 1, 1], 2, False),
+    ],
+)
+def test_check_pinnable_knots(knots: list[float], degree: int, raises: bool) -> None:
+    """The check uses the actual end knot multiplicities (either end)"""
+    knots_arr = np.asarray(knots, dtype=float)
+    if raises:
+        with pytest.raises(ValueError, match="#40"):
+            bsplineopt._check_pinnable_knots(knots_arr, degree, 1)  # pylint: disable=protected-access
+    else:
+        bsplineopt._check_pinnable_knots(knots_arr, degree, 1)  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize(("degree", "npolys"), [(3, 2), (4, 1), (5, 1)])
+def test_pin_tangents_non_degenerate_small(degree: int, npolys: int) -> None:
+    """Small non-degenerate configurations are accepted and give
+    C'(0) = C'(1) = 0 (end knots of multiplicity exactly degree + 1)"""
+    waypoints, cvx_sets = _box_chain(2, npolys)
+    opt = CtrlPointBSpline(
+        degree,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+        pin_tangents=True,
+    )
+    knots = opt._knotvector  # pylint: disable=protected-access
+    assert np.count_nonzero(knots == knots[0]) == degree + 1
+    assert np.count_nonzero(knots == knots[-1]) == degree + 1
+    assert opt.solve().info.status == "solved"
+    _assert_pinned(opt, waypoints)
+
+
+@pytest.mark.parametrize(
+    ("vel", "acc"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_pin_tangents_false_osqp_data(
+    vel: bool, acc: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pin_tangents=False (and the default) give exactly the A, l, u of the
+    unpinned construction at setup and the same OSQP updates"""
+    degree = 3
+    waypoints, cvx_sets = _kin_problem()
+    captured = _capture_setup(monkeypatch)
+    updates = _capture_update(monkeypatch)
+    opts = [
+        _pin_opt(degree, vel_constr=vel, acc_constr=acc),
+        _pin_opt(degree, vel_constr=vel, acc_constr=acc, pin_tangents=False),
+    ]
+    assert len(captured) == 2
+    ref_a, ref_l, ref_u = _unpinned_reference(degree, cvx_sets, waypoints)
+    nref = ref_a.shape[0]
+    nsamples = opts[0]._kin_samples.shape[0]  # pylint: disable=protected-access
+    nkin = (int(vel) + int(acc)) * nsamples * waypoints.shape[1]
+    for cap in captured:
+        amat = cap["A"]
+        assert amat.shape == (nref + nkin, ref_a.shape[1])
+        dense = amat.toarray()
+        np.testing.assert_array_equal(dense[:nref], ref_a)
+        np.testing.assert_array_equal(dense[nref:], 0.0)
+        np.testing.assert_array_equal(cap["l"][:nref], ref_l)
+        np.testing.assert_array_equal(cap["u"][:nref], ref_u)
+        np.testing.assert_array_equal(cap["l"][nref:], -np.inf)
+        np.testing.assert_array_equal(cap["u"][nref:], np.inf)
+    # default and explicit False: identical sparse data, pattern and rows
+    a0, a1 = captured[0]["A"], captured[1]["A"]
+    np.testing.assert_array_equal(a0.indptr, a1.indptr)
+    np.testing.assert_array_equal(a0.indices, a1.indices)
+    np.testing.assert_array_equal(a0.data, a1.data)
+    for opt in opts:
+        assert opt._vel_rows == (  # pylint: disable=protected-access
+            slice(nref, nref + nkin // (int(vel) + int(acc))) if vel else None
+        )
+        if acc:
+            start = nref + (nkin // 2 if vel else 0)
+            assert opt._acc_rows == slice(start, nref + nkin)  # pylint: disable=protected-access
+    # identical value-only updates
+    bounds: dict[str, Any] = {
+        "qd_l": -np.ones(2) if vel else None,
+        "qd_u": np.ones(2) if vel else None,
+        "qdd_l": -np.ones(2) if acc else None,
+        "qdd_u": np.ones(2) if acc else None,
+    }
+    for opt in opts:
+        opt.update_tsocp(_TRAJ_REST, **bounds)
+    assert len(updates) == 2
+    for key in ("Px", "Ax", "l", "u"):
+        np.testing.assert_array_equal(updates[0][key], updates[1][key])
+
+
+@pytest.mark.parametrize(
+    ("vel", "acc"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_pin_tangents_rows(
+    vel: bool, acc: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pinned A contains exactly the unpinned rows plus one d-row block per
+    end; the reserved kinematic rows and all value-only updates move with them"""
+    degree = 3
+    dim = 2
+    waypoints, cvx_sets = _kin_problem()
+    captured = _capture_setup(monkeypatch)
+    updates = _capture_update(monkeypatch)
+    free = _pin_opt(degree, vel_constr=vel, acc_constr=acc)
+    pinned = _pin_opt(degree, vel_constr=vel, acc_constr=acc, pin_tangents=True)
+    a_free, a_pin = captured[0]["A"].toarray(), captured[1]["A"].toarray()
+    ref_a, _, _ = _unpinned_reference(degree, cvx_sets, waypoints)
+    nref = ref_a.shape[0]
+    nvars = ref_a.shape[1]
+    assert a_pin.shape == (a_free.shape[0] + 2 * dim, nvars)
+    # rows of P_1 (after P_0) and P_{n-2} (before P_{n-1})
+    sel_p1 = np.zeros((dim, nvars))
+    sel_p1[:, dim : 2 * dim] = np.eye(dim)
+    sel_pn2 = np.zeros((dim, nvars))
+    sel_pn2[:, nvars - 2 * dim : nvars - dim] = np.eye(dim)
+    np.testing.assert_array_equal(a_pin[dim : 2 * dim], sel_p1)
+    np.testing.assert_array_equal(a_pin[nref : nref + dim], sel_pn2)
+    # rows of the pinned A without those of P_1 and P_{n-2}: P_0, polyhedral
+    # rows, P_{n-1}, reserved kinematic rows
+    keep = np.concatenate(
+        [
+            np.arange(dim),
+            np.arange(2 * dim, nref),
+            np.arange(nref + dim, a_pin.shape[0]),
+        ]
+    )
+    np.testing.assert_array_equal(a_pin[keep], a_free)
+    for key, value in (("l", waypoints), ("u", waypoints)):
+        vec_pin, vec_free = captured[1][key], captured[0][key]
+        np.testing.assert_array_equal(vec_pin[dim : 2 * dim], value[0])
+        np.testing.assert_array_equal(vec_pin[nref : nref + dim], value[-1])
+        np.testing.assert_array_equal(vec_pin[keep], vec_free)
+    # the stored pattern has the same layout
+    pat_pin = pinned._a_pattern.toarray()  # pylint: disable=protected-access
+    pat_free = free._a_pattern.toarray()  # pylint: disable=protected-access
+    np.testing.assert_array_equal(pat_pin[keep], pat_free)
+    shift = 2 * dim
+    for name in ("_vel_rows", "_acc_rows"):
+        rows_free = getattr(free, name)
+        rows_pin = getattr(pinned, name)
+        if rows_free is None:
+            assert rows_pin is None
+        else:
+            assert rows_pin == slice(rows_free.start + shift, rows_free.stop + shift)
+    # value-only updates: active kinematic rows and bounds move with the rows
+    bounds: dict[str, Any] = {
+        "qd_l": np.array([-1.0, -2.0]) if vel else None,
+        "qd_u": np.array([1.5, 2.5]) if vel else None,
+        "qdd_l": np.array([-3.0, -4.0]) if acc else None,
+        "qdd_u": np.array([3.5, 4.5]) if acc else None,
+    }
+    free.update_tsocp(_TRAJ_REST, **bounds)
+    pinned.update_tsocp(_TRAJ_REST, **bounds)
+    upd_free, upd_pin = updates
+    np.testing.assert_array_equal(upd_free["Px"], upd_pin["Px"])
+    dense_free = csc_matrix(
+        (upd_free["Ax"], free._a_pattern.indices, free._a_pattern.indptr),  # pylint: disable=protected-access
+        free._a_pattern.shape,  # pylint: disable=protected-access
+    ).toarray()
+    dense_pin = csc_matrix(
+        (upd_pin["Ax"], pinned._a_pattern.indices, pinned._a_pattern.indptr),  # pylint: disable=protected-access
+        pinned._a_pattern.shape,  # pylint: disable=protected-access
+    ).toarray()
+    np.testing.assert_array_equal(dense_pin[keep], dense_free)
+    np.testing.assert_array_equal(dense_pin[dim : 2 * dim], sel_p1)
+    np.testing.assert_array_equal(dense_pin[nref : nref + dim], sel_pn2)
+    for key in ("l", "u"):
+        np.testing.assert_array_equal(upd_pin[key][keep], upd_free[key])
+        np.testing.assert_array_equal(upd_pin[key][dim : 2 * dim], waypoints[0])
+        np.testing.assert_array_equal(upd_pin[key][nref : nref + dim], waypoints[-1])
+
+
+# (reserved rows, velocity / acceleration bound factor, reg_weight, reg_kind).
+# Bounds are factor * max |.| of the pinned solution without kinematic
+# constraints. For degree 3 the pinned problem has no room for a smaller velocity
+# bound (infeasible already for factor 0.99, checked with an independent
+# solver), hence degree 4 (feasibility checked offline). For "both", both
+# bounds must stay active (ratio > 0.99): with velocity factor 0.9 a +4% larger
+# velocity factor already lets the acceleration bound take over. With 0.85 /
+# 0.8, all checks of the test passed for factors scaled by -5% ... +5% (step
+# 0.25%), each bound alone, both jointly and in opposite directions.
+_PIN_CASES = [
+    pytest.param({}, None, None, 0.0, "exact", id="plain"),
+    pytest.param({"vel_constr": True}, 0.9, None, 0.0, "exact", id="velocity"),
+    pytest.param({"acc_constr": True}, None, 0.8, 0.0, "exact", id="acceleration"),
+    pytest.param(
+        {"vel_constr": True, "acc_constr": True}, 0.85, 0.8, 0.0, "exact", id="both"
+    ),
+    pytest.param({}, None, None, 0.05, "exact", id="reg-exact"),
+    pytest.param({}, None, None, 0.05, "pspline", id="reg-pspline"),
+    pytest.param(
+        {"vel_constr": True, "acc_constr": True},
+        0.9,
+        0.8,
+        0.05,
+        "pspline",
+        id="both-reg-pspline",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("reserve", "fvel", "facc", "reg_weight", "reg_kind"), _PIN_CASES
+)
+def test_pin_tangents_solved(
+    reserve: dict[str, Any],
+    fvel: float | None,
+    facc: float | None,
+    reg_weight: float,
+    reg_kind: str,
+) -> None:
+    """The solution satisfies the pins (and the active kinematic bounds) after
+    the initial solve and after consecutive value-only updates"""
+    degree = 4
+    waypoints, _ = _kin_problem()
+    traj = _TRAJ_REST
+    # bounds relative to the pinned solution without kinematic constraints
+    free = _pin_opt(degree, traj, pin_tangents=True)
+    free.solve()
+    _assert_pinned(free, waypoints)
+    samples = free._get_kinematic_samples()  # pylint: disable=protected-access
+    qd, qdd = _kinematics(free.get_b_spline(), traj, samples)
+    bounds = _bounds(
+        np.max(np.abs(qd), axis=0), np.max(np.abs(qdd), axis=0), fvel, facc
+    )
+
+    opt = _pin_opt(degree, pin_tangents=True, reg_kind=reg_kind, **reserve)
+    assert opt.pin_tangents
+    assert opt.solve().info.status == "solved"
+    _assert_pinned(opt, waypoints)
+    # consecutive value-only updates: another time scaling without bounds, then
+    # twice `traj` with the bounds (computed for `traj`)
+    for scaling, kin in ((_TRAJ_POSITIVE, {}), (traj, bounds), (traj, bounds)):
+        opt.update_tsocp(scaling, reg_weight=reg_weight, **kin)
+        assert opt.solve().info.status == "solved"
+        _assert_pinned(opt, waypoints)
+    # the bounds hold at all samples (and are active without regularization,
+    # which changes the path the bounds were computed for)
+    qd, qdd = _kinematics(opt.get_b_spline(), traj, samples)
+    for key, values in (("qd", qd), ("qdd", qdd)):
+        if bounds[key + "_u"] is not None:
+            _assert_within(values, bounds[key + "_l"], bounds[key + "_u"])
+            if reg_weight == 0.0:
+                ratio = np.max(np.abs(values) / bounds[key + "_u"][None])
+                assert ratio > 0.99
+    # b(0) = b(1) = 0: the joint acceleration C'' b + C' a vanishes at the ends
+    assert np.max(np.abs(qdd[[0, -1]])) <= _PIN_TOL
+
+
+@pytest.mark.parametrize(("vel", "acc"), [(False, False), (True, True)])
+def test_pin_tangents_update_problem(vel: bool, acc: bool) -> None:
+    """update_problem keeps the pinning for the rebuilt constraints"""
+    opt = _pin_opt(3, pin_tangents=True, vel_constr=vel, acc_constr=acc)
+    opt.solve()
+    nrows_before = opt._a_pattern.shape[0]  # pylint: disable=protected-access
+    waypoints, cvx_sets = _box_chain(2, 4)
+    opt.update_problem(
+        3,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+        vel_constr=vel,
+        acc_constr=acc,
+    )
+    assert opt.pin_tangents
+    assert opt._a_pattern.shape[0] != nrows_before  # pylint: disable=protected-access
+    ref_a, _, _ = _unpinned_reference(3, cvx_sets, waypoints)
+    nkin = 0
+    if vel or acc:
+        nsamples = opt._kin_samples.shape[0]  # pylint: disable=protected-access
+        nkin = (int(vel) + int(acc)) * nsamples * 2
+    assert opt._a_pattern.shape[0] == ref_a.shape[0] + 4 + nkin  # pylint: disable=protected-access
+    assert opt.solve().info.status == "solved"
+    _assert_pinned(opt, waypoints)
+    bounds: dict[str, Any] = {}
+    if vel:
+        bounds |= {"qd_l": -100.0 * np.ones(2), "qd_u": 100.0 * np.ones(2)}
+    if acc:
+        bounds |= {"qdd_l": -100.0 * np.ones(2), "qdd_u": 100.0 * np.ones(2)}
+    opt.update_tsocp(_TRAJ_REST, **bounds)
+    assert opt.solve().info.status == "solved"
+    _assert_pinned(opt, waypoints)

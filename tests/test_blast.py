@@ -4,6 +4,7 @@ from functools import cache
 from typing import Any
 
 import numpy as np
+import osqp
 import pytest
 from osqp import OSQPException
 from scipy.interpolate import BSpline
@@ -656,3 +657,244 @@ def test_blast_reg_limits_end_stretching(kwargs: dict[str, Any]) -> None:
     _, _, _, d0, d1 = _particle_run(**kwargs)
     assert d0 < d0_ref
     assert d1 < d1_ref
+
+
+# --- Pinned end tangents of the B-spline path step -----------------------------
+
+_PIN_TOL = 1e-6
+# Velocity / acceleration bounds of the pinned runs. They are comfortably
+# feasible, not binding: binding bounds are asserted at the CtrlPointOpt level
+# (test_pin_tangents_solved in tests/test_bsplineopt.py, robust over wide
+# sweeps). That is not possible here: TimeSOCP does not enforce velocity
+# bounds, and the pinned path step becomes infeasible for bounds below the
+# natural maximum of the pinned path (about 0.96 for the velocity), so the
+# feasible window has no binding bounds
+#
+# Robustness: the pinned time-scaling SOCP (Clarabel) fails sporadically and
+# non-monotonically in the bounds (issue #47). With the default end_refinement=4
+# a q̈_max sweep 1.5..4.0 (step 0.01) failed at 25 of 251 points (plain case,
+# similar for reg-exact and reg-pspline), and no ±5% window was free of
+# failures. Without end refinement (end_refinement=1, which only changes the
+# SOCP grid, not the pinned B-spline step) the same sweep failed at 0 or 1
+# points per aligned-grid case, so the pinned runs use end_refinement=1 (the
+# uniform grid of both-uniform has no end refinement; it failed at 1.70, 2.44
+# and 2.60 in that sweep). The bounds below were then
+# verified per case on the factors 0.95..1.05 in steps of 0.005 (21 points),
+# applied once to all bounds of the case jointly and once to each bound alone
+# (q̈ and τ = 5.0 of _problem_2d, plus q̇ when vel_constr is set): every
+# point passed the full body of test_blast_pin_tangents, in two repeated sweeps.
+# Values in between the sweep points are not verified. Rejected candidates
+# (one or more failures in the ±5% sweep): plain/velocity/reg-pspline at 2.1,
+# acceleration at 1.5, 1.7 and 2.0, reg-exact at 2.2, both-reg-pspline at 1.9,
+# 2.0 and 2.2, both-uniform at 1.8
+_PIN_QD = 1.2
+_PIN_QDD = 2.2  # plain, velocity, acceleration, reg-pspline
+_PIN_QDD_REG_EXACT = 2.3  # reg-exact
+_PIN_QDD_BOTH = 2.1  # both-uniform, both-reg-pspline
+_PIN_END_REFINEMENT = 1
+
+
+@pytest.mark.parametrize(
+    "bad", [1, 0, None, "True", 1.0, np.array([True]), np.int64(0)]
+)
+def test_blast_pin_tangents_invalid(bad: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An invalid pin_tangents fails before any optimisation"""
+    constructed: list[int] = []
+    orig_init = CtrlPointBSpline.__init__
+
+    def init_spy(self: Any, *args: Any, **kw: Any) -> None:
+        constructed.append(1)
+        orig_init(self, *args, **kw)
+
+    monkeypatch.setattr(CtrlPointBSpline, "__init__", init_spy)
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d()
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u)
+    with pytest.raises(ValueError, match="pin_tangents"):
+        blast.solve(3, cvx_sets, waypoints, mproc=1, pin_tangents=bad)
+    assert not constructed
+
+
+def test_blast_pin_tangents_degree_one_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Degree 1 with pinning is rejected up front (P_1 would be forced into the
+    second safe set), before any optimisation"""
+    constructed: list[int] = []
+    orig_init = CtrlPointBSpline.__init__
+
+    def init_spy(self: Any, *args: Any, **kw: Any) -> None:
+        constructed.append(1)
+        orig_init(self, *args, **kw)
+
+    monkeypatch.setattr(CtrlPointBSpline, "__init__", init_spy)
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d()
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u)
+    with pytest.raises(ValueError, match="degree >= 2"):
+        blast.solve(1, cvx_sets[:1], waypoints[:2], mproc=1, pin_tangents=True)
+    assert not constructed
+
+
+def test_blast_pin_tangents_degenerate_knots_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Degree 3 with a single safe set (degenerate knot vector, GitHub issue
+    #40) with pinning is rejected by the CtrlPointBSpline constructor, before
+    any optimisation"""
+    solved: list[int] = []
+    orig_solve = CtrlPointBSpline.solve
+
+    def solve_spy(self: Any, *args: Any, **kw: Any) -> Any:
+        solved.append(1)
+        return orig_solve(self, *args, **kw)
+
+    monkeypatch.setattr(CtrlPointBSpline, "solve", solve_spy)
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d()
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u)
+    with pytest.raises(ValueError, match=r"pin_tangents.*#40"):
+        blast.solve(3, cvx_sets[:1], waypoints[:2], mproc=1, pin_tangents=True)
+    assert not solved
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_pin_tangents_false_bitwise() -> None:
+    """pin_tangents=False gives exactly the results of the default"""
+    ref = _particle_run()
+    res = _particle_run(pin_tangents=False)
+    np.testing.assert_array_equal(res[0], ref[0])
+    np.testing.assert_array_equal(res[1], ref[1])
+    assert res[2:] == ref[2:]
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_pin_tangents_false_bitwise_kinematic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pin_tangents=False gives exactly the results of the default, also with
+    reserved and active kinematic rows and the regularization"""
+    flags: dict[str, Any] = {
+        "vel_constr": True,
+        "acc_constr": True,
+        "aligned_grid": False,
+        "reg_eps": 1.0,
+        "reg_kind": "pspline",
+    }
+    results = []
+    extras: list[dict[str, Any]] = [{}, {"pin_tangents": False}]
+    for extra in extras:
+        with monkeypatch.context() as mp:
+            inits, _, _, (opt, socp) = _solve_spied(
+                mp, with_qd=True, osqp_settings=_TIGHT_OSQP, **flags, **extra
+            )
+        assert bool(inits[0].get("pin_tangents", False)) is False
+        results.append((opt.control_points, np.array(socp.b, copy=True), socp.time))
+    np.testing.assert_array_equal(results[0][0], results[1][0])
+    np.testing.assert_array_equal(results[0][1], results[1][1])
+    assert results[0][2] == results[1][2]
+
+
+def _assert_pinned_spline(opt: CtrlPointBSpline, waypoints: np.ndarray) -> None:
+    ctrl = opt.control_points
+    np.testing.assert_allclose(ctrl[0], waypoints[0], atol=_PIN_TOL)
+    np.testing.assert_allclose(ctrl[-1], waypoints[-1], atol=_PIN_TOL)
+    assert np.linalg.norm(ctrl[1] - ctrl[0]) <= _PIN_TOL
+    assert np.linalg.norm(ctrl[-2] - ctrl[-1]) <= _PIN_TOL
+    spline = opt.get_b_spline()
+    assert np.linalg.norm(spline(0.0, 1)) <= _PIN_TOL
+    assert np.linalg.norm(spline(1.0, 1)) <= _PIN_TOL
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param({}, id="plain"),
+        pytest.param({"vel_constr": True, "qd_max": _PIN_QD}, id="velocity"),
+        pytest.param({"acc_constr": True, "qdd_max": _PIN_QDD}, id="acceleration"),
+        # vel + acc on the uniform grid, see test_blast_kinematic_constraints_active
+        pytest.param(
+            {
+                "vel_constr": True,
+                "acc_constr": True,
+                "aligned_grid": False,
+                "qd_max": _PIN_QD,
+                "qdd_max": _PIN_QDD_BOTH,
+            },
+            id="both-uniform",
+        ),
+        pytest.param({"reg_eps": 1.0, "qdd_max": _PIN_QDD_REG_EXACT}, id="reg-exact"),
+        pytest.param({"reg_eps": 5.0, "reg_kind": "pspline"}, id="reg-pspline"),
+        pytest.param(
+            {
+                "vel_constr": True,
+                "acc_constr": True,
+                "reg_eps": 5.0,
+                "reg_kind": "pspline",
+                "qd_max": _PIN_QD,
+                "qdd_max": _PIN_QDD_BOTH,
+            },
+            id="both-reg-pspline",
+        ),
+    ],
+)
+def test_blast_pin_tangents(
+    flags: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every B-spline step of a BLAST run keeps the end tangents pinned (also
+    after the value-only updates), so the joint acceleration vanishes at start
+    and goal; enabled kinematic bounds hold at the samples"""
+    setups: list[int] = []
+    orig_setup = osqp.OSQP.setup
+
+    def setup_spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        setups.append(1)
+        return orig_setup(self, *args, **kwargs)
+
+    monkeypatch.setattr(osqp.OSQP, "setup", setup_spy)
+    snapshots: list[tuple[CtrlPointBSpline, TimeSOCP]] = []
+    flags = dict(flags)
+    qd_max = flags.pop("qd_max", _PIN_QD)
+    qdd_max = flags.pop("qdd_max", _PIN_QDD)
+    inits, updates, _, (opt, socp) = _solve_spied(
+        monkeypatch,
+        with_qd=True,
+        qd_max=qd_max,
+        qdd_max=qdd_max,
+        maxiter=6,
+        osqp_settings=_TIGHT_OSQP,
+        out_ctrl_points_timeopt=snapshots,
+        pin_tangents=True,
+        end_refinement=_PIN_END_REFINEMENT,  # see the robustness note above
+        **flags,
+    )
+    waypoints = _problem_2d()[-1]
+    assert inits[0]["pin_tangents"] is True
+    # one OSQP setup, all further B-spline steps are value-only updates
+    assert len(setups) == 1
+    assert len(updates) == 5
+    assert len(snapshots) == 6
+    for snap, _ in snapshots:
+        _assert_pinned_spline(snap, waypoints)
+    _assert_pinned_spline(opt, waypoints)
+
+    # joint acceleration C'' b + C' a at s = 0 and s = 1 of the result
+    spline = opt.get_b_spline()
+    b = np.asarray(socp.b)
+    a = np.asarray(socp.a)
+    for s, b_end, a_end in ((0.0, b[0], a[0]), (1.0, b[-1], a[-1])):
+        assert b_end == pytest.approx(0.0, abs=1e-9)
+        assert np.linalg.norm(spline(s, 1) * a_end) <= _PIN_TOL
+        qdd = spline(s, 2) * b_end + spline(s, 1) * a_end
+        assert np.linalg.norm(qdd) <= _PIN_TOL
+
+    # the kinematic bounds hold for the time scaling of the last update
+    traj = updates[-1][0]
+    samples = opt._get_kinematic_samples()  # pylint: disable=protected-access
+    bs = np.maximum(traj.evaluate(samples), 0.0)[:, None]
+    dq = spline(samples, 1)
+    qd = dq * np.sqrt(bs)
+    qdd = spline(samples, 2) * bs + dq * traj.ds(samples)[:, None]
+    # the enabled bounds are satisfied (not asserted to be active, see above)
+    if flags.get("vel_constr"):
+        assert np.max(np.abs(qd)) <= qd_max * (1 + 1e-5)
+    if flags.get("acc_constr"):
+        assert np.max(np.abs(qdd)) <= qdd_max * (1 + 1e-5)

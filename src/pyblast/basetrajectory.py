@@ -53,6 +53,20 @@ class BaseTrajectory(ABC):
         msg = "Method 'dds' needs to be implemented!"
         raise NotImplementedError(msg)
 
+    @property
+    def breakpoints(self) -> np.ndarray[float] | None:
+        """Parameters 's' at which the trajectory may be non-smooth
+
+        Between two consecutive breakpoints the trajectory has to be smooth (for a
+        time scaling b(s) used by the B-Spline step: a polynomial of low degree), so
+        that quadrature rules can split their intervals there. The default is
+        None, i.e. the trajectory is smooth everywhere.
+
+        :return: Sorted breakpoints or None
+        :rtype: np.ndarray[float] | None
+        """
+        return None
+
     def __call__(
         self, s: float | np.ndarray[float]
     ) -> tuple[np.ndarray[float], np.ndarray[float], np.ndarray[float]]:

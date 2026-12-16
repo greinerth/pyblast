@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import operator
 from typing import Any
 
 import cvxpy as cp
@@ -8,14 +10,159 @@ import numpy as np
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
 
+# The torque smoothness term needs at least two segments (one torque difference)
+_MIN_SEGMENTS = 2
+
+
+def _is_int(value: Any) -> bool:
+    """True for Python and NumPy integers, but not for bool."""
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, (int, np.integer))
+
+
+def _as_int(value: Any, name: str) -> int:
+    """Integer value of `value` (bool and non-integral values raise a ValueError)."""
+    if isinstance(value, bool):
+        msg = f"'{name}' must be an integer, got {value!r}!"
+        raise ValueError(msg)
+    try:
+        return operator.index(value)
+    except TypeError as e:
+        msg = f"'{name}' must be an integer, got {value!r}!"
+        raise ValueError(msg) from e
+
+
+def _check_end_refinement(end_refinement: Any) -> int:
+    """Validate the end refinement factor of :func:`knot_aligned_grid`."""
+    refinement = _as_int(end_refinement, "end_refinement")
+    if refinement < 1:
+        msg = f"'end_refinement' must be an integer >= 1, got {end_refinement!r}!"
+        raise ValueError(msg)
+    return refinement
+
+
+def knot_aligned_grid(
+    knot_vector: np.ndarray[float],
+    k_collocation: int = -1,
+    end_refinement: int = 4,
+) -> np.ndarray[float]:
+    r"""Build a :class:`TimeSOCP` grid, which is aligned with the knots of a B-Spline.
+
+    Let :math:`0 = u_0 < u_1 < \dots < u_N = 1` be the distinct knots, i.e. there
+    are :math:`N` knot spans of positive length. Every interior span is split into
+    :math:`m` equal segments, the first and the last span into :math:`m r` equal
+    segments, where :math:`r` is `end_refinement`. If :math:`N = 1`, the single
+    span is split into :math:`m r` segments. :math:`m = 1` if `k_collocation` is
+    negative, otherwise :math:`m = \max(1, \lceil k_{collocation} / N \rceil)`.
+    Hence, `k_collocation` is an approximate target for the number of segments
+    before the end refinement; the grid has at least `k_collocation` segments.
+    The grid always has at least 2 segments (as required by :class:`TimeSOCP`): if
+    the computed total is 1, the single span is split into 2 equal segments.
+
+    Since every knot is a grid node, the piecewise linear :math:`b(s)` of the SOCP
+    has no kinks inside a knot span.
+
+    :param knot_vector: Knot vector of the B-Spline (repeated knots are allowed)
+    :type knot_vector: np.ndarray[float]
+    :param k_collocation: Approximate target number of segments, -1 for one
+        segment per interior knot span, defaults to -1
+    :type k_collocation: int, optional
+    :param end_refinement: Refinement factor of the first and last knot span,
+        defaults to 4
+    :type end_refinement: int, optional
+    :raises ValueError: If `k_collocation` is 0 or not an integer
+    :raises ValueError: If `end_refinement` is not an integer >= 1
+    :raises ValueError: If the knot vector is not a finite, non-decreasing 1-D
+        array with first knot 0 and last knot 1
+    :raises ValueError: If the knot spans are too short to be subdivided into a
+        strictly increasing grid
+    :return: Strictly increasing grid nodes with ``s[0] == 0`` and ``s[-1] == 1``,
+        which contain every distinct knot exactly once
+    :rtype: np.ndarray[float]
+    """
+    k_coll = _as_int(k_collocation, "k_collocation")
+    if k_coll == 0:
+        msg = "'k_collocation' must not be 0!"
+        raise ValueError(msg)
+    refinement = _check_end_refinement(end_refinement)
+    knots = np.asarray(knot_vector, dtype=float)
+    if knots.ndim != 1 or knots.shape[0] < 2 or not np.all(np.isfinite(knots)):
+        msg = "Knot vector must be a finite 1-D array with at least two entries!"
+        raise ValueError(msg)
+    if np.any(np.diff(knots) < 0.0):
+        msg = "Knot vector must be non-decreasing!"
+        raise ValueError(msg)
+    if knots[0] != 0.0 or knots[-1] != 1.0:
+        msg = "Knot vector must start at 0 and end at 1!"
+        raise ValueError(msg)
+
+    distinct = np.unique(knots)
+    nspans = distinct.shape[0] - 1
+    m = 1 if k_coll < 0 else max(1, math.ceil(k_coll / nspans))
+    counts = np.full(nspans, m, dtype=int)
+    counts[0] = m * refinement
+    counts[-1] = m * refinement
+
+    nodes = [
+        np.linspace(distinct[j], distinct[j + 1], counts[j] + 1)[:-1]
+        for j in range(nspans)
+    ]
+    nodes.append(distinct[-1:])
+    grid = np.concatenate(nodes)
+    if grid.shape[0] == 2:
+        # a single segment is not a valid TimeSOCP grid, split it in two
+        grid = np.array([0.0, 0.5, 1.0])
+    # the linspace end points are the knots themselves, hence they are kept exactly
+    grid[0] = 0.0
+    grid[-1] = 1.0
+    if np.any(np.diff(grid) <= 0.0):
+        msg = (
+            "Knot spans are too short to be subdivided into a strictly increasing grid!"
+        )
+        raise ValueError(msg)
+    return grid
+
+
+def _validate_grid(grid: Any) -> np.ndarray[float]:
+    """Check user given SOCP grid nodes, see :class:`TimeSOCP`."""
+    s = np.array(grid, dtype=float)
+    if s.ndim != 1:
+        msg = f"Grid nodes must be a 1-D array, got shape {s.shape}!"
+        raise ValueError(msg)
+    if s.shape[0] < _MIN_SEGMENTS + 1:
+        msg = (
+            f"Grid must have at least {_MIN_SEGMENTS + 1} nodes "
+            f"({_MIN_SEGMENTS} segments), got {s.shape[0]}!"
+        )
+        raise ValueError(msg)
+    if not np.all(np.isfinite(s)):
+        msg = "Grid nodes must be finite!"
+        raise ValueError(msg)
+    if np.any(np.diff(s) <= 0.0):
+        msg = "Grid nodes must be strictly increasing!"
+        raise ValueError(msg)
+    if s[0] != 0.0 or s[-1] != 1.0:
+        msg = f"Grid must start at 0 and end at 1, got [{s[0]}, {s[-1]}]!"
+        raise ValueError(msg)
+    return s
+
 
 class TimeSOCP:
     r"""Calculate time optimal trajectory traversal using SOCP.
        Python implementation of original work described in
        https://ieeexplore.ieee.org/abstract/document/5256286
 
-    :param k: Number of control/collocation points
-    :type k: int
+    :param k: Either the number of segments `k` of the uniform grid
+        ``np.linspace(0, 1, k + 1)``, or the grid nodes themselves as a 1-D array
+        (finite, strictly increasing, ``s[0] == 0``, ``s[-1] == 1`` and at least
+        2 segments), e.g. from :func:`knot_aligned_grid`. The collocation points
+        are the segment midpoints. The kinetic energy (`gamma_3`) and actuation
+        energy (`gamma_4`) terms are weighted with the segment lengths normalized
+        to mean 1, which equals the unweighted sum on a uniform grid. Either way,
+        both terms are sums over the k segments, i.e. they equal
+        :math:`k \int \dots ds`, so their effective weight scales with k
+    :type k: int | np.ndarray[float]
     :param qdd_l: Lower acceleration bound
     :type qdd_l: np.ndarray
     :param qdd_u: Upper acceleration bound
@@ -37,10 +184,16 @@ class TimeSOCP:
     :type gamma_1: float, optional
     :param gamma_2: Tuning parameter :math:`\gamma_2`.
         Used for controlling smoothness of the torque, defaults to 1e-6
-    :type gamma_2: float, optionalseld
-    :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+    :type gamma_2: float, optional
+    :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the
+        energy of the system. The term is a sum over the segments, weighted
+        such that it equals :math:`k \int \dots ds` for k segments, i.e. its
+        effective weight grows with the number of segments k. Defaults to 0.0
     :type gamma_3: float, optional
-    :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+    :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the
+        actuation energy. The term is a sum over the segments, weighted
+        such that it equals :math:`k \int \dots ds` for k segments, i.e. its
+        effective weight grows with the number of segments k. Defaults to 0.0
     :type gamma_4: float, optional
     :param sdot_max: Maximum velocity of time optimal path, defaults to 1.0
     :type sdot_max: float, optional
@@ -51,11 +204,13 @@ class TimeSOCP:
     :raises ValueError: If 'qdd_l' and 'qdd_u' are not the same shape
     :raises ValueError: If 'tau_l' and 'tau_u' are not the same shape
     :raises ValueError: If 'qdd_l', 'qdd_u', 'tau_l' and 'tau_u' are not the same shape
+    :raises ValueError: If grid nodes are given as an array and are not finite,
+        not strictly increasing, do not span [0, 1] or have less than 2 segments
     """
 
     def __init__(
         self,
-        k: int,
+        k: int | np.ndarray[float],
         # qd_u: np.ndarray,
         qdd_l: np.ndarray,
         qdd_u: np.ndarray,
@@ -97,7 +252,17 @@ class TimeSOCP:
         #     msg = "qd_u, qdd_l, qdd_u, tau_l and tau_u must have the same shape!"
         #     raise ValueError(msg)
 
-        self._k = k
+        if _is_int(k):
+            self._k = int(k)
+            self._s = np.linspace(0.0, 1.0, self._k + 1)
+            # uniform grid: unweighted sums as before
+            seg_weights = None
+        else:
+            self._s = _validate_grid(k)
+            self._k = self._s.shape[0] - 1
+            # segment lengths normalized to mean 1 (Riemann sum weights)
+            seg_weights = np.diff(self._s) * self._k
+        self._seg_weights: np.ndarray[float] | None = seg_weights
         # self._qd_u = qd_u
         self._qdd_l = qdd_l
         self._qdd_u = qdd_u
@@ -107,7 +272,6 @@ class TimeSOCP:
         self._trajectory = trajectory
         self._sdot_start_square = sdot_start * sdot_start
         self._sdot_final_square = sdot_final * sdot_final
-        self._s = np.linspace(0.0, 1.0, self._k + 1)
         self._gamma_1 = abs(gamma_1)
         self._gamma_2 = abs(gamma_2)
         self._gamma_3 = abs(gamma_3)
@@ -166,14 +330,24 @@ class TimeSOCP:
         if self._gamma_3 > 0.0:
             # constr.extend(self._get_constr_3())
             self._objective += self._gamma_3 * cp.sum(
-                cp.multiply((self._b[:-1] + self._b[1:]) / 2.0, self._energy_params)
+                cp.multiply(
+                    (self._b[:-1] + self._b[1:]) / 2.0,
+                    self._weighted(self._energy_params),
+                )
             )
         if self._gamma_4 > 0.0:
             # constr.extend(self._get_constr_4())
-            self._objective += self._gamma_4 * cp.sum(self._ttau)
+            self._objective += self._gamma_4 * cp.sum(self._weighted(self._ttau))
             constr.extend(self._get_constr_4())
 
         self._problem = cp.Problem(cp.Minimize(self._objective), constr)
+
+    def _weighted(self, expr: cp.Expression) -> cp.Expression:
+        """Weight a per-segment expression with the normalized segment lengths
+        (identity on the uniform grid of an integer `k`)."""
+        if self._seg_weights is None:
+            return expr
+        return cp.multiply(self._seg_weights, expr)
 
     def _update_parameters(self, trajectory: BaseTrajectory) -> None:
         """Update all trajectory dependent parameters"""
@@ -503,6 +677,15 @@ class TimeOptTrajectory(BaseTrajectory):
         out = np.zeros_like(s)
         out[msk] = self._a[indices[msk]]
         return out
+
+    @property
+    def breakpoints(self) -> np.ndarray[float]:
+        """Grid nodes 's', between which b(s) is linear
+
+        :return: Copy of the grid nodes
+        :rtype: np.ndarray[float]
+        """
+        return np.array(self._s, dtype=float)
 
     def dds(self, s: float | np.ndarray[float]) -> np.ndarray[float]:
         """Dummy method to be compatible to base class. It will return zeros only

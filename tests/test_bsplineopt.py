@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import osqp
@@ -9,11 +10,13 @@ from scipy.integrate import quad_vec
 from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
+from test_socp import Particle2D
 
 from pyblast import bsplineopt
 from pyblast.basetrajectory import BaseTrajectory
 from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import (
+    BSplineTrajectory,
     CtrlPointBSpline,
     CtrlPointOpt,
     _compute_gradient,
@@ -33,6 +36,7 @@ from pyblast.metrics import (
     AngularNormalizedEuclideanDistance,
     EuclideanDistance,
 )
+from pyblast.socp import TimeOptTrajectory, TimeSOCP, knot_aligned_grid
 
 
 @pytest.fixture(scope="module")
@@ -1220,3 +1224,201 @@ def test_update_tsocp_size_guard(attr: str) -> None:
     setattr(opt, attr, good)
     opt.update_tsocp(_TRAJ_POSITIVE)
     assert opt.solve().info.status == "solved"
+
+
+def _exact_problem() -> tuple[CtrlPointBSpline, np.ndarray]:
+    """Solved B-spline of the 2D three box problem (constant b) and its knots"""
+    boxes = (
+        [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]],
+        [[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]],
+        [[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]],
+    )
+    cvx_sets = [ConvexHull(np.array(box)).equations for box in boxes]
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    opt = CtrlPointBSpline(3, cvx_sets, waypoints, _DummyTrajectory(0.1), mproc=1)
+    opt.solve()
+    return opt, opt.get_b_spline().t
+
+
+def _solved_time_scaling(opt: CtrlPointBSpline, grid: int | np.ndarray) -> Any:
+    """b of a solved TimeSOCP on `grid` as TimeOptTrajectory"""
+
+    qdd_u = np.ones(2) * 10.0
+    tau_u = np.ones(2) * 5.0
+    socp = TimeSOCP(
+        grid,
+        -qdd_u,
+        qdd_u,
+        -tau_u,
+        tau_u,
+        Particle2D(),
+        BSplineTrajectory(opt.get_b_spline()),
+        sdot_max=0.1,
+    ).solve(solver="CLARABEL")
+    return TimeOptTrajectory(socp.b, socp.a, socp.s)
+
+
+def _brute_force_energy(
+    knots: np.ndarray, degree: int, ctrl: np.ndarray, traj: Any, grid_nodes: np.ndarray
+) -> float:
+    r"""Reference :math:`\int_0^1 \|C'(s)\|^2 b(s) ds` with a 20-point Gauss rule
+    on every interval of the union of the knots and the SOCP grid nodes `grid_nodes`
+    (the integrand is a polynomial of degree 2 degree - 1 there)"""
+    edges = np.union1d(np.unique(knots), grid_nodes)
+    x, w = np.polynomial.legendre.leggauss(20)
+    half = 0.5 * np.diff(edges)
+    mid = 0.5 * (edges[1:] + edges[:-1])
+    nodes = (mid[:, None] + half[:, None] * x[None]).ravel()
+    weights = (half[:, None] * w[None]).ravel()
+    dspline = BSpline(knots, ctrl, degree).derivative(1)
+    integrand = np.sum(dspline(nodes) ** 2, axis=1) * traj.evaluate(nodes)
+    return float(integrand @ weights)
+
+
+def _capture_p(opt: CtrlPointBSpline, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Record the cost matrices `P` passed to OSQP by `update_tsocp`"""
+    captured: list[Any] = []
+    orig = opt._get_p_data  # pylint: disable=protected-access
+
+    def spy(pmat: Any) -> Any:
+        captured.append(pmat)
+        return orig(pmat)
+
+    monkeypatch.setattr(opt, "_get_p_data", spy)
+    return captured
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize("grid", ["aligned", 37], ids=["aligned", "uniform"])
+def test_update_tsocp_cost_exact(
+    grid: str | int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """x^T P x after `update_tsocp` is the exact path energy for the piecewise
+    linear b of a solved SOCP, for aligned and non-aligned grids"""
+
+    opt, knots = _exact_problem()
+    degree = 3
+    socp_grid = knot_aligned_grid(knots, 30, 4) if grid == "aligned" else grid
+    traj = _solved_time_scaling(opt, socp_grid)
+    nodes = traj.breakpoints
+    # independent of the code under test: the nodes of the grid given to TimeSOCP
+    grid_nodes = (
+        np.linspace(0.0, 1.0, socp_grid + 1)
+        if isinstance(socp_grid, int)
+        else np.asarray(socp_grid)
+    )
+    distinct = np.unique(knots)
+    if grid == "aligned":
+        assert np.all(np.isin(distinct, nodes))
+    else:
+        # the uniform grid is not aligned: b has kinks inside knot spans
+        assert not np.all(np.isin(distinct[1:-1], nodes))
+    b_nodes = traj.evaluate(nodes)
+    assert np.ptp(b_nodes) > 1e-3
+
+    captured = _capture_p(opt, monkeypatch)
+    opt.update_tsocp(traj)
+    assert len(captured) == 1
+    pmat = captured[0]
+
+    old = opt._get_p_matrix(  # pylint: disable=protected-access
+        get_y_matrix(knots, degree, 2, traj.evaluate, mproc=1), 2
+    )
+    rng = np.random.default_rng(42)
+    for _ in range(5):
+        ctrl = rng.normal(size=(knots.shape[0] - degree - 1, 2))
+        x = ctrl.ravel()
+        ref = _brute_force_energy(knots, degree, ctrl, traj, grid_nodes)
+        assert abs(float(x @ (pmat @ x)) - ref) <= 1e-8 * abs(ref)
+        monkeypatch.setattr(opt, "_x0", x)
+        energy = opt.compute_path_energy(traj.evaluate, breakpoints=nodes)
+        assert abs(energy - ref) <= 1e-8 * abs(ref)
+        # the former per-span quadrature is inexact for these b
+        assert abs(float(x @ (old @ x)) - ref) > 1e-6 * abs(ref)
+
+
+class _ConstTimeScaling(BaseTrajectory):
+    """Constant b without breakpoints, generic BaseTrajectory"""
+
+    def evaluate(self, s: float | np.ndarray) -> np.ndarray:
+        return np.full_like(np.atleast_1d(np.asarray(s, dtype=float)), 0.03)
+
+    def ds(self, s: float | np.ndarray) -> np.ndarray:
+        return np.zeros_like(np.atleast_1d(np.asarray(s, dtype=float)))
+
+    def dds(self, s: float | np.ndarray) -> np.ndarray:
+        return self.ds(s)
+
+
+def test_update_tsocp_cost_constant_b(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a constant b, the cost equals the former per-span quadrature, with and
+    without breakpoints"""
+
+    opt, knots = _exact_problem()
+    grid = knot_aligned_grid(knots, 30, 4)
+    piecewise_const = TimeOptTrajectory(
+        np.full(grid.shape[0], 0.03), np.zeros(grid.shape[0] - 1), grid
+    )
+    uniform = np.linspace(0.0, 1.0, 38)
+    piecewise_const_uniform = TimeOptTrajectory(
+        np.full(38, 0.03), np.zeros(37), uniform
+    )
+    ref = get_y_matrix(knots, 3, 2, _ConstTimeScaling().evaluate, mproc=1).toarray()
+    scale = np.max(np.abs(ref))
+    for traj in (
+        _DummyTrajectory(0.03),
+        _ConstTimeScaling(),
+        piecewise_const,
+        piecewise_const_uniform,
+    ):
+        captured = _capture_p(opt, monkeypatch)
+        opt.update_tsocp(traj)
+        expected = opt._get_p_matrix(csc_matrix(ref), 2).toarray()  # pylint: disable=protected-access
+        np.testing.assert_allclose(
+            captured[-1].toarray(), expected, rtol=0, atol=1e-12 * scale
+        )
+        ymat = get_y_matrix(
+            knots, 3, 2, traj.evaluate, mproc=1, breakpoints=traj.breakpoints
+        ).toarray()
+        np.testing.assert_allclose(ymat, ref, rtol=0, atol=1e-12 * scale)
+    # without breakpoints the former code path is used unchanged
+    np.testing.assert_array_equal(
+        get_y_matrix(knots, 3, 2, _DummyTrajectory(0.03).evaluate, mproc=1).toarray(),
+        get_y_matrix(
+            knots, 3, 2, _DummyTrajectory(0.03).evaluate, mproc=1, breakpoints=None
+        ).toarray(),
+    )
+
+
+def test_xi_matrix_breakpoints_multiprocessing() -> None:
+    """The breakpoint split also works in the multiprocessing path (> 100 spans)"""
+
+    degree = 3
+    interior = np.linspace(0.0, 1.0, 120)[1:-1]
+    knots = np.concatenate((np.zeros(degree + 1), interior, np.ones(degree + 1)))
+    grid = np.linspace(0.0, 1.0, 157)
+    b = 0.05 + 0.04 * np.sin(7.0 * grid)
+    traj = TimeOptTrajectory(b, np.diff(b) / (2.0 * np.diff(grid)), grid)
+    serial = get_xi_matrix(
+        knots, degree, traj.evaluate, mproc=1, breakpoints=traj.breakpoints
+    )
+    parallel = get_xi_matrix(
+        knots, degree, traj.evaluate, mproc=2, breakpoints=traj.breakpoints
+    )
+    np.testing.assert_allclose(parallel.toarray(), serial.toarray(), rtol=0, atol=0)
+    assert (
+        np.max(
+            np.abs(
+                (
+                    serial - get_xi_matrix(knots, degree, traj.evaluate, mproc=1)
+                ).toarray()
+            )
+        )
+        > 0.0
+    )
+
+
+@pytest.mark.parametrize("bad", [np.array([0.0, np.nan]), np.zeros((2, 2))])
+def test_xi_matrix_invalid_breakpoints(knotvector: np.ndarray, bad: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="Breakpoints"):
+        get_xi_matrix(knotvector, 3, _bfunc, mproc=1, breakpoints=bad)

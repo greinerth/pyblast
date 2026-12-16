@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 from scipy.spatial import ConvexHull
@@ -7,7 +9,7 @@ from scipy.spatial import ConvexHull
 from pyblast.basedynamics import BaseDynamics
 from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from pyblast.socp import TimeOptTrajectory, TimeSOCP
+from pyblast.socp import TimeOptTrajectory, TimeSOCP, knot_aligned_grid
 
 
 class Particle2D(BaseDynamics):
@@ -158,3 +160,207 @@ def test_time_opt_trajectory_ds_piecewise() -> None:
         assert out[0] == e
     assert traj.ds(1.0)[0] == a[-1]
     assert traj.ds(-0.5)[0] == 0.0
+
+
+_CLAMPED_KNOTS = np.array(
+    [0.0, 0.0, 0.0, 0.0, 0.1, 0.25, 0.3, 0.6, 0.9, 1.0, 1.0, 1.0, 1.0]
+)
+
+
+def _segments_per_span(grid: np.ndarray, distinct: np.ndarray) -> np.ndarray:
+    """Number of grid segments in every span of `distinct`, checks equal spacing"""
+    counts = []
+    for lo, hi in itertools.pairwise(distinct):
+        nodes = grid[(grid >= lo) & (grid <= hi)]
+        assert nodes[0] == lo
+        assert nodes[-1] == hi
+        np.testing.assert_allclose(np.diff(nodes), np.diff(nodes)[0], rtol=1e-12)
+        counts.append(nodes.shape[0] - 1)
+    return np.array(counts)
+
+
+@pytest.mark.parametrize(
+    ("k_collocation", "end_refinement", "m"),
+    [(-1, 4, 1), (-5, 1, 1), (1, 4, 1), (6, 4, 1), (7, 2, 2), (12, 3, 2), (100, 4, 17)],
+)
+def test_knot_aligned_grid(k_collocation: int, end_refinement: int, m: int) -> None:
+    """All distinct knots, strictly increasing, m segments per interior span and
+    m * end_refinement segments in the first and last span"""
+    distinct = np.unique(_CLAMPED_KNOTS)
+    nspans = distinct.shape[0] - 1
+    assert nspans == 6
+    grid = knot_aligned_grid(_CLAMPED_KNOTS, k_collocation, end_refinement)
+    assert grid[0] == 0.0
+    assert grid[-1] == 1.0
+    assert np.all(np.diff(grid) > 0.0)
+    # every distinct knot exactly once (bitwise)
+    for knot in distinct:
+        assert np.sum(grid == knot) == 1
+    expected = np.full(nspans, m)
+    expected[[0, -1]] = m * end_refinement
+    np.testing.assert_array_equal(_segments_per_span(grid, distinct), expected)
+    assert grid.shape[0] - 1 == expected.sum()
+    if k_collocation > 0:
+        assert grid.shape[0] - 1 >= k_collocation
+
+
+@pytest.mark.parametrize(
+    ("k_collocation", "end_refinement", "m"), [(6, 3, 3), (-1, 4, 1)]
+)
+def test_knot_aligned_grid_two_spans(
+    k_collocation: int, end_refinement: int, m: int
+) -> None:
+    """With N == 2 spans both are end spans: m * r segments each, all knots kept"""
+    knots = np.array([0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0])
+    distinct = np.unique(knots)
+    grid = knot_aligned_grid(knots, k_collocation, end_refinement)
+    assert distinct.shape[0] - 1 == 2
+    np.testing.assert_array_equal(
+        _segments_per_span(grid, distinct), [m * end_refinement] * 2
+    )
+    assert grid.shape[0] - 1 == 2 * m * end_refinement
+    assert np.all(np.diff(grid) > 0.0)
+    for knot in distinct:
+        assert np.sum(grid == knot) == 1
+
+
+def test_knot_aligned_grid_defaults_and_single_span() -> None:
+    """Defaults (k_collocation=-1, end_refinement=4) and a single knot span"""
+    grid = knot_aligned_grid(_CLAMPED_KNOTS)
+    np.testing.assert_array_equal(
+        _segments_per_span(grid, np.unique(_CLAMPED_KNOTS)), [4, 1, 1, 1, 1, 4]
+    )
+    bezier = np.array([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    np.testing.assert_array_equal(knot_aligned_grid(bezier), np.linspace(0, 1, 5))
+    np.testing.assert_array_equal(
+        knot_aligned_grid(bezier, 5, 3), np.linspace(0, 1, 16)
+    )
+    np.testing.assert_array_equal(knot_aligned_grid(bezier, -1, 1), [0.0, 0.5, 1.0])
+
+
+@pytest.mark.parametrize("end_refinement", [0, -1, 1.5, 2.0, True, None])
+def test_knot_aligned_grid_invalid_end_refinement(end_refinement: object) -> None:
+    with pytest.raises(ValueError, match="end_refinement"):
+        knot_aligned_grid(_CLAMPED_KNOTS, -1, end_refinement)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("k_collocation", [0, 2.5, False])
+def test_knot_aligned_grid_invalid_k_collocation(k_collocation: object) -> None:
+    with pytest.raises(ValueError, match="k_collocation"):
+        knot_aligned_grid(_CLAMPED_KNOTS, k_collocation)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "knots",
+    [
+        np.array([0.0, 0.5, 0.4, 1.0]),
+        np.array([0.1, 0.5, 1.0]),
+        np.array([0.0, 0.5, 0.9]),
+        np.array([0.0, np.nan, 1.0]),
+        np.array([0.0]),
+        np.zeros((2, 2)),
+    ],
+)
+def test_knot_aligned_grid_invalid_knots(knots: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="Knot vector"):
+        knot_aligned_grid(knots)
+
+
+_QDD_U = np.ones((2,)) * 10.0
+_TAU_U = np.ones((2,)) * 5.0
+
+
+@pytest.fixture(scope="module")
+def spline_opt() -> CtrlPointBSpline:
+    """Solved B-spline of the 2D problem of `test_socp` (constant b)"""
+    hulls = [
+        ConvexHull(np.array(box))
+        for box in (
+            [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]],
+            [[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]],
+            [[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]],
+        )
+    ]
+    waypoints = np.array([[0.1, 0.1], [3.0, 1.5], [3.0, 3.5], [0.1, 4.9]])
+    opt = CtrlPointBSpline(
+        3, [h.equations for h in hulls], waypoints, _DummyTrajectory(0.1), mproc=1
+    )
+    opt.solve()
+    return opt
+
+
+def _socp(grid: int | np.ndarray, opt: CtrlPointBSpline, **kwargs: float) -> TimeSOCP:
+    return TimeSOCP(
+        grid,
+        -_QDD_U,
+        _QDD_U,
+        -_TAU_U,
+        _TAU_U,
+        Particle2D(),
+        BSplineTrajectory(opt.get_b_spline()),
+        sdot_max=0.1,
+        **kwargs,
+    )
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_socp_node_array(spline_opt: CtrlPointBSpline) -> None:
+    """The SOCP solves on a non-uniform (knot aligned) grid given as array"""
+    grid = knot_aligned_grid(spline_opt.get_b_spline().t, 20, 4)
+    socp = _socp(grid, spline_opt).solve(solver="CLARABEL")
+    assert socp.problem.status == "optimal"
+    k = grid.shape[0] - 1
+    np.testing.assert_array_equal(socp.s, grid)
+    assert socp.a.shape == (k,)
+    assert socp.b.shape == (k + 1,)
+    assert socp.taus.shape == (k, 2)
+    assert socp.e.shape == (k - 1, 2)
+    assert np.all(socp.taus <= _TAU_U[None] + 1e-6)
+    assert np.all(socp.taus >= -_TAU_U[None] - 1e-6)
+    # a is the slope of b on every (non-uniform) segment
+    np.testing.assert_allclose(
+        np.diff(socp.b), 2.0 * socp.a * np.diff(grid), rtol=1e-6, atol=1e-8
+    )
+    assert socp.time > 0.0
+    np.testing.assert_array_equal(
+        TimeOptTrajectory(socp.b, socp.a, socp.s).breakpoints, grid
+    )
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize("gammas", [{}, {"gamma_3": 1e-2, "gamma_4": 1e-2}])
+def test_socp_uniform_array_matches_int(
+    spline_opt: CtrlPointBSpline, gammas: dict[str, float]
+) -> None:
+    """A uniform node array gives the same result as the int path (including the
+    segment weighted energy terms)"""
+    by_int = _socp(30, spline_opt, **gammas).solve(solver="CLARABEL")
+    by_array = _socp(np.linspace(0.0, 1.0, 31), spline_opt, **gammas).solve(
+        solver="CLARABEL"
+    )
+    # CLARABEL may report the int path of the default problem as inaccurate
+    for socp in (by_int, by_array):
+        assert socp.problem.status in ("optimal", "optimal_inaccurate")
+    np.testing.assert_allclose(by_array.time, by_int.time, rtol=1e-6)
+    np.testing.assert_allclose(by_array.b, by_int.b, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        np.array([0.0, 1.0]),
+        np.array([0.0, 0.5, 0.5, 1.0]),
+        np.array([0.0, 0.6, 0.4, 1.0]),
+        np.array([0.1, 0.5, 1.0]),
+        np.array([0.0, 0.5, 0.9]),
+        np.array([0.0, np.nan, 1.0]),
+        np.array([0.0, np.inf, 1.0]),
+        np.linspace(0.0, 1.0, 6).reshape(2, 3),
+        np.array(0.5),
+    ],
+)
+def test_socp_invalid_node_array(
+    spline_opt: CtrlPointBSpline, grid: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="Grid"):
+        _socp(grid, spline_opt)

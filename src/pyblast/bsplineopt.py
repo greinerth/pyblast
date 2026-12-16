@@ -21,6 +21,7 @@ from scipy.sparse import (
     triu,
     vstack,
 )
+from scipy.special import roots_legendre
 
 from .basetrajectory import BaseTrajectory
 
@@ -85,8 +86,15 @@ def _integrate_knot_span(
     degree: int,
     bfunc: Callable[[float], float],
     k: int,
+    breakpoints: np.ndarray[float] | None = None,
 ) -> tuple[np.ndarray[float], np.ndarray[int]]:
     """Integrate over single knot span
+
+    The span is split at all `breakpoints` strictly inside it and the
+    (`degree` + 1)-point Gauss-Legendre rule is applied per sub-interval. The rule
+    is exact if `bfunc` is a polynomial of degree <= 3 on every sub-interval, e.g.
+    piecewise linear with kinks only at `breakpoints`. Without breakpoints inside
+    the span, the rule is applied to the whole span.
 
     :param knot_vector: Knot vector
     :type knot_vector: np.ndarray[float]
@@ -96,6 +104,9 @@ def _integrate_knot_span(
     :type bfunc: Callable[[float], float]
     :param k: Knot index
     :type k: int
+    :param breakpoints: Sorted parameters at which `bfunc` may be non-smooth,
+        defaults to None
+    :type breakpoints: np.ndarray[float] | None, optional
     :return: Integrated (sparse) design vector and indices of the overall flat vector
     :rtype: tuple[np.ndarray[float], np.ndarray[int]]:
     """
@@ -124,9 +135,24 @@ def _integrate_knot_span(
                 out[i - actual_start_idx] = spline(s) / denom
         return out[row_active] * out[col_active] * bfunc(s)
 
-    y_sparse, _ = fixed_quad(
-        integrand, knot_vector[k], knot_vector[k + 1], n=degree + 1
-    )
+    lower = knot_vector[k]
+    upper = knot_vector[k + 1]
+    inner = None
+    if breakpoints is not None:
+        first = np.searchsorted(breakpoints, lower, side="right")
+        last = np.searchsorted(breakpoints, upper, side="left")
+        inner = breakpoints[first:last]
+    if inner is None or inner.shape[0] == 0:
+        y_sparse, _ = fixed_quad(integrand, lower, upper, n=degree + 1)
+    else:
+        # Gauss-Legendre rule per sub-interval, all nodes in one integrand call
+        edges = np.concatenate(([lower], inner, [upper]))
+        half = 0.5 * (edges[1:] - edges[:-1])
+        mid = 0.5 * (edges[1:] + edges[:-1])
+        x, w = roots_legendre(degree + 1)
+        nodes = (mid[:, None] + half[:, None] * x[None, :]).ravel()
+        weights = (half[:, None] * w[None, :]).ravel()
+        y_sparse = integrand(nodes) @ weights
 
     row_global = row_active + actual_start_idx
     col_global = col_active + actual_start_idx
@@ -174,9 +200,30 @@ def measure_waypoint_distances(
 
 
 def __integrate(
-    args: tuple[np.ndarray[float], int, Callable[[float], float], int],
+    args: tuple[
+        np.ndarray[float], int, Callable[[float], float], int, np.ndarray[float] | None
+    ],
 ) -> np.ndarray[float]:
     return _integrate_knot_span(*args)
+
+
+def _check_breakpoints(
+    breakpoints: np.ndarray[float] | None,
+) -> np.ndarray[float] | None:
+    """Sorted, duplicate free, finite breakpoints as float array (or None)."""
+    if breakpoints is None:
+        return None
+    bpts = np.asarray(breakpoints, dtype=float)
+    if bpts.ndim != 1 or not np.all(np.isfinite(bpts)):
+        msg = "Breakpoints must be a finite 1-D array!"
+        raise ValueError(msg)
+    return np.unique(bpts)
+
+
+def _trajectory_breakpoints(trajectory: Any) -> np.ndarray[float] | None:
+    """Breakpoints of a time scaling trajectory, see
+    :attr:`BaseTrajectory.breakpoints` (None for objects without them)."""
+    return getattr(trajectory, "breakpoints", None)
 
 
 def get_xi_matrix(
@@ -185,6 +232,7 @@ def get_xi_matrix(
     b_func: Callable[[float], float],
     /,
     mproc: int = 8,
+    breakpoints: np.ndarray[float] | None = None,
 ) -> spmatrix:
     r"""Get matrix :math:`\Xi = \int_0^s B\left(s\right) b\left(s\right)`,
         where :math:`b\left(s\right) = \dot{s}^2`
@@ -197,14 +245,19 @@ def get_xi_matrix(
     :type b_func: Callable[[float],float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
-    :param eps: Relative integration error, defaults to 1e-8
-    :type eps: float, optional
+    :param breakpoints: Parameters at which `b_func` may be non-smooth. Every knot
+        span is split at the breakpoints inside it before applying the
+        Gauss-Legendre rule, which makes the integral exact for a `b_func`, which
+        is piecewise linear between the breakpoints. Defaults to None (no split)
+    :type breakpoints: np.ndarray[float] | None, optional
+    :raises ValueError: If `breakpoints` is not a finite 1-D array
     :return: Integrated symmetric matrix :math:`\Xi` as upper triangular matrix
         and approximation error
     :rtype: spmatrix
     """
     m = knot_vector.shape[0] - 1
     n = m - degree - 1
+    bpts = _check_breakpoints(breakpoints)
     y_flat = np.zeros(n * (n + 1) // 2)
     tasks = [
         (
@@ -212,6 +265,7 @@ def get_xi_matrix(
             degree,
             b_func,
             i,
+            bpts,
         )
         for i in range(degree, m - degree)
     ]
@@ -243,6 +297,7 @@ def get_y_matrix(
     /,
     mproc: int = 8,
     # eps: float = 1e-8,
+    breakpoints: np.ndarray[float] | None = None,
 ) -> spmatrix:
     r"""Get PSD regressor matrix :math:`Y \in \mathbb{R}^{nm \times nm}`, where 'm'
         denotes the dimension 'ctrl_point_dim' in upper triangular format
@@ -257,13 +312,16 @@ def get_y_matrix(
     :type b_func: Callable[[float], float]
     :param mproc: Number of processors/workers to use during integration, defaults to 8
     :type mproc: int, optional
-    :param eps: Relative integration error, defaults to 1e-8
-    :type eps: float, optional
+    :param breakpoints: Parameters at which `b_func` may be non-smooth, see
+        :func:`get_xi_matrix`, defaults to None
+    :type breakpoints: np.ndarray[float] | None, optional
     :return: Optimization matrix `Y` and integration error
     :rtype: spmatrix
     """
     identity = eye(ctrl_point_dim, ctrl_point_dim, format="csc")
-    xi = get_xi_matrix(knot_vector, degree, b_func, mproc=mproc)
+    xi = get_xi_matrix(
+        knot_vector, degree, b_func, mproc=mproc, breakpoints=breakpoints
+    )
     return kron(xi * degree * degree, identity, "csc")
 
 
@@ -965,6 +1023,7 @@ class CtrlPointOpt:
             waypoints.shape[1],
             tsocp.evaluate,
             mproc=mproc,  # , eps=eps
+            breakpoints=_trajectory_breakpoints(tsocp),
         )
 
         if x0 is None:
@@ -1346,6 +1405,11 @@ class CtrlPointOpt:
         depend on `tsocp`, e.g. :math:`a(s)` is only evaluated if
         acceleration constraints are active.
 
+        The cost :math:`\int \|C'(s)\|^2 b(s) ds` is integrated per knot span,
+        split at the :attr:`BaseTrajectory.breakpoints` of `tsocp` (e.g. the grid
+        nodes of a :class:`TimeOptTrajectory`). It is exact if :math:`b(s)` is
+        piecewise linear between these breakpoints.
+
         Only the values of the OSQP problem (`P`, `A`, `l`, `u`) are updated, the
         problem is not set up again. Primal and dual warm starts are kept.
 
@@ -1385,6 +1449,7 @@ class CtrlPointOpt:
             ctrldim,
             tsocp.evaluate,
             mproc=self._mproc,  # , eps=eps
+            breakpoints=_trajectory_breakpoints(tsocp),
         )
         px = self._get_p_data(self._get_p_matrix(ymat, ctrldim))
         ax = self._get_a_data(
@@ -1469,11 +1534,17 @@ class CtrlPointBSpline(CtrlPointOpt):
     def compute_path_energy(
         self,
         b_func: Callable[[float], float],
+        breakpoints: np.ndarray[float] | None = None,
     ) -> float:
         r"""Compute path energy given the latest `b_func`
 
         :param b_func: Function, which controls the time traversal of the trajectory
         :type b_func: Callable[[float], float]
+        :param breakpoints: Parameters at which `b_func` may be non-smooth, e.g.
+            :attr:`TimeOptTrajectory.breakpoints`. With them, the energy is exact for
+            a piecewise linear `b_func` as used by :meth:`update_tsocp`,
+            see :func:`get_xi_matrix`, defaults to None
+        :type breakpoints: np.ndarray[float] | None, optional
         :raises ValueError: If optimization was not performed at least once
         :raises ValueError: If integration error :math:`\epsilon` is too high
         :return: Path energys
@@ -1485,7 +1556,12 @@ class CtrlPointBSpline(CtrlPointOpt):
 
         ctrldim = self._waypoints.shape[1]
         ymat = get_y_matrix(
-            self._knotvector, self._degree, ctrldim, b_func, mproc=self._mproc
+            self._knotvector,
+            self._degree,
+            ctrldim,
+            b_func,
+            mproc=self._mproc,
+            breakpoints=breakpoints,
         )
 
         pmat = self._get_p_matrix(ymat, ctrldim)

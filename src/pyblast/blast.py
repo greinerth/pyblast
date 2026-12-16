@@ -12,7 +12,13 @@ from scipy.interpolate import BSpline
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
 from .bsplineopt import BSplineTrajectory, CtrlPointBSpline
-from .socp import TimeOptTrajectory, TimeSOCP
+from .socp import (
+    TimeOptTrajectory,
+    TimeSOCP,
+    _as_int,
+    _check_end_refinement,
+    knot_aligned_grid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +189,8 @@ class BLAST:
         out_ctrl_points_timeopt: list[tuple[CtrlPointBSpline, TimeSOCP]] | None = None,
         vel_constr: bool = False,
         acc_constr: bool = False,
+        aligned_grid: bool = True,
+        end_refinement: int = 4,
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -198,8 +206,21 @@ class BLAST:
         :type mproc: int, optional
         :param maxiter: Number of BLAST iterations, defaults to 10
         :type maxiter: int, optional
-        :param k_collocation: Number of collocation points for timeoptimal trajectory optimization. If set to -1,
-            the number of collocation points is matched to the number of B-Spline knot-vector intervals, defaults to -1
+        :param k_collocation: Target number of segments (collocation points) of the
+            time optimal trajectory optimization, must not be 0. With
+            `aligned_grid=True` this is the target before the end refinement: the
+            first and last knot span are additionally refined `end_refinement`
+            times, so the real number of segments can be considerably larger (e.g.
+            k = 100 with N = 6 spans and r = 4 gives 204 segments).
+            With `aligned_grid=True`, every interior knot span of the B-Spline is
+            split into :math:`m = \max(1, \lceil k_{collocation} / N \rceil)`
+            segments (:math:`N`: number of knot spans of positive length), the
+            first and last span into :math:`m \cdot r` segments
+            (:math:`r` = `end_refinement`), see
+            :func:`pyblast.socp.knot_aligned_grid`; -1 means :math:`m = 1`. With
+            `aligned_grid=False`, the uniform grid with exactly `k_collocation`
+            segments is used; -1 means as many segments as control points minus
+            `degree` plus 1. Defaults to -1
         :type k_collocation: int, optional
         :param time_threshold: Parameter to measure change of optimal trajectory traversal time;
             Controls early termination. Defaults to 1e-3
@@ -208,9 +229,19 @@ class BLAST:
         :type gamma_1: float, optional
         :param gamma_2: Tuning parameter :math:`\gamma_2`. Used for controlling smoothness of the torque, defaults to 1e-6
         :type gamma_2: float, optional
-        :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the energy of the system, defaults to 0.0
+        :param gamma_3: Tuning parameter :math:`\gamma_3`. Used for controlling the
+            energy of the system. The term is a sum over the segments, weighted
+            such that it equals :math:`k \int \dots ds` for k segments, i.e. its
+            effective weight grows with the number of segments k (the aligned grid
+            usually has more segments than the uniform grid for the same
+            `k_collocation`). Defaults to 0.0
         :type gamma_3: float, optional
-        :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the actuation energy, defaults to 0.0
+        :param gamma_4: Tuning parameter :math:`\gamma_4`. Used for controlling the
+            actuation energy. The term is a sum over the segments, weighted
+            such that it equals :math:`k \int \dots ds` for k segments, i.e. its
+            effective weight grows with the number of segments k (the aligned grid
+            usually has more segments than the uniform grid for the same
+            `k_collocation`). Defaults to 0.0
         :type gamma_4: float, optional
         :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
         :type lambda_smooth: float, optional
@@ -234,15 +265,33 @@ class BLAST:
             for `vel_constr`. The SOCP step enforces `qdd_l`, `qdd_u` at its
             collocation points in any case, defaults to False
         :type acc_constr: bool, optional
+        :param aligned_grid: Align the SOCP grid with the knots of the B-Spline:
+            every knot is a grid node, i.e. every SOCP segment lies within one knot
+            span. If False, the uniform grid ``np.linspace(0, 1, k + 1)`` is used,
+            see `k_collocation`. In both cases, the path energy of the B-Spline
+            step is integrated exactly for the piecewise linear :math:`b(s)`.
+            Defaults to True
+        :type aligned_grid: bool, optional
+        :param end_refinement: Refinement factor of the first and last knot span of
+            the aligned grid (integer >= 1, validated in both modes but only used
+            with `aligned_grid=True`), defaults to 4
+        :type end_refinement: int, optional
         :param socp_solver: Additional parameters for the SOCP solver, defaults to None
         :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
         :rtype: tuple[CtrlPointBSpline, TimeSOCP]
         :raises ValueError: If `vel_constr` is True and no velocity bounds were given
+        :raises ValueError: If `k_collocation` is not an integer (bool and float are
+            rejected) or is 0, or if `end_refinement` is not an integer >= 1
         """
         if vel_constr and (self._qd_l is None or self._qd_u is None):
             msg = "'vel_constr=True' requires velocity bounds 'qd_l' and 'qd_u'!"
             raise ValueError(msg)
+        k_collocation = _as_int(k_collocation, "k_collocation")
+        if k_collocation == 0:
+            msg = "'k_collocation' must not be 0!"
+            raise ValueError(msg)
+        end_refinement = _check_end_refinement(end_refinement)
         self._iter = 0
         time_threshold = abs(time_threshold)
         dummy = _DummyTrajectory(sdot_max)
@@ -264,12 +313,20 @@ class BLAST:
             msg = "Initial OSQP failed! Ensure that covnex sets are overlapping!"
             raise OSQPException(msg) from e
 
-        if k_collocation < 0:
+        socp_grid: int | np.ndarray[float]
+        if aligned_grid:
+            # every knot is a grid node, b(s) has no kinks inside knot spans
+            socp_grid = knot_aligned_grid(
+                ctrlpointopt.get_b_spline().t, k_collocation, end_refinement
+            )
+        elif k_collocation < 0:
             # match number of collocation points to B-Spline knot-vector interval
-            k_collocation = ctrlpointopt.control_points.shape[0] - degree + 1
+            socp_grid = ctrlpointopt.control_points.shape[0] - degree + 1
+        else:
+            socp_grid = k_collocation
 
         timeopt = TimeSOCP(
-            k_collocation,
+            socp_grid,
             # self._qd_u,
             self._qdd_l,
             self._qdd_u,

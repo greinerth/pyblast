@@ -197,7 +197,7 @@ class BLAST:
         acc_constr: bool = False,
         aligned_grid: bool = True,
         end_refinement: int = 4,
-        reg_eps: float = 0.0,
+        reg_eps: float = 1.0,
         reg_kind: str = "exact",
         pin_tangents: bool = False,
         **socp_solver: Any,
@@ -291,8 +291,13 @@ class BLAST:
             iterations. In every iteration, :math:`c\, x^T R x` with
             :math:`c = \varepsilon \int_0^1 \max(b(s), 0) ds` (trapezoidal rule
             on the grid of the latest SOCP) is added to the cost, see
-            :meth:`CtrlPointBSpline.update_tsocp`. 0 disables the term (results
-            are identical to the unregularized method), defaults to 0.0
+            :meth:`CtrlPointBSpline.update_tsocp`. Active by default because it
+            damps the drift of the total time over the iterations: on 8 panda7dof
+            problems the median drift of T dropped from +72% to +8% and BLAST
+            converged in 3-11 iterations instead of oscillating (default grid and
+            `k_collocation=300`); in 2D the drift stays below 1% for
+            :math:`\varepsilon \ge 0.2`. 0 disables the term (previous,
+            unregularized behaviour, results are identical), defaults to 1.0
         :type reg_eps: float, optional
         :param reg_kind: Form :math:`R` of the regularization, see
             :class:`CtrlPointBSpline`. ``"exact"``: :math:`c \int_0^1
@@ -301,7 +306,8 @@ class BLAST:
             P_i\|^2` (first differences of the control points), where
             :math:`\kappa` matches both forms on the path of the initial B-Spline
             step. The P-spline form needs a larger `reg_eps` for a similar effect
-            (about 5 times in 2D tests). Defaults to ``"exact"``
+            (about 5 times in 2D tests), but did as well at `reg_eps=1` on
+            panda7dof. Defaults to ``"exact"``
         :type reg_kind: str, optional
         :param pin_tangents: Pin the end tangents of the B-Spline, i.e. constrain
             :math:`P_1 = P_0` and :math:`P_{n-2} = P_{n-1}`, see

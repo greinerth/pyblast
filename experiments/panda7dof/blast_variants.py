@@ -8,6 +8,9 @@ polytopes. Per variant and trial the script records the optimal time per BLAST
 iteration, wall time, and the limit violations (qd, qdd, tau) of the returned
 trajectory on a fine grid, together with endpoint diagnostics.
 
+Variants ``legacy``, ``aligned`` and ``pin`` pass ``reg_eps=0`` explicitly
+(unregularized); ``default`` uses the current ``BLAST.solve`` defaults.
+
 Variants whose keyword arguments are not (yet) accepted by ``BLAST.solve`` are
 reported as skipped. Nothing is written to disk unless ``--csv`` is given.
 
@@ -49,21 +52,26 @@ from pyblast.socp import TimeOptTrajectory
 logger = logging.getLogger(__name__)
 
 VARIANTS: dict[str, dict[str, Any]] = {
-    "legacy": {"aligned_grid": False},
-    "aligned": {},
+    "default": {},  # the current ``BLAST.solve`` defaults (regularized)
+    "legacy": {"aligned_grid": False, "reg_eps": 0.0},
+    "aligned": {"reg_eps": 0.0},
     "exact0.2": {"reg_eps": 0.2},
     "exact1": {"reg_eps": 1.0},
     "pspline1": {"reg_eps": 1.0, "reg_kind": "pspline"},
-    "pin": {"pin_tangents": True},
+    "pin": {"pin_tangents": True, "reg_eps": 0.0},
     "pin_exact0.2": {"pin_tangents": True, "reg_eps": 0.2},
     "pspline0.2": {"reg_eps": 0.2, "reg_kind": "pspline"},
     "pin_pspline1": {"pin_tangents": True, "reg_eps": 1.0, "reg_kind": "pspline"},
 }
 
 # Parameters a variant relies on beyond its kwargs (e.g. defaults it assumes).
-# Every non-legacy variant relies on ``aligned_grid`` being True (the default).
+# Every non-legacy variant relies on ``aligned_grid`` being True (the default);
+# ``default`` also relies on the ``reg_eps`` default and the variants passing
+# ``reg_eps`` need the parameter to exist.
 VARIANT_REQUIRES: dict[str, set[str]] = {
-    name: set() if name == "legacy" else {"aligned_grid"} for name in VARIANTS
+    name: (set() if name == "legacy" else {"aligned_grid"})
+    | ({"reg_eps"} if name == "default" else set())
+    for name in VARIANTS
 }
 
 DT_TOL_DEFAULT = 1e-3  # BLAST's default ``time_threshold``

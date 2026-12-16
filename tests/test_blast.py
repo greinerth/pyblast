@@ -192,13 +192,19 @@ def _solve_spied(
     qdd_max: float = _QDD,
     maxiter: int = 4,
     asym: bool = False,
+    default_reg: bool = False,
     **flags: Any,
 ) -> tuple[list[dict[str, Any]], list[tuple[Any, dict[str, Any]]], BLAST, Any]:
     """Run a short BLAST solve and record all constructor and update_tsocp calls
 
+    Unless `default_reg` is set, `reg_eps=0.0` is passed (the configuration the
+    tests were verified with), so the default regularization is not active.
+
     `time_threshold=0.0` disables the early stop so that all `maxiter` iterations run.
     """
     dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d(qdd_max, asym)
+    if not default_reg:
+        flags = {"reg_eps": 0.0, **flags}
     qd: dict[str, Any] = {}
     if with_qd:
         qd = {"qd_l": -np.ones(2) * qd_max, "qd_u": np.ones(2) * qd_max}
@@ -426,6 +432,7 @@ def test_blast_infeasible_kinematic_constraints_message() -> None:
             osqp_settings=_TIGHT_OSQP,
             vel_constr=True,
             acc_constr=True,
+            reg_eps=0.0,
             solver="CLARABEL",
         )
 
@@ -443,6 +450,7 @@ def _solve_grid(**kwargs: Any) -> tuple[CtrlPointBSpline, TimeSOCP]:
         gamma_2=1e-6,
         sdot_max=0.1,
         solver="CLARABEL",
+        reg_eps=0.0,
         **kwargs,
     )
 
@@ -511,7 +519,8 @@ def test_blast_invalid_grid_parameters(kwargs: dict[str, Any]) -> None:
 def test_blast_reg_eps_numpy_scalar_accepted() -> None:
     """A numpy real scalar is a valid reg_eps and gives the same run as a float"""
     ref = _particle_run(reg_eps=1.0)
-    out = _particle_run(reg_eps=np.float64(1.0))
+    # uncached: np.float64(1.0) == 1.0 would hit the cache entry of `ref`
+    out = _particle_run_impl.__wrapped__(reg_eps=np.float64(1.0))
     np.testing.assert_array_equal(ref[0], out[0])
 
 
@@ -559,12 +568,15 @@ def _trapezoid_b(tsocp: Any) -> float:
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_blast_reg_default_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """By default the regularization is disabled in every iteration"""
-    inits, updates, _, _ = _solve_spied(monkeypatch, with_qd=False)
+    """By default c = 1.0 int max(b, 0) ds of the latest SOCP is sent in every
+    iteration (reg_eps = 1, exact form)"""
+    inits, updates, _, _ = _solve_spied(monkeypatch, with_qd=False, default_reg=True)
     assert inits[0]["reg_kind"] == "exact"
     assert len(updates) >= 2
-    for _, kw in updates:
-        assert kw["reg_weight"] == 0.0
+    for tsocp, kw in updates:
+        ref = 1.0 * _trapezoid_b(tsocp)
+        assert ref > 0.0
+        assert kw["reg_weight"] == pytest.approx(ref, rel=1e-12)
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
@@ -603,8 +615,15 @@ def _particle_problem() -> tuple[Any, ...]:
     return Particle2D(mass=mass), -qdd_u, qdd_u, -tau_u, tau_u, cvx_sets, waypoints
 
 
-@cache
 def _particle_run(**kwargs: Any) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+    """`_particle_run_impl` with `reg_eps=0.0` unless given (unregularized setup)"""
+    return _particle_run_impl(**{"reg_eps": 0.0, **kwargs})
+
+
+@cache
+def _particle_run_impl(
+    **kwargs: Any,
+) -> tuple[np.ndarray, np.ndarray, float, float, float]:
     """Control points, b, time and ||C'(0)||, ||C'(1)|| after 5 BLAST iterations"""
     dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _particle_problem()
     opt, socp = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u).solve(
@@ -638,7 +657,8 @@ def _particle_run(**kwargs: Any) -> tuple[np.ndarray, np.ndarray, float, float, 
 def test_blast_reg_eps_zero_bitwise(kwargs: dict[str, Any]) -> None:
     """reg_eps = 0 gives exactly the unregularized results for both kinds"""
     ref = _particle_run()
-    res = _particle_run(**kwargs)
+    # uncached: _particle_run() already uses reg_eps=0.0, i.e. the same cache key
+    res = _particle_run_impl.__wrapped__(**kwargs)
     np.testing.assert_array_equal(res[0], ref[0])
     np.testing.assert_array_equal(res[1], ref[1])
     assert res[2:] == ref[2:]
@@ -657,6 +677,18 @@ def test_blast_reg_limits_end_stretching(kwargs: dict[str, Any]) -> None:
     _, _, _, d0, d1 = _particle_run(**kwargs)
     assert d0 < d0_ref
     assert d1 < d1_ref
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_reg_default_is_exact_eps_one() -> None:
+    """solve() without reg_eps is bitwise identical to reg_eps=1.0, reg_kind="exact"
+    and differs from the unregularized run"""
+    ref = _particle_run_impl(reg_eps=1.0, reg_kind="exact")
+    res = _particle_run_impl()
+    np.testing.assert_array_equal(res[0], ref[0])
+    np.testing.assert_array_equal(res[1], ref[1])
+    assert res[2:] == ref[2:]
+    assert not np.array_equal(res[0], _particle_run()[0])
 
 
 # --- Pinned end tangents of the B-spline path step -----------------------------

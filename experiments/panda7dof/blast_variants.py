@@ -56,6 +56,8 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "pspline1": {"reg_eps": 1.0, "reg_kind": "pspline"},
     "pin": {"pin_tangents": True},
     "pin_exact0.2": {"pin_tangents": True, "reg_eps": 0.2},
+    "pspline0.2": {"reg_eps": 0.2, "reg_kind": "pspline"},
+    "pin_pspline1": {"pin_tangents": True, "reg_eps": 1.0, "reg_kind": "pspline"},
 }
 
 # Parameters a variant relies on beyond its kwargs (e.g. defaults it assumes).
@@ -86,35 +88,41 @@ def sign_ratio(
 
 
 def sign_changes(values: np.ndarray[float], dt_tol: float = DT_TOL_DEFAULT) -> int:
-    """Number of sign changes of ``diff(values)``, ignoring ``|diff| <= dt_tol``."""
-    d = np.diff(values)
+    """Number of sign changes of ``diff(values)``, ignoring ``|diff| <= dt_tol``.
+
+    Non-finite values are removed first (callers flag them separately, see
+    ``time_stats``), so a NaN does not silently swallow neighbouring differences.
+    """
+    values = np.asarray(values, dtype=float)
+    d = np.diff(values[np.isfinite(values)])
     d = d[np.abs(d) > dt_tol]
     if d.size < 2:
         return 0
     return int(np.sum(np.sign(d[1:]) != np.sign(d[:-1])))
 
 
-def compute_metrics(
-    spp_opt: Any,
-    topt: Any,
-    times: list[float],
-    dynamics: PandaDynamics,
-    max_iter: int,
-    dt_tol: float = DT_TOL_DEFAULT,
+def time_stats(
+    times: list[float], max_iter: int, dt_tol: float = DT_TOL_DEFAULT
 ) -> dict[str, Any]:
-    """Compute iteration statistics and violation metrics of the returned trajectory."""
+    """Iteration statistics of the per-iteration optimal times (NaN-aware)."""
     t_arr = np.asarray(times, dtype=float)
-    row: dict[str, Any] = {
+    finite = np.isfinite(t_arr)
+    return {
         "T0": float(t_arr[0]),
         "T_ret": float(t_arr[-1]),
-        "T_best": float(np.min(t_arr)),
-        "best_iter": int(np.argmin(t_arr)),
+        "T_best": float(np.min(t_arr[finite])) if finite.any() else float("nan"),
+        "best_iter": int(np.argmin(np.where(finite, t_arr, np.inf))),
         "n_iter": len(t_arr) - 1,
         # BLAST runs the initial solve plus at most ``maxiter - 1`` updates.
         "early_stop": int(len(t_arr) < max_iter),
         "sign_changes": sign_changes(t_arr, dt_tol),
-        "socp_status": str(topt.problem.status),
+        "T_nonfinite": int(not finite.all()),
     }
+
+
+def compute_metrics(spp_opt: Any, topt: Any, dynamics: PandaDynamics) -> dict[str, Any]:
+    """Compute violation metrics of the returned trajectory on a fine grid."""
+    row: dict[str, Any] = {"socp_status": str(topt.problem.status)}
 
     bspline = spp_opt.get_b_spline()
     traj = TimeOptTrajectory(topt.b, topt.a, topt.s)
@@ -222,7 +230,11 @@ def build_problem_setup(
 
     drm_planner = csdecomp.DrmPlanner(csd_plant, pl_opts, quiet_mode=True)
     drm_path = current_dir / "util" / "panda_rm.map"
-    drm_planner.LoadRoadmap(str(drm_path))
+    try:
+        drm_planner.LoadRoadmap(str(drm_path))
+    except Exception as e:
+        msg = f"Could not load DRM from {drm_path}. Did you run build_drm.py?"
+        raise SystemExit(msg) from e
 
     xx, yy, zz = np.meshgrid(
         np.linspace(0.45, 0.75, 13),
@@ -353,18 +365,53 @@ def generate_trial(
 
 def fmt_row(r: dict[str, Any]) -> str:
     head = f"trial {r['trial']:3d} {r['variant']:<13s}"
+    if r["status"] == "metric_error":
+        return (
+            f"{head} METRIC_ERROR T0={r['T0']:.3f} Tret={r['T_ret']:.3f} "
+            f"t={r['wall']:.1f}s {r['reason']}"
+        )
     if r["status"] != "ok":
         return f"{head} FAIL {r['reason']}"
     return (
         f"{head} {r['socp_status']} T0={r['T0']:.3f} Tret={r['T_ret']:.3f} "
         f"Tbest={r['T_best']:.3f}@{r['best_iter']} it={r['n_iter']}"
         f"{'*' if r['early_stop'] else ''} sc={r['sign_changes']} "
-        f"t={r['wall']:.1f}s | QD {r['QD_max']:.3f}/{100 * r['QD_share']:.1f}% "
+        f"t={r['wall']:.1f}s{' Tnonfinite' if r['T_nonfinite'] else ''} | QD {r['QD_max']:.3f}/{100 * r['QD_share']:.1f}% "
         f"QDD {r['QDD_max']:.3f}/{100 * r['QDD_share']:.1f}% "
         f"TAU {r['TAU_max']:.3f}/{100 * r['TAU_share']:.1f}% | "
         f"|C'|0={r['dq0']:.3f} 1={r['dq1']:.3f} "
         f"qdd0={r['qdd0_ratio']:.2f} qdd1={r['qdd1_ratio']:.2f}"
     )
+
+
+METRIC_KEYS = (
+    "T0",
+    "T_ret",
+    "T_best",
+    "QD_max",
+    "QD_share",
+    "QDD_max",
+    "QDD_share",
+    "TAU_max",
+    "TAU_share",
+    "dq0",
+    "dq1",
+    "qdd0_ratio",
+    "qdd1_ratio",
+)
+
+
+def has_nonfinite(r: dict[str, Any]) -> bool:
+    """True if any numeric metric of the row is missing or not finite."""
+    return any(
+        not np.isfinite(r[k]) for k in METRIC_KEYS if isinstance(r.get(k), float)
+    ) or bool(r.get("T_nonfinite"))
+
+
+def worst(ok: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
+    """Row with the largest finite value of ``key`` (NaN ignored), or ``None``."""
+    cand = [r for r in ok if np.isfinite(r[key])]
+    return max(cand, key=lambda r: r[key]) if cand else None
 
 
 def summarize(
@@ -373,32 +420,48 @@ def summarize(
     legacy_T = {
         r["trial"]: r["T_ret"]
         for r in rows
-        if r["variant"] == "legacy" and r["status"] == "ok"
+        if r["variant"] == "legacy" and r["status"] == "ok" and np.isfinite(r["T_ret"])
     }
     print("\n=== Summary ===")
     for name in names:
         vr = [r for r in rows if r["variant"] == name]
         ok = [r for r in vr if r["status"] == "ok"]
-        line = f"{name:<13s} ok={len(ok)} failed={len(vr) - len(ok)} skipped=0"
+        n_merr = sum(r["status"] == "metric_error" for r in vr)
+        n_fail = len(vr) - len(ok) - n_merr
+        n_nf = sum(has_nonfinite(r) for r in ok)
+        line = (
+            f"{name:<13s} ok={len(ok)} failed={n_fail} metric_error={n_merr} "
+            f"skipped=0 nonfinite={n_nf}"
+        )
         if not ok:
             print(line)
             continue
         rel = np.array([100 * (r["T_ret"] - r["T0"]) / r["T0"] for r in ok])
-        line += f" dT%(med/max)={np.median(rel):.1f}/{np.max(rel):.1f}"
-        vs = [r["T_ret"] / legacy_T[r["trial"]] for r in ok if r["trial"] in legacy_T]
+        rel = rel[np.isfinite(rel)]
+        if rel.size:
+            line += f" dT%(med/max)={np.median(rel):.1f}/{np.max(rel):.1f}"
+        vs = [
+            r["T_ret"] / legacy_T[r["trial"]]
+            for r in ok
+            if r["trial"] in legacy_T and np.isfinite(r["T_ret"])
+        ]
         if vs and name != "legacy":
-            line += f" T/Tlegacy(med)={np.median(vs):.3f}"
+            line += f" T/Tlegacy(med, n={len(vs)})={np.median(vs):.3f}"
         line += (
             f" early={sum(r['early_stop'] for r in ok)}"
             f" sc(med)={np.median([r['sign_changes'] for r in ok]):.1f}"
+            f" Tnonfinite={sum(bool(r['T_nonfinite']) for r in ok)}"
         )
         line += (
             f" non_optimal_returned={sum(r['socp_status'] != 'optimal' for r in ok)}"
         )
         # Maxima are independent: max and share can come from different trials.
         for k in ("QD", "QDD", "TAU"):
-            tm = max(ok, key=lambda r, k=k: r[f"{k}_max"])
-            ts = max(ok, key=lambda r, k=k: r[f"{k}_share"])
+            tm = worst(ok, f"{k}_max")
+            ts = worst(ok, f"{k}_share")
+            if tm is None or ts is None:
+                line += f" {k}max=n/a {k}share=n/a"
+                continue
             line += (
                 f" {k}max={tm[f'{k}_max']:.3f} (trial {tm['trial']})"
                 f" {k}share={100 * ts[f'{k}_share']:.1f}% (trial {ts['trial']})"
@@ -423,6 +486,12 @@ def main() -> None:
         help=f"Comma-separated variants [default: all]. Available: {','.join(VARIANTS)}",
     )
     ap.add_argument(
+        "--k-collocation",
+        type=int,
+        default=-1,
+        help="k_collocation passed to BLAST.solve [-1]",
+    )
+    ap.add_argument(
         "--dt-tol",
         type=float,
         default=DT_TOL_DEFAULT,
@@ -443,6 +512,10 @@ def main() -> None:
     dynamics = PandaDynamics()
     blast = BLAST(dynamics, QDD_L, QDD_U, TAU_L, TAU_U)
     run_names, skipped = check_variants(blast, names)
+    print(
+        f"k_collocation={args.k_collocation} n_trials={args.n_trials} "
+        f"maxiter={args.maxiter} variants={','.join(names)}"
+    )
     for n, why in skipped.items():
         print(f"variant {n}: skipped (parameter not available: {why})")
 
@@ -456,6 +529,14 @@ def main() -> None:
         problem = generate_trial(setup, start, goal, args.densification)
         if problem is None:
             n_drm_fail += 1
+            rows.append(
+                {
+                    "trial": i,
+                    "variant": "",
+                    "status": "drm_failed",
+                    "reason": "DRM planner found no path",
+                }
+            )
             continue
         plan_in, hulls_in = problem
         sdot_max = get_sdot_max_estimate(plan_in, QD_U)
@@ -470,6 +551,7 @@ def main() -> None:
                     plan_in,
                     mproc=args.mproc,
                     maxiter=args.maxiter,
+                    k_collocation=args.k_collocation,
                     gamma_1=0.0,
                     gamma_2=1e-6,
                     gamma_3=0.0,
@@ -480,28 +562,41 @@ def main() -> None:
                     out_ctrl_points_timeopt=lst,
                     **VARIANTS[name],
                 )
-                wall = default_timer() - t0
+                row["wall"] = default_timer() - t0
                 times = [float(s.time) for _, s in lst]
-                row.update(
-                    compute_metrics(
-                        spp_opt, topt, times, dynamics, args.maxiter, args.dt_tol
-                    )
-                )
-                row["wall"] = wall
-                row["status"] = "ok"
-                row["reason"] = ""
+                row.update(time_stats(times, args.maxiter, args.dt_tol))
             except Exception as e:
                 msg = str(e).strip().splitlines()
                 row.update(
                     status="fail", reason=f"{type(e).__name__}: {msg[0] if msg else ''}"
                 )
+            else:
+                try:
+                    row.update(compute_metrics(spp_opt, topt, dynamics))
+                    row["status"] = "ok"
+                    row["reason"] = ""
+                except Exception as e:
+                    msg = str(e).strip().splitlines()
+                    row.update(
+                        status="metric_error",
+                        reason=f"{type(e).__name__}: {msg[0] if msg else ''}",
+                    )
             rows.append(row)
             tqdm.write(fmt_row(row))
 
     print(f"\nDRM planner failures (skipped trials): {n_drm_fail}/{len(pairs)}")
-    summarize(rows, run_names, skipped)
+    summarize([r for r in rows if r["variant"]], run_names, skipped)
 
     if args.csv:
+        rows += [
+            {
+                "trial": "",
+                "variant": n,
+                "status": "skipped",
+                "reason": f"parameter not available: {why}",
+            }
+            for n, why in skipped.items()
+        ]
         keys = sorted({k for r in rows for k in r})
         csv_path = Path(args.csv)
         csv_path.parent.mkdir(parents=True, exist_ok=True)

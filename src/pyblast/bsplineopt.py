@@ -452,6 +452,48 @@ def _unit_func(s: float | np.ndarray[float]) -> np.ndarray[float]:
     return np.ones_like(np.atleast_1d(np.asarray(s, dtype=float)))
 
 
+#: Supported forms of the first-order regularization of the B-Spline path step,
+#: see :class:`CtrlPointOpt`
+_REG_KINDS: tuple[str, ...] = ("exact", "pspline")
+
+
+def _check_reg_kind(reg_kind: Any) -> str:
+    """Validate the form of the first-order regularization.
+
+    :param reg_kind: Form of the regularization, one of :data:`_REG_KINDS`
+    :type reg_kind: Any
+    :raises ValueError: If `reg_kind` is not one of :data:`_REG_KINDS`
+    :return: The validated form
+    :rtype: str
+    """
+    if not isinstance(reg_kind, str) or reg_kind not in _REG_KINDS:
+        msg = f"'reg_kind' must be one of {_REG_KINDS}, got {reg_kind!r}!"
+        raise ValueError(msg)
+    return reg_kind
+
+
+def _check_nonneg_finite(value: Any, name: str) -> float:
+    """Validate a finite, non-negative scalar (e.g. a regularization weight).
+
+    :param value: Scalar to validate
+    :type value: Any
+    :param name: Name of the parameter used in error messages
+    :type name: str
+    :raises ValueError: If `value` is not a finite real scalar >= 0
+    :return: `value` as float
+    :rtype: float
+    """
+    try:
+        out = float(value)
+    except (TypeError, ValueError) as e:
+        msg = f"'{name}' must be a finite real number >= 0, got {value!r}!"
+        raise ValueError(msg) from e
+    if not np.isfinite(out) or out < 0.0:
+        msg = f"'{name}' must be a finite real number >= 0, got {value!r}!"
+        raise ValueError(msg)
+    return out
+
+
 def _kinematic_samples(knot_vector: np.ndarray[float]) -> np.ndarray[float]:
     """All distinct knots in [0, 1] and the midpoints of all knot spans of
     positive length, see :meth:`CtrlPointOpt._get_kinematic_samples`."""
@@ -759,8 +801,19 @@ class CtrlPointOpt:
     :param acc_constr: Reserve rows for joint acceleration constraints, which can
         then be activated by :meth:`update_tsocp`, defaults to False
     :type acc_constr: bool, optional
+    :param reg_kind: Form :math:`R` of the first-order regularization
+        :math:`c\, x^T R x`, which :meth:`update_tsocp` adds to the path energy
+        for `reg_weight` :math:`c > 0`. ``"exact"``: :math:`R = P(1)`, the cost
+        matrix of the constant weight 1, i.e. :math:`c \int_0^1 \|C'(s)\|^2 ds`.
+        ``"pspline"``: :math:`R = \kappa D^T D`, the first-difference penalty
+        :math:`\kappa \sum_i \|P_{i+1} - P_i\|^2` of the control points
+        (Eilers-Marx P-spline), where :math:`\kappa = x_0^T P(1) x_0 / x_0^T D^T D
+        x_0` is fixed by the first successful :meth:`solve` (solution
+        :math:`x_0`), see :attr:`reg_kappa`. Defaults to ``"exact"``
+    :type reg_kind: str, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
+    :raises ValueError: If `reg_kind` is not ``"exact"`` or ``"pspline"``
     """
 
     def __init__(
@@ -776,7 +829,23 @@ class CtrlPointOpt:
         *,
         vel_constr: bool = False,
         acc_constr: bool = False,
+        reg_kind: str = "exact",
     ):
+        # Form of the first-order regularization, fixed for the lifetime of the
+        # object (also kept by update_problem)
+        self._reg_kind: str = _check_reg_kind(reg_kind)
+        # Cost matrix P(1) of the constant weight b(s) = 1 (full, symmetric) and
+        # the first-difference penalty D^T D (only for "pspline", else None), both
+        # rebuilt by every successful setup
+        self._p_unit: csc_matrix
+        self._diff_penalty: csc_matrix | None = None
+        # Data of D^T D in the pattern of P (only for "pspline", else None)
+        self._diff_px: np.ndarray[float] | None = None
+        # Data of the regularization matrix R in the pattern of P. For "exact" it
+        # is set at setup, for "pspline" once kappa is fixed (None before).
+        self._reg_px: np.ndarray[float] | None = None
+        # Scaling kappa of the P-spline penalty (None before it is fixed)
+        self._reg_kappa: float | None = None
         self._knotvector: np.ndarray[float]
         self._mproc: int
         self._waypoints: np.ndarray[float, float]
@@ -816,6 +885,47 @@ class CtrlPointOpt:
             vel_constr=vel_constr,
             acc_constr=acc_constr,
         )
+
+    @property
+    def reg_kind(self) -> str:
+        """Form of the first-order regularization (``"exact"`` or ``"pspline"``)
+
+        :rtype: str
+        """
+        return self._reg_kind
+
+    @property
+    def reg_kappa(self) -> float | None:
+        r"""Scaling :math:`\kappa = x_0^T P(1) x_0 / x_0^T D^T D x_0` of the
+        P-spline penalty :math:`\kappa D^T D`, where :math:`x_0` is the solution of
+        the first successful :meth:`solve` after the last (re)setup of the problem.
+
+        It is 1 if :math:`x_0^T D^T D x_0` is not positive (all control points
+        equal) and None before the first successful :meth:`solve`, after
+        :meth:`update_problem` and always for `reg_kind` ``"exact"``.
+
+        :rtype: float | None
+        """
+        return self._reg_kappa
+
+    def _compute_reg_kappa(self, x: np.ndarray[float]) -> float:
+        r"""Scaling :math:`\kappa = x^T P(1) x / x^T D^T D x` of the P-spline
+        penalty, such that both forms of the regularization have the same value at
+        `x`; 1 if :math:`x^T D^T D x` is not positive.
+
+        :param x: Control points (flat)
+        :type x: np.ndarray[float]
+        :return: :math:`\kappa`
+        :rtype: float
+        """
+        if self._diff_penalty is None:
+            msg = "The P-spline penalty is only available for reg_kind='pspline'!"
+            raise RuntimeError(msg)
+        num = float(x @ (self._p_unit @ x))
+        den = float(x @ (self._diff_penalty @ x))
+        if not den > 0.0:
+            return 1.0
+        return num / den
 
     @property
     def _vel_rows(self) -> slice | None:
@@ -873,6 +983,22 @@ class CtrlPointOpt:
         return (m1 + m3 - (m2 + m2.T)).tocsc()
 
     def _get_diff_penalty_matrix(self, n: int, m: int) -> spmatrix:
+        r"""Get the first-difference penalty matrix :math:`D^T D` of the control
+        points (Eilers-Marx P-spline penalty of order 1).
+
+        For control points :math:`P_0, \dots, P_{n-1} \in \mathbb{R}^m`, stacked
+        control-point-major into :math:`x` (raveled in C order), the
+        difference operator :math:`D \in \mathbb{R}^{(n-1)m \times nm}` gives
+        :math:`(D x)_i = P_{i+1} - P_i`, hence
+        :math:`x^T D^T D x = \sum_{i=0}^{n-2} \|P_{i+1} - P_i\|^2`.
+
+        :param n: Number of control points
+        :type n: int
+        :param m: Dimension of the control points
+        :type m: int
+        :return: Symmetric PSD matrix :math:`D^T D` of shape [n m, n m]
+        :rtype: spmatrix
+        """
         mat_a = -eye((n - 1) * m, n * m, k=0, format="csc")
         mat_b = eye((n - 1) * m, n * m, k=m, format="csc")
         res = mat_a + mat_b
@@ -982,6 +1108,12 @@ class CtrlPointOpt:
         of :meth:`_get_kinematic_samples` and set inactive (:math:`l = -\infty`,
         :math:`u = \infty`). They are activated by :meth:`update_tsocp`, which only
         updates the values of the OSQP problem set up here.
+
+        The form of the first-order regularization (`reg_kind` of the constructor)
+        is kept. Its matrices are rebuilt for the new knots and :attr:`reg_kappa`
+        is reset to None, i.e. it is fixed again by the next successful
+        :meth:`solve`. On failure, the previous problem (including the
+        regularization and :attr:`reg_kappa`) is kept.
 
         :param degree: Polynomial degree of B-Spline basis functions
         :type degree: int
@@ -1146,6 +1278,12 @@ class CtrlPointOpt:
           only depend on the knots. They are computed once here, see
           :func:`_get_kinematic_matrices`. All kinematic rows are inactive.
 
+        The matrices of the first-order regularization, :math:`P(1)` (from
+        :math:`Y_1`) and, for `reg_kind` ``"pspline"``, :math:`D^T D`, are
+        computed here as well, together with their data in the pattern of `P`.
+        :math:`\kappa` (:attr:`reg_kappa`) is reset, i.e. fixed again by the next
+        successful :meth:`solve`.
+
         The problem is built from the arguments only. The attributes of the object
         are replaced only after the setup of OSQP succeeded, i.e. on failure the
         object keeps the previous problem.
@@ -1191,6 +1329,16 @@ class CtrlPointOpt:
         p_pattern.sum_duplicates()
         p_keys = _csc_pattern_keys(p_pattern)
         px = _p_data(pmat, p_keys)
+        # Regularization matrices. P(1) = D^T Y_1 D and D^T D = D^T I D lie within
+        # the pattern, since |D|^T |Y_1| |D| has no cancellations and the diagonal
+        # of Y_1 is positive; _p_data raises otherwise.
+        p_unit = csc_matrix(self._get_p_matrix(ymat_unit, dim))
+        p_unit_px = _p_data(p_unit, p_keys)
+        diff_penalty: csc_matrix | None = None
+        diff_px: np.ndarray[float] | None = None
+        if self._reg_kind == "pspline":
+            diff_penalty = csc_matrix(self._get_diff_penalty_matrix(nctrl, dim))
+            diff_px = _p_data(diff_penalty, p_keys)
 
         # Constraint matrix A
         samples = _kinematic_samples(knotvector)
@@ -1269,6 +1417,13 @@ class CtrlPointOpt:
         self._osqp_settings = osqp_settings
         self._p_pattern = p_pattern
         self._p_keys = p_keys
+        # The regularization belongs to the new problem: kappa is fixed again by
+        # the next successful solve.
+        self._p_unit = p_unit
+        self._diff_penalty = diff_penalty
+        self._diff_px = diff_px
+        self._reg_kappa = None
+        self._reg_px = p_unit_px if self._reg_kind == "exact" else None
         self._a_pattern = a_pattern
         self._a_base = a_base
         self._kin_samples = samples
@@ -1320,13 +1475,25 @@ class CtrlPointOpt:
         )
 
     def solve(self) -> Any:
-        """Solve the optimization problem
+        r"""Solve the optimization problem
+
+        For `reg_kind` ``"pspline"``, the first successful solve after the
+        (re)setup of the problem fixes :math:`\kappa` (:attr:`reg_kappa`) from its
+        solution. Later solves do not change it.
+
+        :raises OSQPException: If OSQP does not solve the problem
         :rtype: Any
         """
 
         res = self._problem.solve(raise_error=True)
         self._x0 = res.x
         self._y0 = res.y
+        if self._reg_kind == "pspline" and self._reg_kappa is None:
+            if self._diff_px is None:
+                msg = "The P-spline penalty was not built at setup!"
+                raise RuntimeError(msg)
+            self._reg_kappa = self._compute_reg_kappa(res.x)
+            self._reg_px = self._reg_kappa * self._diff_px
         return res
 
     def _check_bounds(
@@ -1391,6 +1558,7 @@ class CtrlPointOpt:
         qd_u: np.ndarray[float] | None = None,
         qdd_l: np.ndarray[float] | None = None,
         qdd_u: np.ndarray[float] | None = None,
+        reg_weight: float = 0.0,
     ) -> CtrlPointOpt:
         r"""Update path velocity profile b(s) and the kinematic constraints
 
@@ -1410,6 +1578,14 @@ class CtrlPointOpt:
         nodes of a :class:`TimeOptTrajectory`). It is exact if :math:`b(s)` is
         piecewise linear between these breakpoints.
 
+        For `reg_weight` :math:`c > 0`, the first-order regularization
+        :math:`c\, x^T R x` is added to the cost (form `reg_kind` of the
+        constructor): ``"exact"`` adds :math:`c \int_0^1 \|C'(s)\|^2 ds`, i.e. the
+        cost becomes :math:`\int \|C'(s)\|^2 (b(s) + c) ds`; ``"pspline"`` adds
+        :math:`c \kappa \sum_i \|P_{i+1} - P_i\|^2` with :math:`\kappa` from
+        :attr:`reg_kappa`, hence it requires a previous successful :meth:`solve`.
+        For :math:`c = 0`, the cost is exactly the path energy (no addition).
+
         Only the values of the OSQP problem (`P`, `A`, `l`, `u`) are updated, the
         problem is not set up again. Primal and dual warm starts are kept.
 
@@ -1423,6 +1599,12 @@ class CtrlPointOpt:
         :type qdd_l: np.ndarray[float] | None
         :param qdd_u: Upper bound for acceleration profile
         :type qdd_u: np.ndarray[float] | None
+        :param reg_weight: Weight :math:`c \ge 0` of the first-order
+            regularization, defaults to 0.0 (disabled)
+        :type reg_weight: float, optional
+        :raises ValueError: If `reg_weight` is negative or not finite
+        :raises RuntimeError: If `reg_weight` > 0 for `reg_kind` ``"pspline"``
+            before :math:`\kappa` was fixed by a successful :meth:`solve`
         :raises ValueError: If the numerical approximation error during the integration is too high
         :raises ValueError: If bounds are given for a constraint type, whose rows were
             not reserved at construction
@@ -1435,6 +1617,14 @@ class CtrlPointOpt:
         :return: Reference to the CtrlPointOpt object
         :rtype: CtrlPointOpt
         """
+        reg_weight = _check_nonneg_finite(reg_weight, "reg_weight")
+        reg_px = self._reg_px
+        if reg_weight > 0.0 and reg_px is None:
+            msg = (
+                "reg_kind='pspline' requires a successful solve() before "
+                "update_tsocp(..., reg_weight > 0), which fixes the scaling kappa!"
+            )
+            raise RuntimeError(msg)
         vel_bounds = self._check_bounds(
             qd_l, qd_u, self._vel_rows, "velocity", "vel_constr"
         )
@@ -1452,6 +1642,10 @@ class CtrlPointOpt:
             breakpoints=_trajectory_breakpoints(tsocp),
         )
         px = self._get_p_data(self._get_p_matrix(ymat, ctrldim))
+        if reg_px is not None and reg_weight > 0.0:
+            # P(b + c) = P(b) + c P(1) ("exact") or P(b) + c kappa D^T D
+            # ("pspline"); for c = 0 the data is left untouched.
+            px = px + reg_weight * reg_px
         ax = self._get_a_data(
             tsocp, vel=vel_bounds is not None, acc=acc_bounds is not None
         )
@@ -1515,8 +1709,19 @@ class CtrlPointBSpline(CtrlPointOpt):
     :param acc_constr: Reserve rows for joint acceleration constraints, which can
         then be activated by :meth:`update_tsocp`, defaults to False
     :type acc_constr: bool, optional
+    :param reg_kind: Form :math:`R` of the first-order regularization
+        :math:`c\, x^T R x`, which :meth:`update_tsocp` adds to the path energy
+        for `reg_weight` :math:`c > 0`. ``"exact"``: :math:`R = P(1)`, the cost
+        matrix of the constant weight 1, i.e. :math:`c \int_0^1 \|C'(s)\|^2 ds`.
+        ``"pspline"``: :math:`R = \kappa D^T D`, the first-difference penalty
+        :math:`\kappa \sum_i \|P_{i+1} - P_i\|^2` of the control points
+        (Eilers-Marx P-spline), where :math:`\kappa = x_0^T P(1) x_0 / x_0^T D^T D
+        x_0` is fixed by the first successful :meth:`solve` (solution
+        :math:`x_0`), see :attr:`reg_kappa`. Defaults to ``"exact"``
+    :type reg_kind: str, optional
     :raises ValueError: If number of line segments doesn't match number of safe convex sets
     :raises ValueError: If numerical approximation error is too high
+    :raises ValueError: If `reg_kind` is not ``"exact"`` or ``"pspline"``
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

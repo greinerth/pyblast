@@ -7,11 +7,17 @@ from typing import Any
 import cvxpy as cp
 import numpy as np
 from osqp import OSQPException
+from scipy.integrate import trapezoid
 from scipy.interpolate import BSpline
 
 from .basedynamics import BaseDynamics
 from .basetrajectory import BaseTrajectory
-from .bsplineopt import BSplineTrajectory, CtrlPointBSpline
+from .bsplineopt import (
+    BSplineTrajectory,
+    CtrlPointBSpline,
+    _check_nonneg_finite,
+    _check_reg_kind,
+)
 from .socp import (
     TimeOptTrajectory,
     TimeSOCP,
@@ -181,7 +187,6 @@ class BLAST:
         gamma_3: float = 0.0,
         gamma_4: float = 0.0,
         # gamma_0_scale: float = 2.0,
-        # lambda_smooth: float = 1e-6,
         sdot_start: float = 0.0,
         sdot_final: float = 0.0,
         sdot_max: float = 1.0,
@@ -191,6 +196,8 @@ class BLAST:
         acc_constr: bool = False,
         aligned_grid: bool = True,
         end_refinement: int = 4,
+        reg_eps: float = 0.0,
+        reg_kind: str = "exact",
         **socp_solver: Any,
     ) -> tuple[CtrlPointBSpline, TimeSOCP]:
         r"""Execute BLAST solve procedure
@@ -243,8 +250,6 @@ class BLAST:
             usually has more segments than the uniform grid for the same
             `k_collocation`). Defaults to 0.0
         :type gamma_4: float, optional
-        :param lambda_smooth: Smoothing penalty for B-Spline, defaults to 1e-6
-        :type lambda_smooth: float, optional
         :param sdot_start: Initial velocity of time optimal path, defaults to 0.0
         :type sdot_start: float, optional
         :param sdot_final: Final velocity of time optimal path, defaults to 0.0
@@ -276,6 +281,26 @@ class BLAST:
             the aligned grid (integer >= 1, validated in both modes but only used
             with `aligned_grid=True`), defaults to 4
         :type end_refinement: int, optional
+        :param reg_eps: Dimensionless weight :math:`\varepsilon \ge 0` of the
+            first-order regularization of the B-Spline step. The path energy
+            :math:`\int_0^1 \|C'(s)\|^2 b(s) ds` puts no weight where
+            :math:`b(s) = 0` (at rest, typically at :math:`s = 0` and
+            :math:`s = 1`), so the parameterization may stretch there over the
+            iterations. In every iteration, :math:`c\, x^T R x` with
+            :math:`c = \varepsilon \int_0^1 \max(b(s), 0) ds` (trapezoidal rule
+            on the grid of the latest SOCP) is added to the cost, see
+            :meth:`CtrlPointBSpline.update_tsocp`. 0 disables the term (results
+            are identical to the unregularized method), defaults to 0.0
+        :type reg_eps: float, optional
+        :param reg_kind: Form :math:`R` of the regularization, see
+            :class:`CtrlPointBSpline`. ``"exact"``: :math:`c \int_0^1
+            \|C'(s)\|^2 ds`, i.e. the weight :math:`b(s)` becomes
+            :math:`b(s) + c`. ``"pspline"``: :math:`c \kappa \sum_i \|P_{i+1} -
+            P_i\|^2` (first differences of the control points), where
+            :math:`\kappa` matches both forms on the path of the initial B-Spline
+            step. The P-spline form needs a larger `reg_eps` for a similar effect
+            (about 5 times in 2D tests). Defaults to ``"exact"``
+        :type reg_kind: str, optional
         :param socp_solver: Additional parameters for the SOCP solver, defaults to None
         :type socp_solver: Any, optional
         :return: Latest CtrlPointBSpline and TimeSOCP objects
@@ -283,6 +308,8 @@ class BLAST:
         :raises ValueError: If `vel_constr` is True and no velocity bounds were given
         :raises ValueError: If `k_collocation` is not an integer (bool and float are
             rejected) or is 0, or if `end_refinement` is not an integer >= 1
+        :raises ValueError: If `reg_eps` is negative or not finite, or if
+            `reg_kind` is not ``"exact"`` or ``"pspline"``
         """
         if vel_constr and (self._qd_l is None or self._qd_u is None):
             msg = "'vel_constr=True' requires velocity bounds 'qd_l' and 'qd_u'!"
@@ -292,6 +319,8 @@ class BLAST:
             msg = "'k_collocation' must not be 0!"
             raise ValueError(msg)
         end_refinement = _check_end_refinement(end_refinement)
+        reg_eps = _check_nonneg_finite(reg_eps, "reg_eps")
+        reg_kind = _check_reg_kind(reg_kind)
         self._iter = 0
         time_threshold = abs(time_threshold)
         dummy = _DummyTrajectory(sdot_max)
@@ -302,10 +331,10 @@ class BLAST:
             dummy,
             mproc=mproc,
             # eps=eps,
-            # lamb=lambda_smooth,
             osqp_settings=osqp_settings,
             vel_constr=vel_constr,
             acc_constr=acc_constr,
+            reg_kind=reg_kind,
         )
         try:
             ctrlpointopt.solve()
@@ -376,12 +405,20 @@ class BLAST:
             if self._err < time_threshold:
                 break
 
+            # c = eps * int_0^1 b ds of the latest SOCP (exact for the piecewise
+            # linear b); skipped for eps = 0 to keep the unregularized cost.
+            reg_weight = 0.0
+            if reg_eps > 0.0:
+                reg_weight = reg_eps * float(
+                    trapezoid(np.maximum(timeopt.b, 0.0), timeopt.s)
+                )
             ctrlpointopt.update_tsocp(
-                timeopttraj,  # gamma=gamma, lamb=lambda_smooth
+                timeopttraj,  # gamma=gamma
                 qd_l=self._qd_l if vel_constr else None,
                 qd_u=self._qd_u if vel_constr else None,
                 qdd_l=self._qdd_l if acc_constr else None,
                 qdd_u=self._qdd_u if acc_constr else None,
+                reg_weight=reg_weight,
             )
             try:
                 ctrlpointopt.solve()

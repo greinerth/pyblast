@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import osqp
 import pytest
-from scipy.integrate import quad_vec
+from scipy.integrate import quad, quad_vec
 from scipy.interpolate import BSpline
 from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
 from scipy.spatial import ConvexHull
@@ -16,6 +17,7 @@ from pyblast import bsplineopt
 from pyblast.basetrajectory import BaseTrajectory
 from pyblast.blast import _DummyTrajectory
 from pyblast.bsplineopt import (
+    _REG_KINDS,
     BSplineTrajectory,
     CtrlPointBSpline,
     CtrlPointOpt,
@@ -693,7 +695,9 @@ _KIN_CASES = [
 
 def _bounds(
     vmax: np.ndarray, amax: np.ndarray, fvel: float | None, facc: float | None
-) -> dict[str, np.ndarray | None]:
+) -> dict[str, Any]:
+    # Any: the dict is passed as **kwargs to update_tsocp, which also has the
+    # float parameter reg_weight
     qd_u = None if fvel is None else fvel * vmax
     qdd_u = None if facc is None else facc * amax
     return {
@@ -1422,3 +1426,286 @@ def test_xi_matrix_breakpoints_multiprocessing() -> None:
 def test_xi_matrix_invalid_breakpoints(knotvector: np.ndarray, bad: np.ndarray) -> None:
     with pytest.raises(ValueError, match="Breakpoints"):
         get_xi_matrix(knotvector, 3, _bfunc, mproc=1, breakpoints=bad)
+
+
+# --- First-order regularization of the B-spline path step ---------------------
+
+
+def _reg_opt(
+    reg_kind: str, degree: int = 3, dim: int = 2, npolys: int = 3
+) -> CtrlPointBSpline:
+    """Unsolved B-spline problem on a chain of boxes"""
+    waypoints, cvx_sets = _box_chain(dim, npolys)
+    return CtrlPointBSpline(
+        degree,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+        reg_kind=reg_kind,
+    )
+
+
+def _reg_time_scaling() -> TimeOptTrajectory:
+    """Piecewise linear b with b(0) = b(1) = 0 on a non-uniform grid"""
+    grid = np.unique(np.concatenate([np.linspace(0.0, 1.0, 23), [0.013, 0.977]]))
+    b = 0.05 * np.sin(np.pi * grid) ** 2 * (1.0 + 0.3 * grid)
+    b[0] = b[-1] = 0.0
+    return TimeOptTrajectory(b, np.diff(b) / (2.0 * np.diff(grid)), grid)
+
+
+def _unit_energy_quad(knots: np.ndarray, degree: int, ctrl: np.ndarray) -> float:
+    r"""Reference :math:`\int_0^1 \|C'(s)\|^2 ds` with scipy `quad` per knot span"""
+    dspline = BSpline(knots, ctrl, degree).derivative(1)
+    edges = np.unique(knots)
+    total = 0.0
+    for lo, hi in pairwise(edges):
+        val, _ = quad(
+            lambda s: float(np.sum(dspline(s) ** 2)),
+            lo,
+            hi,
+            epsabs=0.0,
+            epsrel=1e-13,
+            limit=200,
+        )
+        total += val
+    return total
+
+
+def _diff_sum(x: np.ndarray, dim: int) -> float:
+    """Sum of the squared first differences of the control points"""
+    ctrl = np.reshape(x, (-1, dim))
+    return float(np.sum(np.diff(ctrl, axis=0) ** 2))
+
+
+def _plain_px(opt: CtrlPointBSpline, traj: BaseTrajectory, offset: float = 0.0):
+    """Data of P(b + offset) for OSQP, computed without `update_tsocp`"""
+    dim = opt.control_points.shape[1]
+    ymat = get_y_matrix(
+        opt.get_b_spline().t,
+        opt._degree,  # pylint: disable=protected-access
+        dim,
+        lambda s: traj.evaluate(s) + offset,
+        mproc=1,
+        breakpoints=traj.breakpoints,
+    )
+    return opt._get_p_data(opt._get_p_matrix(ymat, dim))  # pylint: disable=protected-access
+
+
+def _capture_px(monkeypatch: pytest.MonkeyPatch) -> list[np.ndarray]:
+    """Record the `Px` handed to `OSQP.update`"""
+    captured: list[np.ndarray] = []
+    update = osqp.OSQP.update
+
+    def spy_update(self, **kwargs):
+        captured.append(np.array(kwargs["Px"], copy=True))
+        return update(self, **kwargs)
+
+    monkeypatch.setattr(osqp.OSQP, "update", spy_update)
+    return captured
+
+
+def _as_upper(opt: CtrlPointBSpline, data: np.ndarray) -> np.ndarray:
+    """Dense upper triangle of P given by its data in the pattern stored by OSQP"""
+    pattern = opt._p_pattern  # pylint: disable=protected-access
+    return csc_matrix((data, pattern.indices, pattern.indptr), pattern.shape).toarray()
+
+
+@pytest.mark.parametrize("bad", ["foo", "Exact", None, 1])
+def test_reg_kind_invalid(bad: Any) -> None:
+    with pytest.raises(ValueError, match="reg_kind"):
+        _reg_opt(bad)
+
+
+@pytest.mark.parametrize("reg_kind", _REG_KINDS)
+def test_reg_kind_property(reg_kind: str) -> None:
+    opt = _reg_opt(reg_kind)
+    assert opt.reg_kind == reg_kind
+    assert opt.reg_kappa is None
+
+
+@pytest.mark.parametrize("bad", [-1.0, -1e-300, np.nan, np.inf, -np.inf, "abc", None])
+def test_update_tsocp_reg_weight_invalid(
+    bad: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid weights are rejected before OSQP is updated"""
+    opt = _reg_opt("exact")
+    opt.solve()
+    captured = _capture_px(monkeypatch)
+    with pytest.raises(ValueError, match="reg_weight"):
+        opt.update_tsocp(_reg_time_scaling(), reg_weight=bad)
+    assert captured == []
+
+
+@pytest.mark.parametrize(("degree", "dim"), [(2, 1), (3, 2), (4, 3), (5, 2)])
+def test_reg_unit_matrix_brute_force(degree: int, dim: int) -> None:
+    """x^T P(1) x is int ||C'||^2 ds and its OSQP data represents P(1) exactly"""
+    opt = _reg_opt("exact", degree, dim, 3)
+    knots = opt.get_b_spline().t
+    p_unit = opt._p_unit  # pylint: disable=protected-access
+    rng = np.random.default_rng(7)
+    for _ in range(5):
+        ctrl = rng.normal(size=(knots.shape[0] - degree - 1, dim))
+        x = ctrl.ravel()
+        ref = _unit_energy_quad(knots, degree, ctrl)
+        assert abs(float(x @ (p_unit @ x)) - ref) <= 1e-8 * abs(ref)
+    # P(1) lies within the stored pattern, no entry is lost
+    np.testing.assert_array_equal(
+        _as_upper(opt, opt._reg_px),  # pylint: disable=protected-access
+        np.triu(p_unit.toarray()),
+    )
+
+
+@pytest.mark.parametrize(("degree", "dim"), [(2, 1), (3, 2), (4, 3), (5, 2)])
+def test_reg_diff_penalty(degree: int, dim: int) -> None:
+    """x^T D^T D x is the sum of squared differences of the control points and
+    its OSQP data represents D^T D exactly"""
+    opt = _reg_opt("pspline", degree, dim, 3)
+    dtd = opt._diff_penalty  # pylint: disable=protected-access
+    assert dtd is not None
+    n = opt.get_b_spline().t.shape[0] - degree - 1
+    assert dtd.shape == (n * dim, n * dim)
+    rng = np.random.default_rng(3)
+    for _ in range(5):
+        x = rng.normal(size=n * dim)
+        ref = _diff_sum(x, dim)
+        assert abs(float(x @ (dtd @ x)) - ref) <= 1e-12 * abs(ref)
+    np.testing.assert_array_equal(
+        _as_upper(opt, opt._diff_px),  # pylint: disable=protected-access
+        np.triu(dtd.toarray()),
+    )
+    # the exact form does not build the P-spline penalty
+    assert _reg_opt("exact", degree, dim, 3)._diff_penalty is None  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize("reg_kind", _REG_KINDS)
+def test_update_tsocp_reg_weight_zero_bitwise(
+    reg_kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reg_weight = 0 (and the default) hands exactly P(b) to OSQP"""
+    opt = _reg_opt(reg_kind)
+    traj = _reg_time_scaling()
+    # before the first solve (kappa not fixed yet) and after it
+    for solved in (False, True):
+        if solved:
+            opt.solve()
+        expected = _plain_px(opt, traj)
+        captured = _capture_px(monkeypatch)
+        opt.update_tsocp(traj)
+        opt.update_tsocp(traj, reg_weight=0.0)
+        opt.update_tsocp(traj, reg_weight=0)
+        assert len(captured) == 3
+        for px in captured:
+            np.testing.assert_array_equal(px, expected)
+
+
+@pytest.mark.parametrize("reg_kind", _REG_KINDS)
+def test_update_tsocp_reg_weight_adds_r(
+    reg_kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For c > 0, OSQP gets P(b) + c R; kappa is fixed by the first solve"""
+    degree, dim = 3, 2
+    opt = _reg_opt(reg_kind, degree, dim)
+    knots = opt.get_b_spline().t
+    x0 = np.array(opt.solve().x, copy=True)
+    n = knots.shape[0] - degree - 1
+    # references independent of the regularization code
+    p_unit = opt._get_p_matrix(  # pylint: disable=protected-access
+        get_y_matrix(
+            knots, degree, dim, lambda s: np.ones_like(np.atleast_1d(s)), mproc=1
+        ),
+        dim,
+    )
+    diff = kron(
+        eye(n - 1, n, k=1, format="csc") - eye(n - 1, n, format="csc"),
+        eye(dim),
+        format="csc",
+    )
+    if reg_kind == "exact":
+        assert opt.reg_kappa is None
+        r_mat = p_unit
+    else:
+        kappa = _unit_energy_quad(knots, degree, x0.reshape(-1, dim)) / _diff_sum(
+            x0, dim
+        )
+        assert opt.reg_kappa is not None
+        assert abs(opt.reg_kappa - kappa) <= 1e-8 * kappa
+        r_mat = opt.reg_kappa * (diff.T @ diff)
+
+    traj = _reg_time_scaling()
+    c = 0.37
+    px_b = _plain_px(opt, traj)
+    expected = px_b + c * opt._get_p_data(r_mat)  # pylint: disable=protected-access
+    captured = _capture_px(monkeypatch)
+    opt.update_tsocp(traj, reg_weight=c)
+    scale = np.max(np.abs(expected))
+    np.testing.assert_allclose(captured[-1], expected, rtol=0, atol=1e-13 * scale)
+    assert np.max(np.abs(captured[-1] - px_b)) > 1e-3 * scale
+    if reg_kind == "exact":
+        # P is linear in the weight: P(b) + c P(1) = P(b + c)
+        np.testing.assert_allclose(
+            captured[-1], _plain_px(opt, traj, c), rtol=0, atol=1e-12 * scale
+        )
+
+    # later solves do not change kappa (nor the regularization)
+    kappa_first = opt.reg_kappa
+    for _ in range(2):
+        opt.solve()
+        assert opt.reg_kappa == kappa_first
+        opt.update_tsocp(traj, reg_weight=c)
+        np.testing.assert_array_equal(captured[-1], captured[0])
+
+
+def test_update_tsocp_pspline_requires_solve() -> None:
+    """kappa is unknown before the first solve"""
+    opt = _reg_opt("pspline")
+    with pytest.raises(RuntimeError, match="kappa"):
+        opt.update_tsocp(_reg_time_scaling(), reg_weight=0.1)
+    # the weight 0 does not need kappa
+    opt.update_tsocp(_reg_time_scaling(), reg_weight=0.0)
+    opt.solve()
+    opt.update_tsocp(_reg_time_scaling(), reg_weight=0.1)
+    assert opt.solve().info.status == "solved"
+
+
+def test_reg_kappa_degenerate() -> None:
+    """kappa = 1 if all control points are equal"""
+    opt = _reg_opt("pspline")
+    n = opt.get_b_spline().t.shape[0] - 3 - 1
+    x = np.tile([0.3, -0.2], n)
+    assert opt._compute_reg_kappa(x) == 1.0  # pylint: disable=protected-access
+
+
+@pytest.mark.parametrize("reg_kind", _REG_KINDS)
+def test_update_problem_resets_reg(reg_kind: str) -> None:
+    """update_problem rebuilds the regularization for the new size and resets
+    kappa, which the next solve fixes again"""
+    opt = _reg_opt(reg_kind, 3, 2, 2)
+    opt.solve()
+    traj = _reg_time_scaling()
+    waypoints, cvx_sets = _box_chain(2, 4)
+    opt.update_problem(
+        3,
+        cvx_sets,
+        waypoints,
+        _DummyTrajectory(0.1),
+        mproc=1,
+        osqp_settings=_OSQP_TIGHT,
+    )
+    assert opt.reg_kind == reg_kind
+    kappa_reset = opt.reg_kappa
+    assert kappa_reset is None
+    knots = opt.get_b_spline().t
+    n = knots.shape[0] - 3 - 1
+    assert opt._p_unit.shape == (2 * n, 2 * n)  # pylint: disable=protected-access
+    if reg_kind == "pspline":
+        with pytest.raises(RuntimeError, match="kappa"):
+            opt.update_tsocp(traj, reg_weight=0.1)
+    x0 = np.array(opt.solve().x, copy=True)
+    if reg_kind == "pspline":
+        kappa = _unit_energy_quad(knots, 3, x0.reshape(-1, 2)) / _diff_sum(x0, 2)
+        assert opt.reg_kappa is not None
+        assert abs(opt.reg_kappa - kappa) <= 1e-8 * kappa
+    opt.update_tsocp(traj, reg_weight=0.1)
+    assert opt.solve().info.status == "solved"

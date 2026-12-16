@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cache
 from typing import Any
 
 import numpy as np
@@ -500,3 +501,145 @@ def test_blast_update_tsocp_gets_grid(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_blast_invalid_grid_parameters(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match=r"end_refinement|k_collocation"):
         _solve_grid(**kwargs)
+
+
+# --- First-order regularization of the B-spline path step ---------------------
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"reg_eps": -1.0},
+        {"reg_eps": np.nan},
+        {"reg_eps": np.inf},
+        {"reg_eps": "abc"},
+        {"reg_kind": "foo"},
+        {"reg_kind": None},
+    ],
+)
+def test_blast_invalid_reg(
+    kwargs: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid regularization parameters fail before any optimisation"""
+    constructed: list[int] = []
+    orig_init = CtrlPointBSpline.__init__
+
+    def init_spy(self: Any, *args: Any, **kw: Any) -> None:
+        constructed.append(1)
+        orig_init(self, *args, **kw)
+
+    monkeypatch.setattr(CtrlPointBSpline, "__init__", init_spy)
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _problem_2d()
+    blast = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u)
+    with pytest.raises(ValueError, match="reg_"):
+        blast.solve(3, cvx_sets, waypoints, mproc=1, **kwargs)
+    assert not constructed
+
+
+def _trapezoid_b(tsocp: Any) -> float:
+    """int_0^1 max(b, 0) ds with the trapezoidal rule on the grid nodes"""
+    s = tsocp.breakpoints
+    b = np.maximum(tsocp.evaluate(s), 0.0)
+    return float(np.sum(0.5 * (b[1:] + b[:-1]) * np.diff(s)))
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_reg_default_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """By default the regularization is disabled in every iteration"""
+    inits, updates, _, _ = _solve_spied(monkeypatch, with_qd=False)
+    assert inits[0]["reg_kind"] == "exact"
+    assert len(updates) >= 2
+    for _, kw in updates:
+        assert kw["reg_weight"] == 0.0
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize("reg_kind", ["exact", "pspline"])
+def test_blast_reg_forwarded(reg_kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kind reaches the constructor and c = eps int b ds of the latest SOCP
+    reaches every `update_tsocp`"""
+    eps = 0.7
+    inits, updates, _, _ = _solve_spied(
+        monkeypatch, with_qd=False, reg_eps=eps, reg_kind=reg_kind
+    )
+    assert inits[0]["reg_kind"] == reg_kind
+    assert len(updates) >= 2
+    for tsocp, kw in updates:
+        ref = eps * _trapezoid_b(tsocp)
+        assert ref > 0.0
+        assert kw["reg_weight"] == pytest.approx(ref, rel=1e-12)
+
+
+def _particle_problem() -> tuple[Any, ...]:
+    """Dynamics, bounds, safe sets and waypoints of experiments/2d/particle_blast.py"""
+    waypoints = np.array(
+        [[0.1, 1.0], [3.0, 1.5], [3.0, 3.5], [0.5, 4.5], [0.5, 6.5], [3.9, 6.5]]
+    )
+    boxes = [
+        [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]],
+        [[2.0, 1.0], [4.0, 1.0], [4.0, 4.0], [2.0, 4.0]],
+        [[0.0, 3.0], [4.0, 3.0], [4.0, 5.0], [0.0, 5.0]],
+        [[0.0, 4.0], [1.0, 4.0], [0.0, 7.0], [1.0, 7.0]],
+        [[0.0, 6.0], [4.0, 6.0], [0.0, 7.0], [4.0, 7.0]],
+    ]
+    cvx_sets = [ConvexHull(np.array(box)).equations for box in boxes]
+    mass, accmax = 5.0, 10.0
+    qdd_u = np.ones(2) * accmax
+    tau_u = qdd_u * mass
+    return Particle2D(mass=mass), -qdd_u, qdd_u, -tau_u, tau_u, cvx_sets, waypoints
+
+
+@cache
+def _particle_run(**kwargs: Any) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+    """Control points, b, time and ||C'(0)||, ||C'(1)|| after 5 BLAST iterations"""
+    dyn, qdd_l, qdd_u, tau_l, tau_u, cvx_sets, waypoints = _particle_problem()
+    opt, socp = BLAST(dyn, qdd_l, qdd_u, tau_l, tau_u).solve(
+        4,
+        cvx_sets,
+        waypoints,
+        mproc=1,
+        maxiter=5,
+        time_threshold=0.0,
+        k_collocation=128,
+        sdot_max=0.125,
+        solver="CLARABEL",
+        **kwargs,
+    )
+    dspline = opt.get_b_spline().derivative(1)
+    return (
+        opt.control_points,
+        np.array(socp.b, copy=True),
+        float(socp.time),
+        float(np.linalg.norm(dspline(0.0))),
+        float(np.linalg.norm(dspline(1.0))),
+    )
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"reg_eps": 0.0}, {"reg_eps": 0.0, "reg_kind": "pspline"}],
+    ids=["exact", "pspline"],
+)
+def test_blast_reg_eps_zero_bitwise(kwargs: dict[str, Any]) -> None:
+    """reg_eps = 0 gives exactly the unregularized results for both kinds"""
+    ref = _particle_run()
+    res = _particle_run(**kwargs)
+    np.testing.assert_array_equal(res[0], ref[0])
+    np.testing.assert_array_equal(res[1], ref[1])
+    assert res[2:] == ref[2:]
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"reg_eps": 1.0}, {"reg_eps": 5.0, "reg_kind": "pspline"}],
+    ids=["exact", "pspline"],
+)
+def test_blast_reg_limits_end_stretching(kwargs: dict[str, Any]) -> None:
+    """Without regularization ||C'|| grows at the ends, where b = 0; the
+    regularization keeps it smaller at both ends"""
+    _, _, _, d0_ref, d1_ref = _particle_run(reg_eps=0.0)
+    _, _, _, d0, d1 = _particle_run(**kwargs)
+    assert d0 < d0_ref
+    assert d1 < d1_ref

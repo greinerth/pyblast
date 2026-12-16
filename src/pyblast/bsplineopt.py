@@ -479,15 +479,17 @@ def _check_nonneg_finite(value: Any, name: str) -> float:
     :type value: Any
     :param name: Name of the parameter used in error messages
     :type name: str
-    :raises ValueError: If `value` is not a finite real scalar >= 0
+    :raises ValueError: If `value` is not a finite real scalar >= 0 (bool, str,
+        complex and array inputs are rejected)
     :return: `value` as float
     :rtype: float
     """
-    try:
-        out = float(value)
-    except (TypeError, ValueError) as e:
+    is_bool = isinstance(value, (bool, np.bool_))
+    is_real = isinstance(value, (int, float, np.integer, np.floating))
+    if is_bool or not is_real:
         msg = f"'{name}' must be a finite real number >= 0, got {value!r}!"
-        raise ValueError(msg) from e
+        raise ValueError(msg)
+    out = float(value)
     if not np.isfinite(out) or out < 0.0:
         msg = f"'{name}' must be a finite real number >= 0, got {value!r}!"
         raise ValueError(msg)
@@ -1325,13 +1327,18 @@ class CtrlPointOpt:
             eye((nctrl - 1) * dim, nvars, k=dim, format="csc")
             - eye((nctrl - 1) * dim, nvars, format="csc")
         )
-        p_pattern = triu(diffop.T @ abs(ymat_unit) @ diffop, format="csc")
+        # The pattern also contains that of D^T D (the P-spline penalty), which for
+        # degenerate bases (e.g. degree 1) is not covered by |D|^T |Y_1| |D|. For
+        # non-degenerate bases the union does not change the pattern.
+        p_pattern = triu(
+            diffop.T @ abs(ymat_unit) @ diffop + abs(diffop.T @ diffop), format="csc"
+        )
         p_pattern.sum_duplicates()
         p_keys = _csc_pattern_keys(p_pattern)
         px = _p_data(pmat, p_keys)
-        # Regularization matrices. P(1) = D^T Y_1 D and D^T D = D^T I D lie within
-        # the pattern, since |D|^T |Y_1| |D| has no cancellations and the diagonal
-        # of Y_1 is positive; _p_data raises otherwise.
+        # Regularization matrices. P(1) = D^T Y_1 D lies within the pattern since
+        # |D|^T |Y_1| |D| has no cancellations, and D^T D by the union above;
+        # _p_data raises otherwise.
         p_unit = csc_matrix(self._get_p_matrix(ymat_unit, dim))
         p_unit_px = _p_data(p_unit, p_keys)
         diff_penalty: csc_matrix | None = None

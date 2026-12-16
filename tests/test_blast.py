@@ -506,6 +506,14 @@ def test_blast_invalid_grid_parameters(kwargs: dict[str, Any]) -> None:
 # --- First-order regularization of the B-spline path step ---------------------
 
 
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_blast_reg_eps_numpy_scalar_accepted() -> None:
+    """A numpy real scalar is a valid reg_eps and gives the same run as a float"""
+    ref = _particle_run(reg_eps=1.0)
+    out = _particle_run(reg_eps=np.float64(1.0))
+    np.testing.assert_array_equal(ref[0], out[0])
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -513,6 +521,11 @@ def test_blast_invalid_grid_parameters(kwargs: dict[str, Any]) -> None:
         {"reg_eps": np.nan},
         {"reg_eps": np.inf},
         {"reg_eps": "abc"},
+        {"reg_eps": True},
+        {"reg_eps": np.bool_(True)},
+        {"reg_eps": "1"},
+        {"reg_eps": 1 + 0j},
+        {"reg_eps": np.ones(2)},
         {"reg_kind": "foo"},
         {"reg_kind": None},
     ],

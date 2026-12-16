@@ -9,7 +9,7 @@ import osqp
 import pytest
 from scipy.integrate import quad, quad_vec
 from scipy.interpolate import BSpline
-from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, vstack
+from scipy.sparse import csc_matrix, csr_matrix, diags, eye, hstack, kron, triu, vstack
 from scipy.spatial import ConvexHull
 from test_socp import Particle2D
 
@@ -1525,7 +1525,24 @@ def test_reg_kind_property(reg_kind: str) -> None:
     assert opt.reg_kappa is None
 
 
-@pytest.mark.parametrize("bad", [-1.0, -1e-300, np.nan, np.inf, -np.inf, "abc", None])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        -1.0,
+        -1e-300,
+        np.nan,
+        np.inf,
+        -np.inf,
+        "abc",
+        None,
+        True,
+        np.bool_(True),
+        "1",
+        1 + 0j,
+        np.ones(2),
+        np.ones(1),
+    ],
+)
 def test_update_tsocp_reg_weight_invalid(
     bad: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1709,3 +1726,53 @@ def test_update_problem_resets_reg(reg_kind: str) -> None:
         assert abs(opt.reg_kappa - kappa) <= 1e-8 * kappa
     opt.update_tsocp(traj, reg_weight=0.1)
     assert opt.solve().info.status == "solved"
+
+
+@pytest.mark.parametrize(
+    "good", [0, 1, 0.5, np.float64(0.5), np.float32(0.5), np.int64(1)]
+)
+def test_update_tsocp_reg_weight_accepted(good: Any) -> None:
+    opt = _reg_opt("exact")
+    opt.solve()
+    opt.update_tsocp(_reg_time_scaling(), reg_weight=good)
+
+
+def test_pspline_pattern_degree_one_and_unchanged() -> None:
+    """The P pattern contains D^T D also for degenerate bases, and is unchanged
+    (nnz of |D|^T |Y_1| |D|) for non-degenerate ones"""
+    opt1 = _reg_opt("pspline", degree=1)
+    assert opt1._diff_px is not None  # pylint: disable=protected-access
+    opt3 = _reg_opt("pspline", degree=3)
+    dim = 2
+    knots = opt3.get_b_spline().t
+    nctrl = knots.shape[0] - 3 - 1
+    ymat = bsplineopt.get_y_matrix(knots, 3, dim, bsplineopt._unit_func, mproc=1)  # pylint: disable=protected-access
+    diffop = abs(
+        eye((nctrl - 1) * dim, nctrl * dim, k=dim, format="csc")
+        - eye((nctrl - 1) * dim, nctrl * dim, format="csc")
+    )
+    old = triu(diffop.T @ abs(ymat) @ diffop, format="csc")
+    old.sum_duplicates()
+    assert opt3._p_pattern.nnz == old.nnz  # pylint: disable=protected-access
+
+
+def test_pspline_failed_first_solve_keeps_kappa_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing solve() before the first successful one does not fix kappa"""
+    opt = _reg_opt("pspline")
+    problem = opt._problem  # pylint: disable=protected-access
+
+    def failing(*_args: Any, **_kw: Any) -> Any:
+        msg = "primal infeasible"
+        raise osqp.OSQPException(msg)
+
+    with monkeypatch.context() as m:
+        m.setattr(problem, "solve", failing, raising=False)
+        with pytest.raises(osqp.OSQPException):
+            opt.solve()
+    assert opt.reg_kappa is None
+    with pytest.raises(RuntimeError, match="solve"):
+        opt.update_tsocp(_reg_time_scaling(), reg_weight=1.0)
+    opt.solve()
+    assert opt.reg_kappa is not None
